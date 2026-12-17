@@ -1,0 +1,6 @@
+invoice_id,vendor,invoice_date,category,amount
+INV-2001,Acme Supply,2026-03-02,Office Supplies,1250.00
+INV-2002,Beta Logistics,2026-03-05,Shipping,480.50
+INV-2003,Acme Supply,2026-03-09,Equipment,2300.00
+INV-2004,Cedar Cloud,2026-03-12,Software,899.00
+INV-2005,Beta Logistics,2026-03-18,Shipping,619.50

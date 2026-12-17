@@ -1,0 +1,182 @@
+﻿from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+import lancedb
+from lancedb.pydantic import LanceModel, Vector
+from lancedb.index import FTS
+
+from backend.config import LANCEDB_DIR
+
+
+EMBED_DIM = 1024  # supports up to 4B-class embedding models; smaller models pad/fit at runtime adapter layer
+
+
+class ChunkRecord(LanceModel):
+    chunk_id: str
+    file_id: int
+    file_path: str
+    folder_tag: str = ""
+    file_type: str = ""
+    page_number: int = 0
+    bbox_json: str = "[]"
+    section_header: str = ""
+    effective_date: str = ""
+    entities_json: str = "[]"
+    text: str
+    vector: Vector(EMBED_DIM)  # type: ignore[valid-type]
+
+
+def connect_lancedb(db_dir: Path = LANCEDB_DIR):
+    db_dir.mkdir(parents=True, exist_ok=True)
+    return lancedb.connect(str(db_dir))
+
+
+def _ensure_fts_index(table) -> None:
+    # LanceDB 0.20 can use its native inverted index without the optional tantivy package.
+    for kwargs in ({"use_tantivy": False, "replace": True}, {"use_tantivy": True, "replace": True}, {"replace": True}):
+        try:
+            table.create_fts_index("text", **kwargs)
+            return
+        except Exception:
+            continue
+
+
+def _ensure_vector_index(table) -> None:
+    try:
+        if int(table.count_rows()) >= 5000:
+            table.create_index(metric="cosine", vector_column_name="vector", replace=True)
+    except Exception:
+        pass
+
+
+def _create_indexes(table) -> None:
+    _ensure_fts_index(table)
+    _ensure_vector_index(table)
+
+
+def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vector: bool = True):
+    if table is None:
+        table = open_chunks_table(db_dir) if db_dir else open_chunks_table()
+    try:
+        indices = list(table.list_indices())
+    except Exception:
+        indices = []
+    text_indexed = False
+    vector_indexed = False
+    for idx in indices:
+        text = str(idx)
+        if "FTS" in text or "text_idx" in text:
+            text_indexed = True
+        if "vector_idx" in text or "Ivf" in text or "vector" in text.lower():
+            vector_indexed = True
+    if not text_indexed:
+        _ensure_fts_index(table)
+    if build_vector and not vector_indexed:
+        _ensure_vector_index(table)
+    return table
+
+
+def init_lancedb(db_dir: Path = LANCEDB_DIR):
+    db = connect_lancedb(db_dir)
+    table_name = "chunks"
+    if table_name in db.table_names():
+        table = db.open_table(table_name)
+        ensure_chunks_indexes(table, build_vector=False)
+    else:
+        table = db.create_table(table_name, schema=ChunkRecord, mode="overwrite")
+        ensure_chunks_indexes(table, build_vector=False)
+    return db
+
+
+def recreate_chunks_table(db_dir: Path = LANCEDB_DIR):
+    """Drop and rebuild the chunk table (used for one-time index format migrations)."""
+    db = connect_lancedb(db_dir)
+    try:
+        db.drop_table("chunks")
+    except Exception:
+        pass
+    try:
+        shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
+    except Exception:
+        pass
+    db = connect_lancedb(db_dir)
+    table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+    _create_indexes(table)
+    return table
+
+
+def _valid_inventory_ids() -> set[int] | None:
+    try:
+        from backend.storage.sqlite_store import get_connection
+
+        conn = get_connection()
+        try:
+            rows = conn.execute("SELECT file_id FROM file_inventory").fetchall()
+            return {int(r["file_id"]) for r in rows}
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
+    """Verify the chunks table is readable and drop stale derived chunks.
+
+    Returns ``False`` when the table had to be recreated, which means callers
+    should force a re-index of watched files.
+    """
+    db = connect_lancedb(db_dir)
+    try:
+        if "chunks" not in db.table_names():
+            return True
+        table = db.open_table("chunks")
+        # Probe readability without relying on version-specific filter syntax.
+        try:
+            table.count_rows()
+        except Exception:
+            table.count_rows(filter="file_id >= 0")
+    except Exception:
+        try:
+            db.drop_table("chunks")
+        except Exception:
+            pass
+        shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
+        db = connect_lancedb(db_dir)
+        table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+        _create_indexes(table)
+        return False
+
+    try:
+        valid_ids = _valid_inventory_ids()
+        if valid_ids is not None:
+            if not valid_ids:
+                if table.count_rows() > 0:
+                    db.drop_table("chunks")
+                    table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+                    _create_indexes(table)
+                    return False
+            else:
+                id_column = table.to_lance().to_table(columns=["file_id"])
+                table_ids = {int(fid) for fid in id_column.column("file_id").to_pylist()}
+                if table_ids - valid_ids:
+                    arrow = table.to_lance().to_table()
+                    df = arrow.to_pandas()
+                    df = df[df["file_id"].isin(valid_ids)]
+                    db.drop_table("chunks")
+                    table = db.create_table("chunks", data=df, schema=ChunkRecord, mode="overwrite")
+                    ensure_chunks_indexes(table, build_vector=False)
+    except Exception:
+        pass
+    return True
+
+
+def open_chunks_table(db_dir: Path = LANCEDB_DIR):
+    db = connect_lancedb(db_dir)
+    if "chunks" not in db.table_names():
+        table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+        _create_indexes(table)
+        return table
+    return db.open_table("chunks")

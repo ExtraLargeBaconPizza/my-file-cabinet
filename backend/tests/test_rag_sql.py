@@ -1,0 +1,138 @@
+﻿from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
+from backend.storage.duckdb_store import get_duckdb_connection
+
+
+class FakeSQLLLM:
+    def __init__(self):
+        self.calls = 0
+    async def chat_completion(self, messages, **kwargs):
+        self.calls += 1
+        class R:
+            content = "SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor ORDER BY total DESC"
+        return R()
+
+
+def test_sql_validator_blocks_destructive():
+    bad = [
+        "DROP TABLE tbl_1_sheet1",
+        "DELETE FROM tbl_1_sheet1",
+        "INSERT INTO tbl_1_sheet1 VALUES (1)",
+        "UPDATE tbl_1_sheet1 SET amount=0",
+        "ALTER TABLE tbl_1_sheet1 ADD COLUMN x INT",
+        "ATTACH 'x.db' as x",
+        "DETACH x",
+        "COPY tbl_1_sheet1 TO 'x.csv'",
+        "TRUNCATE tbl_1_sheet1",
+        "MERGE INTO tbl_1_sheet1 USING src ON 1=1",
+        "REPLACE INTO tbl_1_sheet1 VALUES (1)",
+        "SELECT 1; DROP TABLE tbl_1_sheet1",
+        "SELECT * FROM tbl_1_sheet1 -- comment",
+        "WITH x AS (DELETE FROM tbl_1_sheet1 RETURNING *) SELECT * FROM x",
+    ]
+    for q in bad:
+        v = validate_read_only_sql(q)
+        assert v.ok is False
+
+
+def test_sql_validator_allows_read_only_functions_and_literals():
+    good = [
+        "SELECT replace(vendor, 'Acme', 'Beta') AS vendor FROM tbl_1_sheet1",
+        "SELECT 'delete' AS action FROM tbl_1_sheet1",
+        "WITH totals AS (SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor) SELECT * FROM totals",
+        "SELECT vendor FROM tbl_1_sheet1;",
+    ]
+    for q in good:
+        v = validate_read_only_sql(q)
+        assert v.ok is True, v.reason
+
+
+def test_sql_tool_executes_read_only_aggregation(tmp_path: Path):
+    db_path = tmp_path / "tabular.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0), ('Acme', 50.0), ('Beta', 25.0)")
+    finally:
+        conn.close()
+
+    tool = DuckDBSQLTool(db_path)
+    out = tool.execute_read_only("SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor ORDER BY total DESC")
+    assert out["columns"] == ["vendor", "total"]
+    assert out["rows"][0]["vendor"] == "Acme"
+    assert float(out["rows"][0]["total"]) == 150.0
+
+    # LLM-assisted path
+    res = asyncio.run(tool.answer_with_sql(question="total by vendor", schema_cards=[{"table_name":"tbl_1_sheet1","file_path":"ledger.xlsx","sheet_name":"Sheet1","columns":["vendor","amount"],"sample_rows":[{"vendor":"Acme","amount":100.0}]}], llm_client=FakeSQLLLM()))
+    assert res["ok"] is True
+    assert res["result"]["rows"][0]["total"] == 150.0
+
+
+class FakeSQLChatLLM:
+    enabled = True
+    async def chat_completion(self, messages, **kwargs):
+        class R:
+            content = "SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor ORDER BY total DESC"
+        return R()
+
+
+def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0), ('Acme', 50.0), ('Beta', 25.0)")
+    finally:
+        conn.close()
+
+    svc = RAGService(llm=FakeSQLChatLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
+    monkeypatch.setattr(
+        service_module,
+        "find_schema_cards",
+        lambda *args, **kwargs: [{
+            "file_id": 1,
+            "file_path": str(tmp_path / "ledger.xlsx"),
+            "section_header": "Table Schema: Sheet1",
+            "text": "Table: Sheet1\nRows: 3\nColumns:\nvendor, amount",
+            "table_name": "tbl_1_sheet1",
+            "sheet_name": "Sheet1",
+        }],
+    )
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    from backend.rag.prompts import get_domain_preset
+
+    async def run():
+        events = []
+        async for ev in svc._stream_tabular("total by vendor", get_domain_preset("general_business"), {}, session_id=None):
+            events.append(ev)
+        return events
+
+    events = asyncio.run(run())
+    joined = "\n".join(events)
+    assert "event: sql" in joined
+    assert "event: sql_result" in joined
+    assert '"vendor": "Acme"' in joined
+    assert "event: done" in joined
+    assert '"ok": true' in events[-1]

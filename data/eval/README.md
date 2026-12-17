@@ -1,0 +1,58 @@
+# MyFileCabiNet Evaluation Suite
+
+Structured evaluation data generated from the catalog in [`../EVALUATION_DATASETS.md`](../EVALUATION_DATASETS.md).
+
+Each domain folder contains:
+
+- `raw/<dataset>/` - downloaded source files (see `download_datasets.py`)
+- `docs/` - ingestion-ready documents used by the benchmark (text, CSV, PDF, EML, GeoJSON)
+- `test_cases.json` - 25 Q&A cases with expected answers, evidence, and source references
+
+| Domain | Datasets | Docs | Test cases |
+| :--- | :--- | ---: | ---: |
+| `explicit_abstention` | SQuAD 2.0, RGB, HaluEval | 28 | 25 |
+| `multihop_reasoning` | MuSiQue, HotpotQA, 2WikiMultiHopQA | 244 | 25 |
+| `real_estate_trades` | NYC DOB Permits, Open Toronto Permits, SEC-EDGAR REIT Leases, InterNACHI Reports | 19 | 25 |
+| `healthcare` | PubMedQA, BioASQ (Task B), Synthea EHR | 27 | 25 |
+| `accounting_finance` | TAT-QA, FinQA | 25 | 25 |
+| `legal_compliance` | CUAD, ContractNLI, Open Ottawa Portal | 27 | 25 |
+| `general_business` | QMSum, Enron Email Dataset | 12 | 25 |
+
+## Layout Overview
+
+```text
+data/eval/
+|-- explicit_abstention/{docs,raw,test_cases.json}
+|-- multihop_reasoning/{docs,raw,test_cases.json}
+|-- real_estate_trades/{docs,raw,test_cases.json}
+|-- healthcare/{docs,raw,test_cases.json}
+|-- accounting_finance/{docs,raw,test_cases.json}
+|-- legal_compliance/{docs,raw,test_cases.json}
+|-- general_business/{docs,raw,test_cases.json}
+|-- minecraft/{docs,test-cases}          # existing CRAFT benchmark
+|-- document-type/                        # existing document-type fixtures
+|-- download_datasets.py                  # resumable downloader
+|-- build_eval_suite.py                   # builds docs + test cases
+|-- manifest.json
+`-- README.md
+```
+
+## Re-running
+
+```powershell
+backend\.venv\Scripts\python.exe data\eval\download_datasets.py
+backend\.venv\Scripts\python.exe data\eval\build_eval_suite.py
+```
+
+The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `minecraft/` or `document-type/` fixtures.
+
+## Notes
+
+- Raw datasets are stored under <domain>/raw/<dataset>/ and are skipped on re-download.
+- NYC DOB Permits raw file is a 50,000-row sample (ordered by issuance_date DESC) of the full Socrata dataset.
+- SEC EDGAR REIT lease exhibits are Exhibit 10 documents returned by EDGAR full-text search for SIC 6798 (REITs).
+- Open Ottawa includes a 1,000-feature sample from the Zoning Bylaw 2008-250 feature service plus consolidated by-law PDFs from ottawa.ca.
+- BioASQ Task B is the public Hugging Face mirror (jmhb/BioASQ-taskb); the official participants area requires registration.
+- 2WikiMultiHopQA is the Hugging Face mirror (xanhho/2WikiMultihopQA); the linked GitHub repository is no longer available.
+- Enron raw archive is complete; docs/ contains 10 representative emails for ingestion and Q&A.
+- InterNACHI docs/ contains the downloaded sample inspection report PDFs.

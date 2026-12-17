@@ -1,0 +1,582 @@
+﻿from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable
+
+from backend.rag.agent import AgenticMultihop
+from backend.rag.context_manager import ContextManager
+from backend.rag.llm_client import LlamaCppClient
+from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
+from backend.rag.retriever import HybridRetriever
+from backend.rag.router import IntentRouter
+from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
+from backend.storage.lancedb_store import open_chunks_table
+from backend.storage.sqlite_store import get_chat_session, get_connection, list_chat_messages, update_chat_session_title
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def get_domain_profile(sqlite_path=None) -> str:
+    conn = get_connection(sqlite_path) if sqlite_path else get_connection()
+    try:
+        row = conn.execute("SELECT value_json FROM app_settings WHERE key='domain_profile'").fetchone()
+        if not row:
+            return "general_business"
+        val = json.loads(row["value_json"])
+        return str(val)
+    except Exception:
+        return "general_business"
+    finally:
+        conn.close()
+
+
+def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
+    table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
+    cards: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    ql = (query or "").lower()
+    wants_tabular = any(k in ql for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table"))
+    try:
+        rows = table.search(query, query_type="fts").limit(80).to_list()
+    except Exception:
+        pass
+    if not rows or wants_tabular:
+        try:
+            rows = rows + table.to_arrow().to_pylist()
+        except Exception:
+            try:
+                rows = rows + table.to_pandas().to_dict(orient="records")
+            except Exception:
+                pass
+    seen: set[tuple[Any, str]] = set()
+    for r in rows:
+        header = str(r.get("section_header", "") or "")
+        text = str(r.get("text", "") or "")
+        file_type = str(r.get("file_type", "") or "").lower()
+        fpath = str(r.get("file_path") or "")
+        ext = Path(fpath).suffix.lower().lstrip(".")
+        looks_like_schema = header.startswith("Table Schema:") or "Table Schema:" in text[:60] or (file_type in {"xlsx", "xls", "ods", "csv", "tsv", "parquet", "json", "jsonl", "schema_card"} and ("Columns:" in text and "Rows:" in text)) or (ext in {"xlsx","xls","ods","csv","tsv","parquet"} and ("Columns:" in text and "Rows:" in text))
+        if not looks_like_schema:
+            continue
+        key = (r.get("file_id"), header or Path(fpath).name or text[:120])
+        if key in seen:
+            continue
+        seen.add(key)
+        sheet_name = header.replace("Table Schema:", "").strip() if header.startswith("Table Schema:") else ""
+        table_name = _infer_table_name(text)
+        if (not table_name or table_name == "unknown_table") and r.get("file_id") is not None and sheet_name:
+            table_name = f"tbl_{int(r.get('file_id'))}_{re.sub(r'[^a-zA-Z0-9_]+', '_', sheet_name).strip('_').lower()[:40]}"
+        card_text = text
+        if fpath and fpath not in card_text:
+            card_text = f"Source file: {fpath}\n{card_text}"
+        cards.append({
+            "file_id": r.get("file_id"),
+            "file_path": fpath,
+            "section_header": header or f"Table Schema: {sheet_name or Path(fpath).stem}",
+            "text": card_text,
+            "table_name": table_name,
+            "sheet_name": sheet_name or _infer_table_name(text),
+        })
+        if len(cards) >= max(limit, 8) and not wants_tabular:
+            break
+    if wants_tabular and len(cards) < limit:
+        # keep going; DuckDB fallback may add more
+        pass
+    if cards and (not wants_tabular or len(cards) >= limit):
+        return cards[:limit]
+    if cards:
+        return cards
+    # Fallback: list indexed tabular files directly from DuckDB metadata.
+    try:
+        from backend.storage.duckdb_store import get_duckdb_connection
+        conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
+        try:
+            rows = conn.execute(
+                """
+                SELECT file_id, file_path, sheet_name, row_count
+                FROM tabular_files
+                ORDER BY file_path, sheet_name
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            enriched: list[tuple[Any, Any, Any, Any, str]] = []
+            for file_id, file_path, sheet_name, row_count in rows:
+                table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
+                cols = ""
+                try:
+                    col_rows = conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()
+                    cols = ", ".join(str(c[1]) for c in col_rows[:20])
+                except Exception:
+                    cols = ""
+                enriched.append((file_id, file_path, sheet_name, row_count, cols))
+        finally:
+            conn.close()
+        for file_id, file_path, sheet_name, row_count, cols in enriched:
+            table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
+            text = f"Table: {sheet_name}\nRows: {int(row_count or 0)}"
+            if cols:
+                text += "\nColumns:\n- " + "\n- ".join([c.strip() for c in cols.split(",") if c.strip()])
+            cards.append({
+                "file_id": file_id,
+                "file_path": file_path,
+                "section_header": f"Table Schema: {sheet_name}",
+                "text": text,
+                "table_name": table_name,
+                "sheet_name": str(sheet_name),
+            })
+    except Exception:
+        pass
+    return cards
+
+
+def _looks_like_table_ref(query: str, table_name: str, sheet_name: str, file_path: str) -> bool:
+    q = query.lower()
+    hay = " ".join([table_name, sheet_name, file_path]).lower()
+    tokens = [t for t in re.split(r"[^a-z0-9_]+", hay) if len(t) >= 4]
+    return any(t in q for t in tokens)
+
+
+def _pick_relevant_schema_cards(query: str, schema_cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    q = query.lower()
+    matches = [c for c in schema_cards if _looks_like_table_ref(query, str(c.get("table_name", "")), str(c.get("sheet_name", "")), str(c.get("file_path", "")))]
+    if matches:
+        return matches[:6]
+    # If user asked about spreadsheets generally, return all available schema cards.
+    if any(k in q for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table")):
+        return schema_cards[:8]
+    return schema_cards[:3]
+
+
+def _infer_table_name(text: str) -> str:
+    m = re.search(r"Table:\s*([A-Za-z0-9_]+)", text)
+    if m:
+        name = m.group(1)
+        return "tbl_" + re.sub(r"[^a-zA-Z0-9_]+", "_", name).strip("_").lower()[:40]
+    return "unknown_table"
+
+
+def _extract_sql_from_text(text: str) -> str:
+    m = re.search(r"`sql\s*(.*?)`", text, re.IGNORECASE | re.DOTALL)
+    if m:
+        return m.group(1).strip().rstrip(";")
+    m2 = re.search(r"\b(with|select)\b[\s\S]+", text, re.IGNORECASE)
+    if m2:
+        return m2.group(0).strip().strip("").rstrip(";")
+    return text.strip().strip("").rstrip(";")
+
+
+class RAGService:
+    def __init__(self, *, llm: LlamaCppClient | None = None, sqlite_path=None, lancedb_dir=None, duckdb_path=None):
+        self.llm = llm or LlamaCppClient()
+        self.sqlite_path = sqlite_path
+        self.lancedb_dir = lancedb_dir
+        self.duckdb_path = duckdb_path
+        self.router = IntentRouter(llm_client=self.llm)
+        self.retriever = HybridRetriever(sqlite_path=sqlite_path, lancedb_dir=lancedb_dir)
+        self.agent = AgenticMultihop(llm_client=self.llm, retriever=self.retriever)
+        self.context_manager = ContextManager(sqlite_path=sqlite_path, llm=self.llm)
+
+    def _n_ctx(self) -> int:
+        # Best-effort from inference manager; fallback default.
+        try:
+            from backend.inference.manager import get_inference_manager
+            st = get_inference_manager().status()
+            n = st.get("n_ctx")
+            if isinstance(n, int) and n > 0:
+                return n
+        except Exception:
+            pass
+        return 8192
+
+    def _connected_folders_context(self) -> str:
+        paths: list[str] = []
+        try:
+            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+            try:
+                rows = conn.execute("SELECT path FROM watched_folders WHERE enabled=1 ORDER BY path").fetchall()
+                paths = [str(row["path"]) for row in rows]
+            finally:
+                conn.close()
+        except Exception:
+            paths = []
+        if not paths:
+            return "\n\nThe user has no folders connected on this PC yet."
+        return "\n\nConnected folders on this PC:\n" + "\n".join(f"- {path}" for path in paths)
+
+    async def ensure_chat_title(self, session_id: int, user_message: str) -> str | None:
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            session = get_chat_session(conn, session_id)
+            if not session:
+                return None
+            existing = str(session.get("title") or "").strip()
+            messages = list_chat_messages(conn, session_id)
+            lines = []
+            for row in messages[-6:]:
+                content = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()[:400]
+                if content:
+                    lines.append(f"{row.get('role')}: {content}")
+            fallback_line = "user: " + re.sub(r"\s+", " ", user_message).strip()[:400]
+            transcript = "\n".join(lines) or fallback_line
+            title = ""
+            if self.llm.enabled:
+                try:
+                    resp = await self.llm.chat_completion(
+                        messages=[
+                            {"role": "system", "content": "You create short, descriptive chat titles."},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Update the title of this conversation to a concise 2 to 6 word title. "
+                                    "Keep it stable if the topic is the same, but refine it when the topic changes. "
+                                    "Return only the title, without quotes or ending punctuation.\n\n"
+                                    f"Current title: {existing or '(none)'}\n"
+                                    f"Recent conversation:\n{transcript}\n\nTitle:"
+                                ),
+                            },
+                        ],
+                        temperature=0.2,
+                        max_tokens=24,
+                        enable_thinking=False,
+                    )
+                    candidate = (resp.content or "").strip()
+                    candidate = candidate.splitlines()[0].strip() if candidate else ""
+                    candidate = re.sub(r"^(title|chat title)\s*:\s*", "", candidate, flags=re.IGNORECASE)
+                    candidate = candidate.strip(" \"'`“”‘’.,;:!?-")
+                    if candidate:
+                        title = re.sub(r"\s+", " ", candidate)[:80].strip()
+                except Exception:
+                    title = ""
+            if not title:
+                if existing and existing != "New chat":
+                    return existing
+                words = re.sub(r"\s+", " ", user_message.strip()).split()
+                title = " ".join(words[:6])[:60].strip().rstrip(".,;:!?")
+            if not title:
+                title = "New chat"
+            if title != existing:
+                update_chat_session_title(conn, session_id, title)
+            return title
+        finally:
+            conn.close()
+
+    async def answer_stream(self, *, message: str, session_id: int | None = None, domain_profile: str | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None) -> AsyncIterator[str]:
+        cancelled = cancel_check or (lambda: False)
+        try:
+            preset = get_domain_preset(domain_profile or get_domain_profile(self.sqlite_path))
+            route = await self.router.route(message, use_llm=self.llm.enabled)
+            if cancelled():
+                return
+            if filters:
+                route.filters = {**route.filters, **filters}
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "filters": route.filters, "reason": route.reason})
+
+            if route.intent == "CONVERSATIONAL":
+                async for ev in self._stream_conversational(message, preset, session_id=session_id, cancel_check=cancelled):
+                    yield ev
+                return
+            if route.intent == "TABULAR_ANALYTICS":
+                async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled):
+                    yield ev
+                return
+            if route.intent == "MULTIHOP_REASONING":
+                async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled):
+                    yield ev
+                return
+            async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled):
+                yield ev
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            yield _sse("status", {"message": "The local backend hit a temporary error; recovering..."})
+            yield _sse("token", {"text": "I hit a temporary local error while answering. Please try again."})
+            yield _sse("done", {"ok": False, "error": str(e), "citations": [], "session_id": session_id})
+
+    async def _stream_conversational(self, message: str, preset, *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+        sys = build_system_prompt(preset) + "\nFor casual conversation, respond briefly and clearly."
+        if re.search(r"\b(folders?|files?|documents?|sources?|access|connected|indexed|watched|searchable)\b", message.lower()):
+            sys += self._connected_folders_context()
+        ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": ctx.session_id})
+            return
+        if ctx.summary_updated:
+            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
+        if not self.llm.enabled:
+            answer = "Local model server is not configured. I can still answer basic questions, but RAG/LLM responses are limited."
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
+            yield _sse("done", {"ok": True, "citations": [], "session_id": ctx.session_id})
+            return
+        answer_parts: list[str] = []
+        was_cancelled = False
+        try:
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=min(0.5, preset.temperature + 0.1), max_tokens=400, enable_thinking=False):
+                if cancel_check():
+                    was_cancelled = True
+                    break
+                if ev["type"] == "token":
+                    answer_parts.append(ev["text"])
+                    yield _sse("token", {"text": ev["text"]})
+        except Exception as e:
+            answer = f"Local model is not responding right now ({e.__class__.__name__}). Please make sure the local model server is running."
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
+            yield _sse("done", {"ok": False, "citations": [], "session_id": ctx.session_id, "error": str(e)})
+            return
+        if was_cancelled:
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": ctx.session_id})
+            return
+        answer = "".join(answer_parts).strip()
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
+        yield _sse("done", {"ok": True, "citations": [], "session_id": ctx.session_id})
+
+    def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
+        cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
+        hits: list[Any] = []
+        for c in cards:
+            hits.append(type("SchemaHit", (), {
+                "chunk_id": f"schema:{c.get('file_id')}:{c.get('sheet_name')}",
+                "file_id": int(c.get("file_id") or 0),
+                "file_path": str(c.get("file_path") or ""),
+                "folder_tag": "",
+                "file_type": Path(str(c.get("file_path") or "")).suffix.lower().lstrip("."),
+                "page_number": 0,
+                "section_header": str(c.get("section_header") or "Table Schema"),
+                "effective_date": "",
+                "entities_json": "[]",
+                "text": str(c.get("text") or ""),
+                "bbox_json": "[]",
+                "score": 1.0,
+                "vector_score": 0.0,
+                "bm25_score": 0.0,
+                "rerank_score": 1.0,
+                "source": "schema_card",
+            })())
+        return hits
+
+    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+        yield _sse("status", {"message": "Searching local documents..."})
+        result = await asyncio.to_thread(self.retriever.retrieve, message, filters=filters, preset=preset, top_k=8)
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            return
+        hits = result.get("chunks", [])
+        ql = message.lower()
+        if any(k in ql for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular")):
+            schema_hits = self._tabular_schema_hits(message, limit=6)
+            seen = {str(getattr(h, "chunk_id", "")) for h in hits}
+            for sh in schema_hits:
+                if str(sh.chunk_id) not in seen:
+                    hits.append(sh)
+                    seen.add(str(sh.chunk_id))
+            if schema_hits:
+                result["refused"] = False
+        citations = []
+        for h in hits[:8]:
+            citations.append({"file_id": h.file_id, "file_path": h.file_path, "page_number": h.page_number, "chunk_id": h.chunk_id, "section_header": h.section_header, "snippet": h.text[:220], "chunk_text": h.text, "bbox_json": getattr(h, "bbox_json", "[]"), "score": h.rerank_score})
+        if result.get("refused") or not hits:
+            answer = grounded_refusal()
+            yield _sse("token", {"text": answer})
+            yield _sse("citations", {"citations": []})
+            # persist no bulky chunks
+            ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
+            yield _sse("done", {"ok": True, "refused": True, "citations": [], "session_id": ctx.session_id})
+            return
+        yield _sse("citations", {"citations": citations})
+        sys = build_system_prompt(preset)
+        ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=hits[:8])
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
+            return
+        if ctx.summary_updated:
+            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
+        if ctx.overflow_reduced:
+            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
+        if not self.llm.enabled:
+            answer = "Top matching local evidence:\n" + "\n".join(f"- {c['snippet']}" for c in citations[:3])
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
+            return
+        answer_parts: list[str] = []
+        was_cancelled = False
+        try:
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=700, enable_thinking=False):
+                if cancel_check():
+                    was_cancelled = True
+                    break
+                if ev["type"] == "token":
+                    answer_parts.append(ev["text"])
+                    yield _sse("token", {"text": ev["text"]})
+                elif ev["type"] == "done" and ev.get("meta", {}).get("thinking_fallback"):
+                    yield _sse("status", {"message": "Thinking control fallback used for model compatibility."})
+        except Exception as e:
+            answer = "I found matching sources, but the local model is not responding right now. " + "\n".join(f"- {c['snippet']}" for c in citations[:2])
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": False, "citations": citations, "session_id": ctx.session_id, "error": str(e)})
+            return
+        if was_cancelled:
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
+            return
+        answer = "".join(answer_parts).strip()
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+        yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
+
+    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+        yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
+        if subqueries:
+            yield _sse("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
+        result = await self.agent.run(query=message, filters=filters, preset=preset, seed_subqueries=subqueries)
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            return
+        hits = result.get("chunks", [])
+        citations = []
+        for h in hits[:8]:
+            citations.append({"file_id": h.file_id, "file_path": h.file_path, "page_number": h.page_number, "chunk_id": h.chunk_id, "section_header": h.section_header, "snippet": h.text[:220], "chunk_text": h.text, "bbox_json": getattr(h, "bbox_json", "[]"), "score": h.rerank_score})
+        refused = not hits
+        if refused:
+            answer = grounded_refusal()
+            yield _sse("token", {"text": answer})
+            yield _sse("citations", {"citations": citations})
+            ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": True, "refused": True, "citations": citations, "subqueries": result.get("subqueries",[]), "session_id": ctx.session_id})
+            return
+        yield _sse("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
+        yield _sse("citations", {"citations": citations})
+        sys = build_system_prompt(preset) + "\nFor multihop questions: reason across evidence, flag contradictions, and cite every claim."
+        ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=hits[:8])
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
+            return
+        if ctx.summary_updated:
+            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
+        if ctx.overflow_reduced:
+            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
+        if not self.llm.enabled:
+            answer = "I found relevant sources but the local model server is not configured for synthesis."
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.subqueries, "session_id": ctx.session_id})
+            return
+        answer_parts: list[str] = []
+        was_cancelled = False
+        try:
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=900, enable_thinking=True):
+                if cancel_check():
+                    was_cancelled = True
+                    break
+                if ev["type"] == "thinking":
+                    yield _sse("thinking", {"text": ev["text"]})
+                elif ev["type"] == "token":
+                    answer_parts.append(ev["text"])
+                    yield _sse("token", {"text": ev["text"]})
+                elif ev["type"] == "done":
+                    yield _sse("status", {"message": "Synthesis complete."})
+        except Exception as e:
+            answer = "I found relevant sources, but the local model could not finish the synthesis. " + " ".join(c.get("snippet","")[:120] for c in citations[:2])
+            yield _sse("token", {"text": answer})
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": False, "citations": citations, "subqueries": result.subqueries, "session_id": ctx.session_id, "error": str(e)})
+            return
+        if was_cancelled:
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.subqueries, "session_id": ctx.session_id})
+            return
+        answer = "".join(answer_parts).strip()
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+        yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.subqueries, "session_id": ctx.session_id})
+
+    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+        yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
+        schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=8)
+        if not schema_cards:
+            yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
+            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+                yield ev
+            return
+        schema_cards = _pick_relevant_schema_cards(message, schema_cards)
+        schema_text = "\n\n".join(c["text"] for c in schema_cards)
+        sys = ("You are a SQL generator for DuckDB. Return ONLY SQL (no explanation). Use read-only SELECT/WITH queries. Never modify data. Prefer exact aggregates and include grouping columns when asked.")
+        user = f"Question:\n{message}\n\nAvailable table schemas:\n{schema_text}\n\nSQL:"
+        sql_text = ""
+        if self.llm.enabled:
+            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=300, enable_thinking=True)
+            if cancel_check():
+                yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                return
+            sql_text = _extract_sql_from_text(resp.content)
+        else:
+            t = schema_cards[0]["table_name"]
+            sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
+        validation = validate_read_only_sql(sql_text)
+        if not validation.ok and self.llm.enabled:
+            repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only."
+            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=300, enable_thinking=False)
+            if cancel_check():
+                yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                return
+            validation = validate_read_only_sql(_extract_sql_from_text(resp2.content))
+        if not validation.ok:
+            yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
+            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+                yield ev
+            return
+        sql = validation.normalized_sql
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            return
+        tool = DuckDBSQLTool(self.duckdb_path)
+        try:
+            result = await asyncio.to_thread(tool.execute_read_only, sql)
+        except Exception:
+            yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
+            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+                yield ev
+            return
+        result_sql = str(result.get("sql") or sql)
+        columns = list(result.get("columns") or [])
+        rows = list(result.get("rows") or [])
+        row_count = int(result.get("row_count") or len(rows))
+        yield _sse("sql", {"sql": result_sql})
+        payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count}
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            return
+        yield _sse("sql_result", payload)
+        citations = [{"file_id": c["file_id"], "file_path": c["file_path"], "page_number": 0, "chunk_id": f"schema:{c['table_name']}", "section_header": c["section_header"], "snippet": c["text"][:220], "chunk_text": c["text"], "bbox_json": "[]", "score": 1.0} for c in schema_cards[:3]]
+        yield _sse("citations", {"citations": citations})
+        answer = self._format_sql_answer(message, columns, rows, citations)
+        yield _sse("token", {"text": answer})
+        # Persist only Q/A/citation IDs (no raw rows/chunks in history)
+        ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+        yield _sse("done", {"ok": True, "citations": citations, "sql": result_sql, "session_id": ctx.session_id})
+
+    def _format_sql_answer(self, question: str, columns: list[str], rows: list[dict[str, Any]], citations: list[dict[str, Any]]) -> str:
+        cite = ""
+        if citations:
+            c = citations[0]
+            cite = f" [[cite:{c['file_id']}:{c['page_number']}:{c['chunk_id']}]]"
+        if not rows:
+            return f"No matching rows were found for that query.{cite}"
+        preview = rows[:10]
+        lines = [f"SQL result for: {question}{cite}", "Columns: " + ", ".join(columns)]
+        for r in preview:
+            lines.append("- " + ", ".join(f"{k}={r.get(k)}" for k in columns))
+        if len(rows) > len(preview):
+            lines.append(f"(Showing {len(preview)} of {len(rows)} rows)")
+        return "\n".join(lines)
+
+
+

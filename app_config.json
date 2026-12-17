@@ -1,0 +1,15 @@
+{
+  "os": {
+    "windows": {},
+    "macos": {},
+    "linux": {}
+  },
+  "dev": {
+    "force_onboarding_on_launch": true,
+    "test_case_selection": true
+  },
+  "build": {
+    "force_onboarding_on_launch": false,
+    "test_case_selection": false
+  }
+}

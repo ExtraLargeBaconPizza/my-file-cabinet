@@ -1,0 +1,20 @@
+[package]
+name = "myfilecabinet"
+version = "0.4.0"
+description = "MyFileCabiNet private local-first document assistant"
+authors = ["MyFileCabiNet"]
+edition = "2021"
+
+[lib]
+name = "myfilecabinet_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

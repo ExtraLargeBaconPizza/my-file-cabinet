@@ -1,0 +1,118 @@
+﻿from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
+
+from backend.storage.sqlite_store import get_connection
+
+router = APIRouter(prefix="/api/files", tags=["files"])
+
+
+def _lookup_file(file_id: int | None, path: str | None) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        row = None
+        if file_id is not None:
+            row = conn.execute("SELECT * FROM file_inventory WHERE file_id=?", (int(file_id),)).fetchone()
+        elif path:
+            row = conn.execute("SELECT * FROM file_inventory WHERE path=?", (path,)).fetchone()
+        if not row and path:
+            # allow preview of known absolute path even if not inventoried (local-only app)
+            p = Path(path)
+            if p.exists() and p.is_file():
+                return {"file_id": file_id, "path": str(p), "file_type": p.suffix.lstrip('.').lower()}
+            raise HTTPException(status_code=404, detail="File not found")
+        if not row:
+            raise HTTPException(status_code=404, detail="File not found")
+        return dict(row)
+    finally:
+        conn.close()
+
+
+@router.get("/content")
+def get_file_content(file_id: int | None = None, path: str | None = Query(default=None)):
+    rec = _lookup_file(file_id, path)
+    p = Path(rec["path"])
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="File missing on disk")
+    return FileResponse(str(p))
+
+
+@router.get("/preview")
+def preview_file(file_id: int | None = None, path: str | None = Query(default=None), page: int = 1, limit: int = 50):
+    rec = _lookup_file(file_id, path)
+    p = Path(rec["path"])
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="File missing on disk")
+    suffix = p.suffix.lower().lstrip('.')
+    preview: dict[str, Any] = {"file_id": rec.get("file_id"), "file_path": str(p), "file_type": suffix, "page": page}
+
+    if suffix in {"txt", "md", "rtf", "html", "htm", "mht", "csv", "tsv", "json", "jsonl", "ndjson", "log"}:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        start = max(0, (page - 1) * limit)
+        chunk = lines[start:start + limit]
+        preview.update({"kind": "text", "total_lines": len(lines), "lines": chunk})
+        if suffix in {"csv", "tsv"}:
+            delim = "\t" if suffix == "tsv" else ","
+            rows = list(csv.reader(lines[start:start + limit], delimiter=delim))
+            preview.update({"kind": "table", "columns": rows[0] if rows else [], "rows": rows[1:20] if len(rows) > 1 else []})
+        elif suffix == "json":
+            try:
+                obj = json.loads(text)
+                preview.update({"kind": "json", "json": obj})
+            except Exception:
+                pass
+        return preview
+
+    if suffix in {"xlsx", "xls", "ods", "parquet"}:
+        try:
+            import duckdb
+            from backend.config import DUCKDB_PATH
+            con = duckdb.connect(str(DUCKDB_PATH), read_only=True)
+            try:
+                tables = con.execute("SHOW TABLES").fetchall()
+                # best-effort match by file_id
+                fid = rec.get("file_id")
+                candidates = [t[0] for t in tables if fid is not None and f"tbl_{fid}_" in t[0]]
+                table_name = candidates[0] if candidates else (tables[0][0] if tables else None)
+                if not table_name:
+                    return {**preview, "kind": "table", "columns": [], "rows": [], "note": "No extracted table found."}
+                cols = [r[1] for r in con.execute(f"PRAGMA table_info('{table_name}')").fetchall()]
+                rows = con.execute(f'SELECT * FROM "{table_name}" LIMIT {int(limit)}').fetchall()
+                return {**preview, "kind": "table", "table_name": table_name, "columns": cols, "rows": rows}
+            finally:
+                con.close()
+        except Exception as e:
+            return {**preview, "kind": "unsupported", "note": f"Could not preview table: {e}"}
+
+    if suffix in {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}:
+        return {**preview, "kind": "image", "url": f"/api/files/content?path={str(p)}"}
+
+    if suffix == "pdf":
+        # Return file URL for browser/pdf viewer; frontend can use embed. Also include extracted text snippet via pypdf if available.
+        note = None
+        text = ""
+        page_num = page if page and page > 0 else 1
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(str(p))
+            total_pages = len(reader.pages)
+            idx = max(0, min(page_num - 1, max(total_pages - 1, 0)))
+            page_num = idx + 1
+            text = ((reader.pages[idx].extract_text() or "").strip())[:4000] if total_pages else ""
+            preview["page"] = page_num
+            preview["total_pages"] = total_pages
+            if not text:
+                note = "No extractable text found on this PDF page. The page may be scanned; use the PDF view above."
+        except Exception:
+            note = "PDF text preview unavailable; showing document file."
+        return {**preview, "kind": "pdf", "url": f"/api/files/content?path={str(p)}", "text": text, "note": note}
+
+    # default: serve as downloadable/content
+    return {**preview, "kind": "binary", "url": f"/api/files/content?path={str(p)}"}

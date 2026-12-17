@@ -1,0 +1,846 @@
+[
+  {
+    "id": "multihop_reasoning-001",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Who is the spouse of the Green performer?",
+    "expected_answer": "Miquette Giraudy",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__460946_294723_p5.txt",
+      "docs/musique_2hop__460946_294723_p10.txt"
+    ],
+    "source_id": "2hop__460946_294723",
+    "evidence": "Miquette Giraudy (born 9 February 1953, Nice, France) is a keyboard player and vocalist, best known for her work in Gong and with her partner Steve Hillage. She and Hillage currently form the core of the ambient band System 7. In addition to her performances in music, she has also worked as an actress, film editor and writer. In each role, she has used different stage names. Green is the fourth studio album by British progressive rock musician Steve Hillage. Written in spring 1977 at the same time as his previous album, the funk-inflected \"Motivation Radio\" (1977), \"Green\" was originally going to be released as \"The Green Album\" as a companion to \"The Red Album\" (the originally intended name for \"Motivation Radio\"). However, this plan was dropped and after a US tour in late 1977, \"Green\" was recorded alone, primarily in Dorking, Surrey, and in London.",
+    "acceptable_answers": [
+      "Miquette Giraudy"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 460946,
+          "question": "Green >> performer",
+          "answer": "Steve Hillage",
+          "paragraph_support_idx": 10
+        },
+        {
+          "id": 294723,
+          "question": "#1 >> spouse",
+          "answer": "Miquette Giraudy",
+          "paragraph_support_idx": 5
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-002",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Who founded the company that distributed the film UHF?",
+    "expected_answer": "Mike Medavoy",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__252311_366220_p6.txt",
+      "docs/musique_2hop__252311_366220_p10.txt"
+    ],
+    "source_id": "2hop__252311_366220",
+    "evidence": "Morris Mike Medavoy (born January 21, 1941) is an American film producer and executive, co-founder of Orion Pictures (1978), former chairman of TriStar Pictures, former head of production for United Artists (1974–1978) and current chairman and CEO of Phoenix Pictures. Yankovic and Levey wrote the film after Yankovic's second studio album, looking to apply the musician's parody and comedy to film, and chose the approach of George being a straight man with a vivid imagination to support the inclusion of parodies within the film. They struggled with finding a film production company for financing the film, but were eventually able to get Orion Pictures' support after stating they could keep the film costs under $5 million. Principal filming took place around Tulsa, Oklahoma, with many of the extras for the film from the Tulsa and Dallas, Texas areas.",
+    "acceptable_answers": [
+      "Mike Medavoy"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 252311,
+          "question": "UHF >> distributed by",
+          "answer": "Orion Pictures",
+          "paragraph_support_idx": 10
+        },
+        {
+          "id": 366220,
+          "question": "#1 >> founded by",
+          "answer": "Mike Medavoy",
+          "paragraph_support_idx": 6
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-003",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "What administrative territorial entity is the owner of Ciudad Deportiva located?",
+    "expected_answer": "Tamaulipas",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__701895_752697_p3.txt",
+      "docs/musique_2hop__701895_752697_p11.txt"
+    ],
+    "source_id": "2hop__701895_752697",
+    "evidence": "The Municipality of Nuevo Laredo is located in the Mexican state of Tamaulipas. Its municipal seat is Nuevo Laredo. The municipality contains more than 60 localities which the most important ones are Nuevo Laredo, El Campanario y Oradel, and Álvarez, the last two being suburbs of the city of Nuevo Laredo. By population, the municipality is the third largest in the state of Tamaulipas (behind Reynosa and Matamoros respectively). The Nuevo Laredo municipality is the northernmost in Tamaulipas, lying at the extreme northwestern tip of its narrow strip of land along the Río Grande. The city of Nuevo Laredo contains approximately 97.5% of the total population of the municipality. The Ciudad Deportiva (\"Sports City\") is a sports complex in Nuevo Laredo, Mexico. It is home to the Tecolotes de Nuevo Laredo Mexican Baseball League team and the Toros de Nuevo Laredo Mexican professional basketball team from the Liga Nacional de Baloncesto Profesional. The Ciudad Deportiva's Estadio Nuevo Laredo (baseball park) can seat up to 12,000 fans at a baseball game and the Nuevo Laredo Multidisciplinary Gymnasium can seat 4,000 fans at a basketball game.",
+    "acceptable_answers": [
+      "Tamaulipas"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 701895,
+          "question": "Ciudad Deportiva >> owned by",
+          "answer": "Nuevo Laredo",
+          "paragraph_support_idx": 11
+        },
+        {
+          "id": 752697,
+          "question": "#1 >> located in the administrative territorial entity",
+          "answer": "Tamaulipas",
+          "paragraph_support_idx": 3
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-004",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Where is Ulrich Walter's employer headquartered?",
+    "expected_answer": "Cologne",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__259228_793698_p11.txt",
+      "docs/musique_2hop__259228_793698_p14.txt"
+    ],
+    "source_id": "2hop__259228_793698",
+    "evidence": "The lander is named after the Philae obelisk, which bears a bilingual inscription and was used along with the Rosetta Stone to decipher Egyptian hieroglyphs. \"Philae\" was monitored and operated from DLR's Lander Control Center in Cologne, Germany. After two post-doc positions at the Argonne National Laboratory, Chicago, Illinois, and the University of California at Berkeley, California, he was selected in 1987 to join the German astronaut team. From 1988 to 1990, he completed basic training at the German Aerospace Center, and was then nominated to be in the prime crew for the second German Spacelab mission.",
+    "acceptable_answers": [
+      "Cologne"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 259228,
+          "question": "Ulrich Walter >> employer",
+          "answer": "German Aerospace Center",
+          "paragraph_support_idx": 14
+        },
+        {
+          "id": 793698,
+          "question": "#1 >> headquarters location",
+          "answer": "Cologne",
+          "paragraph_support_idx": 11
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-005",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Which company owns the manufacturer of Learjet 60?",
+    "expected_answer": "Bombardier Inc.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__481349_302087_p5.txt",
+      "docs/musique_2hop__481349_302087_p10.txt"
+    ],
+    "source_id": "2hop__481349_302087",
+    "evidence": "Produced by Bombardier Aerospace, aerospace division of the Canadian aerospace and defence company Bombardier Inc. the former CRJ100 and CRJ200 series are no longer in production but still in active airline service, while the more recent CRJ700, CRJ900 and CRJ1000 series are in production and in service. The Learjet 60 is a mid-size cabin, medium-range business jet aircraft manufactured by Bombardier Aerospace in Wichita, Kansas. Powered by two Pratt & Whitney Canada PW305A engines, it has a range (with 4 passengers and 2 crew) of with NBAA reserves, ISA. In July 2012 Bombardier Aerospace announced a temporary \"production pause\" of the latest variant Learjet 60XR to begin in the fourth quarter of 2012.",
+    "acceptable_answers": [
+      "Bombardier"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 481349,
+          "question": "Learjet 60 >> manufacturer",
+          "answer": "Bombardier Aerospace",
+          "paragraph_support_idx": 10
+        },
+        {
+          "id": 302087,
+          "question": "#1 >> owned by",
+          "answer": "Bombardier Inc.",
+          "paragraph_support_idx": 5
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-006",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Who is the child of Caroline LeRoy's spouse?",
+    "expected_answer": "Fletcher Webster",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__697790_864352_p0.txt",
+      "docs/musique_2hop__697790_864352_p10.txt"
+    ],
+    "source_id": "2hop__697790_864352",
+    "evidence": "Daniel Fletcher Webster, commonly known as Fletcher Webster (July 25, 1813 in Portsmouth, New Hampshire – August 30, 1862) was the son of renowned politician Daniel Webster and Grace Fletcher Webster. He was educated at Harvard College. During his father's first term as Secretary of State, Fletcher served as Chief Clerk of the United States State Department which, at the time, was the second most powerful office in the State Department. As Chief Clerk, he delivered the news of President William Henry Harrison's death to the new President, John Tyler. Caroline LeRoy Webster (September 28, 1797 in New York City – February 26, 1882) was the second wife of 19th Century statesman Daniel Webster. Her father was Herman LeRoy, who was once head of the commercial house of Leroy, Bayard, McKiven & Co., a large trading company that operated in different parts of the world. Her father was also the first Holland Consul to the United States. Caroline's mother was Hannah Cornell, daughter of the last Royal Attorney General of the State of North Carolina. Caroline was a descendant of Thomas Cornell.",
+    "acceptable_answers": [
+      "Fletcher Webster"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 697790,
+          "question": "Caroline LeRoy >> spouse",
+          "answer": "Daniel Webster",
+          "paragraph_support_idx": 10
+        },
+        {
+          "id": 864352,
+          "question": "#1 >> child",
+          "answer": "Fletcher Webster",
+          "paragraph_support_idx": 0
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-007",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "Who is the grandmother of Philippe, Duke of Orléans?",
+    "expected_answer": "Marie de' Medici",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__207476_625987_p8.txt",
+      "docs/musique_2hop__207476_625987_p14.txt"
+    ],
+    "source_id": "2hop__207476_625987",
+    "evidence": "Philippe, Duke of Orléans (21 September 1640 – 9 June 1701) was the younger son of Louis XIII of France and his wife, Anne of Austria. His older brother was the famous \"Sun King\", Louis XIV. Styled Duke of Anjou from birth, Philippe became Duke of Orléans upon the death of his uncle Gaston in 1660. In 1661, Philippe also received the dukedoms of Valois and Chartres. Following Philippe's victory in battle in 1671, Louis XIV added the dukedom of Nemours, the marquisates of Coucy and Folembray, and the countships of Dourdan and Romorantin. During the reign of his brother he was known simply as \"Monsieur\", the traditional style at the court of France for the younger brother of the king. Leonora Dori Galigaï (19 May 1568 – 8 July 1617) was a French courtier of Italian origin, an influential favourite of the French regent Marie de' Medici, mother of King Louis XIII of France. Galigaï was married to Concino Concini, the later marquis and then marshal d'Ancre, during Marie's reign as Queen Mother and Regent of France.",
+    "acceptable_answers": [
+      "Marie de' Medici"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 207476,
+          "question": "Philippe, Duke of Orléans >> father",
+          "answer": "Louis XIII",
+          "paragraph_support_idx": 8
+        },
+        {
+          "id": 625987,
+          "question": "#1 of France >> mother",
+          "answer": "Marie de' Medici",
+          "paragraph_support_idx": 14
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-008",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "What is the goal of the group that European Movement Germany is a member of?",
+    "expected_answer": "European integration",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__390947_232243_p4.txt",
+      "docs/musique_2hop__390947_232243_p17.txt"
+    ],
+    "source_id": "2hop__390947_232243",
+    "evidence": "Bernd Hüttemann (born December 8, 1970 in Paderborn) is Vice President of the European Movement International and Secretary General of the European Movement Germany. The European Movement International is a lobbying association that coordinates the efforts of associations and national councils with the goal of promoting European integration, and disseminating information about it.",
+    "acceptable_answers": [
+      "European integration"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 390947,
+          "question": "European Movement Germany >> member of",
+          "answer": "European Movement International",
+          "paragraph_support_idx": 4
+        },
+        {
+          "id": 232243,
+          "question": "#1 >> movement",
+          "answer": "European integration",
+          "paragraph_support_idx": 17
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-009",
+    "domain": "multihop_reasoning",
+    "source_dataset": "MuSiQue",
+    "question": "What company succeeded the owner of Empire Sports Network?",
+    "expected_answer": "Time Warner Cable",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/musique_2hop__354635_174222_p2.txt",
+      "docs/musique_2hop__354635_174222_p16.txt"
+    ],
+    "source_id": "2hop__354635_174222",
+    "evidence": "Empire Sports Network was an American regional sports network that was owned by the Adelphia Communications Corporation. The network was available on cable providers in much of upstate New York (stretching from Buffalo to Albany), as well as parts of northern Pennsylvania and eastern Ohio. The network ceased operations on March 7, 2005, in the midst of Adelphia's financial collapse and bankruptcy. Windjammer Cable is a small cable company formed by the sale of 25 systems that served 80,000 customers in rural areas that Time Warner Cable acquired from the bankrupt Adelphia. Windjammer was created specifically for this deal and consisted of Boston private-equity concern MAST Capital Management and Jupiter, Fla.-based small cable operator Communications Construction Services (CCS).",
+    "acceptable_answers": [
+      "Time Warner"
+    ],
+    "metadata": {
+      "split": "dev",
+      "question_decomposition": [
+        {
+          "id": 354635,
+          "question": "Empire Sports Network >> owned by",
+          "answer": "Adelphia Communications Corporation",
+          "paragraph_support_idx": 2
+        },
+        {
+          "id": 174222,
+          "question": "#1 >> followed by",
+          "answer": "Time Warner Cable",
+          "paragraph_support_idx": 16
+        }
+      ],
+      "hops": 2
+    }
+  },
+  {
+    "id": "multihop_reasoning-010",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "Were Scott Derrickson and Ed Wood of the same nationality?",
+    "expected_answer": "yes",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/hotpot_5a8b57f25542995d1e6f1371_d0.txt",
+      "docs/hotpot_5a8b57f25542995d1e6f1371_d1.txt"
+    ],
+    "source_id": "5a8b57f25542995d1e6f1371",
+    "evidence": "Scott Derrickson (born July 16, 1966) is an American director, screenwriter and producer. Edward Davis Wood Jr. (October 10, 1924 – December 10, 1978) was an American filmmaker, actor, writer, producer, and director.",
+    "acceptable_answers": [
+      "yes"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "comparison",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-011",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "What government position was held by the woman who portrayed Corliss Archer in the film Kiss and Tell?",
+    "expected_answer": "Chief of Protocol",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a8c7595554299585d9e36b6_d0.txt",
+      "docs/hotpot_5a8c7595554299585d9e36b6_d1.txt",
+      "docs/hotpot_5a8c7595554299585d9e36b6_d1.txt"
+    ],
+    "source_id": "5a8c7595554299585d9e36b6",
+    "evidence": "Kiss and Tell is a 1945 American comedy film starring then 17-year-old Shirley Temple as Corliss Archer. Shirley Temple Black (April 23, 1928 – February 10, 2014) was an American actress, singer, dancer, businesswoman, and diplomat who was Hollywood's number one box-office draw as a child actress from 1935 to 1938.  As an adult, she was named United States ambassador to Ghana and to Czechoslovakia and also served as Chief of Protocol of the United States.",
+    "acceptable_answers": [
+      "Chief of Protocol"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-012",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "What science fantasy young adult series, told in first person, has a set of companion books narrating the stories of enslaved worlds and alien species?",
+    "expected_answer": "Animorphs",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a85ea095542994775f606a8_d0.txt",
+      "docs/hotpot_5a85ea095542994775f606a8_d0.txt",
+      "docs/hotpot_5a85ea095542994775f606a8_d0.txt",
+      "docs/hotpot_5a85ea095542994775f606a8_d1.txt",
+      "docs/hotpot_5a85ea095542994775f606a8_d1.txt"
+    ],
+    "source_id": "5a85ea095542994775f606a8",
+    "evidence": "The Hork-Bajir Chronicles is the second companion book to the \"Animorphs\" series, written by K. A. Applegate.  With respect to continuity within the series, it takes place before book #23, \"The Pretender\", although the events told in the story occur between the time of \"The Ellimist Chronicles\" and \"The Andalite Chronicles\".  The book is introduced by Tobias, who flies to the valley of the free Hork-Bajir, where Jara Hamee tells him the story of how the Yeerks enslaved the Hork-Bajir, and how Aldrea, an Andalite, and her companion, Dak Hamee, a Hork-Bajir, tried to save their world from the invasion. Animorphs is a science fantasy series of young adult books written by Katherine Applegate and her husband Michael Grant, writing together under the name K. A. Applegate, and published by Scholastic.  It is told in first person, with all six main characters taking turns narrating the books through their own perspectives.",
+    "acceptable_answers": [
+      "Animorphs"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-013",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "Are the Laleli Mosque and Esma Sultan Mansion located in the same neighborhood?",
+    "expected_answer": "no",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/hotpot_5adbf0a255429947ff17385a_d0.txt",
+      "docs/hotpot_5adbf0a255429947ff17385a_d1.txt"
+    ],
+    "source_id": "5adbf0a255429947ff17385a",
+    "evidence": "The Laleli Mosque (Turkish: \"Laleli Camii, or Tulip Mosque\" ) is an 18th-century Ottoman imperial mosque located in Laleli, Fatih, Istanbul, Turkey. The Esma Sultan Mansion (Turkish: \"Esma Sultan Yalısı\" ), a historical yalı (English: waterside mansion ) located at Bosphorus in Ortaköy neighborhood of Istanbul, Turkey and named after its original owner Esma Sultan, is used today as a cultural center after being redeveloped.",
+    "acceptable_answers": [
+      "no"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "comparison",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-014",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "The director of the romantic comedy \"Big Stone Gap\" is based in what New York city?",
+    "expected_answer": "Greenwich Village, New York City",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a8e3ea95542995a26add48d_d0.txt",
+      "docs/hotpot_5a8e3ea95542995a26add48d_d1.txt"
+    ],
+    "source_id": "5a8e3ea95542995a26add48d",
+    "evidence": "Big Stone Gap is a 2014 American drama romantic comedy film written and directed by Adriana Trigiani and produced by Donna Gigliotti for Altar Identity Studios, a subsidiary of Media Society. Adriana Trigiani is an Italian American best-selling author of sixteen books, television writer, film director, and entrepreneur based in Greenwich Village, New York City.",
+    "acceptable_answers": [
+      "Greenwich Village, New York City"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-015",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "2014 S/S is the debut album of a South Korean boy group that was formed by who?",
+    "expected_answer": "YG Entertainment",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5abd94525542992ac4f382d2_d0.txt",
+      "docs/hotpot_5abd94525542992ac4f382d2_d1.txt"
+    ],
+    "source_id": "5abd94525542992ac4f382d2",
+    "evidence": "2014 S/S is the debut album of South Korean group WINNER. Winner (Hangul: 위너), often stylized as WINNER, is a South Korean boy group formed in 2013 by YG Entertainment and debuted in 2014.",
+    "acceptable_answers": [
+      "YG Entertainment"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-016",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "Who was known by his stage name Aladin and helped organizations improve their performance as a consultant?",
+    "expected_answer": "Eenasul Fateh",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a85b2d95542997b5ce40028_d0.txt",
+      "docs/hotpot_5a85b2d95542997b5ce40028_d1.txt"
+    ],
+    "source_id": "5a85b2d95542997b5ce40028",
+    "evidence": "Eenasul Fateh (Bengali: ঈনাসুল ফাতেহ ; born 3 April 1959), also known by his stage name Aladin, is a Bangladeshi-British cultural practitioner, magician, live artist and former international management consultant. Management consulting is the practice of helping organizations to improve their performance, operating primarily through the analysis of existing organizational problems and the development of plans for improvement.",
+    "acceptable_answers": [
+      "Eenasul Fateh"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-017",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "The arena where the Lewiston Maineiacs played their home games can seat how many people?",
+    "expected_answer": "3,677 seated",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a87ab905542996e4f3088c1_d0.txt",
+      "docs/hotpot_5a87ab905542996e4f3088c1_d1.txt"
+    ],
+    "source_id": "5a87ab905542996e4f3088c1",
+    "evidence": " The team played its home games at the Androscoggin Bank Colisée. The Androscoggin Bank Colisée (formerly Central Maine Civic Center and Lewiston Colisee) is a 4,000 capacity (3,677 seated) multi-purpose arena, in Lewiston, Maine, that opened in 1958.",
+    "acceptable_answers": [
+      "3,677 seated"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-018",
+    "domain": "multihop_reasoning",
+    "source_dataset": "HotpotQA",
+    "question": "Who is older, Annie Morton or Terry Richardson?",
+    "expected_answer": "Terry Richardson",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/hotpot_5a7bbb64554299042af8f7cc_d0.txt",
+      "docs/hotpot_5a7bbb64554299042af8f7cc_d0.txt",
+      "docs/hotpot_5a7bbb64554299042af8f7cc_d1.txt"
+    ],
+    "source_id": "5a7bbb64554299042af8f7cc",
+    "evidence": "Annie Morton (born October 8, 1970) is an American model born in Pennsylvania.  She has been photographed by Helmut Newton; Peter Lindbergh; Annie Leibovitz; Richard Avedon; Juergen Teller; Paul Jasmin, Mary Ellen Mark and Terry Richardson, and modeled for Donna Karan, Givenchy, Guerlain, Chanel, \"Harper's Bazaar\", \"Sports Illustrated\" and Victoria's Secret. Terrence \"Uncle Terry\" Richardson (born August 14, 1965) is an American fashion and portrait photographer who has shot advertising campaigns for Marc Jacobs, Aldo, Supreme, Sisley, Tom Ford, and Yves Saint Laurent among others.",
+    "acceptable_answers": [
+      "Terry Richardson"
+    ],
+    "metadata": {
+      "split": "distractor_validation",
+      "type": "bridge",
+      "level": "hard"
+    }
+  },
+  {
+    "id": "multihop_reasoning-019",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "Who is the mother of the director of film Polish-Russian War (Film)?",
+    "expected_answer": "Małgorzata Braunek",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_8813f87c0bdd11eba7f7acde48001122_d0.txt",
+      "docs/2wiki_8813f87c0bdd11eba7f7acde48001122_d1.txt"
+    ],
+    "source_id": "8813f87c0bdd11eba7f7acde48001122",
+    "evidence": "(Wojna polsko-ruska) is a 2009 Polish film directed by Xawery Żuławski based on the novel Polish-Russian War under the white-red flag by Dorota Masłowska. He is the son of actress Małgorzata Braunek and director Andrzej Żuławski.",
+    "acceptable_answers": [
+      "Małgorzata Braunek"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "compositional",
+      "supporting_facts": [
+        [
+          "Polish-Russian War (film)",
+          1
+        ],
+        [
+          "Xawery Żuławski",
+          2
+        ]
+      ],
+      "evidences": [
+        [
+          "Polish-Russian War",
+          "director",
+          "Xawery Żuławski"
+        ],
+        [
+          "Xawery Żuławski",
+          "mother",
+          "Małgorzata Braunek"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-020",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "Which film came out first, Blind Shaft or The Mask Of Fu Manchu?",
+    "expected_answer": "The Mask Of Fu Manchu",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_61a46987092f11ebbdaeac1f6bf848b6_d0.txt",
+      "docs/2wiki_61a46987092f11ebbdaeac1f6bf848b6_d1.txt"
+    ],
+    "source_id": "61a46987092f11ebbdaeac1f6bf848b6",
+    "evidence": "Blind Shaft is a 2003 film about a pair of brutal con artists operating in the illegal coal mines of present- day northern China. The Mask of Fu Manchu is a 1932 pre-Code adventure film directed by Charles Brabin.",
+    "acceptable_answers": [
+      "The Mask Of Fu Manchu"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "comparison",
+      "supporting_facts": [
+        [
+          "Blind Shaft",
+          0
+        ],
+        [
+          "The Mask of Fu Manchu",
+          0
+        ]
+      ],
+      "evidences": [
+        [
+          "Blind Shaft",
+          "publication date",
+          "2003"
+        ],
+        [
+          "The Mask of Fu Manchu",
+          "publication date",
+          "1932"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-021",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "When did John V, Prince Of Anhalt-Zerbst's father die?",
+    "expected_answer": "12 June 1516",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_e2a3bf2a0bdd11eba7f7acde48001122_d0.txt",
+      "docs/2wiki_e2a3bf2a0bdd11eba7f7acde48001122_d1.txt"
+    ],
+    "source_id": "e2a3bf2a0bdd11eba7f7acde48001122",
+    "evidence": "John was the second (but eldest surviving) son of Ernest I, Prince of Anhalt-Dessau, by his wife Margarete, daughter of Henry I, Duke of Münsterberg-Oels, and granddaughter of George of Poděbrady, King of Bohemia. Ernest I, Prince of Anhalt-Dessau (died Dessau, 12 June 1516), was a German prince of the House of Ascania and ruler of the principality of Anhalt-Dessau.",
+    "acceptable_answers": [
+      "12 June 1516"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "compositional",
+      "supporting_facts": [
+        [
+          "John V, Prince of Anhalt-Zerbst",
+          2
+        ],
+        [
+          "Ernest I, Prince of Anhalt-Dessau",
+          0
+        ]
+      ],
+      "evidences": [
+        [
+          "John V of Anhalt-Zerbst",
+          "father",
+          "Ernest I, Prince of Anhalt-Dessau"
+        ],
+        [
+          "Ernest I, Prince of Anhalt-Dessau",
+          "date of death",
+          "12 June 1516"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-022",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "What is the award that the director of film Wearing Velvet Slippers Under A Golden Umbrella won?",
+    "expected_answer": "Myanmar Motion Picture Academy Awards",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_0cd3bdea0bde11eba7f7acde48001122_d0.txt",
+      "docs/2wiki_0cd3bdea0bde11eba7f7acde48001122_d1.txt"
+    ],
+    "source_id": "0cd3bdea0bde11eba7f7acde48001122",
+    "evidence": "Wearing Velvet Slippers under a Golden Umbrella (Pronounced as Katipa phanat see shwe htee hsaung) is a 1970 Burmese film directed by Maung Wunna starring Myat Mon, Myat Lay and Thet Naung. Maung Wunna  was a two-time Myanmar Motion Picture Academy Awards-winning Burmese director and writer.",
+    "acceptable_answers": [
+      "Myanmar Motion Picture Academy Awards"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "compositional",
+      "supporting_facts": [
+        [
+          "Wearing Velvet Slippers under a Golden Umbrella",
+          0
+        ],
+        [
+          "Wunna",
+          0
+        ]
+      ],
+      "evidences": [
+        [
+          "Wearing Velvet Slippers under a Golden Umbrella",
+          "director",
+          "Wunna"
+        ],
+        [
+          "Wunna",
+          "award received",
+          "Myanmar Motion Picture Academy Awards"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-023",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "Where was the director of film Ronnie Rocket born?",
+    "expected_answer": "Missoula, Montana",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_f9dcb4a60bda11eba7f7acde48001122_d0.txt",
+      "docs/2wiki_f9dcb4a60bda11eba7f7acde48001122_d1.txt"
+    ],
+    "source_id": "f9dcb4a60bda11eba7f7acde48001122",
+    "evidence": "Ronnie Rocket is an unfinished film project written by David Lynch, who also intended to direct it. Born to a middle-class family in Missoula, Montana, Lynch spent his childhood traveling around the United States before he studied painting at the Pennsylvania Academy of Fine Arts in Philadelphia, where he first made the transition to producing short films.",
+    "acceptable_answers": [
+      "Missoula, Montana"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "compositional",
+      "supporting_facts": [
+        [
+          "Ronnie Rocket",
+          0
+        ],
+        [
+          "David Lynch",
+          4
+        ]
+      ],
+      "evidences": [
+        [
+          "Ronnie Rocket",
+          "director",
+          "David Lynch"
+        ],
+        [
+          "David Lynch",
+          "place of birth",
+          "Missoula, Montana"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-024",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "Who is Charles Bretagne Marie De La Trémoille's paternal grandfather?",
+    "expected_answer": "Charles Armand René de La Trémoille",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_8981e1ce0bb011ebab90acde48001122_d0.txt",
+      "docs/2wiki_8981e1ce0bb011ebab90acde48001122_d1.txt"
+    ],
+    "source_id": "8981e1ce0bb011ebab90acde48001122",
+    "evidence": "Prince Charles Bretagne Marie de La Trémoille (24 March 1764 – 10 November 1839), 8th Duke of Thouars, 7th Duke of La Trémoïlle, 10th prince de Tarente, 14th prince de Talmond and 14th Count of Laval, was a French aristocrat and soldier; he was the son of Jean Bretagne Charles de La Trémoille and his wife Princess Marie-Maximilienne of Salm-Kyrburg. Prince Jean-Bretagne-Charles de La Trémoille (5 February 1737 – 19 May 1792), 7th Duke of Thouars, was a French soldier and the son of Charles Armand René de La Trémoille and his wife, Marie Hortense de La Tour d'Auvergne of Bouillon.",
+    "acceptable_answers": [
+      "Charles Armand René de La Trémoille"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "inference",
+      "supporting_facts": [
+        [
+          "Charles Bretagne Marie de La Trémoille",
+          0
+        ],
+        [
+          "Jean Bretagne Charles de La Trémoille",
+          0
+        ]
+      ],
+      "evidences": [
+        [
+          "Charles Bretagne Marie de La Trémoille",
+          "father",
+          "Jean Bretagne Charles de La Trémoille"
+        ],
+        [
+          "Jean Bretagne Charles de La Trémoille",
+          "father",
+          "Charles Armand René de La Trémoille"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "multihop_reasoning-025",
+    "domain": "multihop_reasoning",
+    "source_dataset": "2WikiMultiHopQA",
+    "question": "Where was the father of Ștefan I. Nenițescu born?",
+    "expected_answer": "Galați",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/2wiki_019bed300bde11eba7f7acde48001122_d0.txt",
+      "docs/2wiki_019bed300bde11eba7f7acde48001122_d1.txt"
+    ],
+    "source_id": "019bed300bde11eba7f7acde48001122",
+    "evidence": "Born in Bucharest, his parents were the poet Ioan S. Nenițescu and his wife Elena (\"née\" Ștefan). Born in Galați, his parents were Ștefan Vasiliu, a manual laborer, and his wife Elisabeta (\"née\" Zaharia).",
+    "acceptable_answers": [
+      "Galați"
+    ],
+    "metadata": {
+      "split": "dev",
+      "type": "compositional",
+      "supporting_facts": [
+        [
+          "Ștefan I. Nenițescu",
+          1
+        ],
+        [
+          "Ioan S. Nenițescu",
+          1
+        ]
+      ],
+      "evidences": [
+        [
+          "Ștefan I. Nenițescu",
+          "father",
+          "Ioan S. Nenițescu"
+        ],
+        [
+          "Ioan S. Nenițescu",
+          "place of birth",
+          "Galați"
+        ]
+      ]
+    }
+  }
+]

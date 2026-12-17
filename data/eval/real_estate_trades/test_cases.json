@@ -1,0 +1,581 @@
+[
+  {
+    "id": "real_estate_trades-001",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "In the NYC DOB Permit Issuance sample, what is the permit status for job number 440551485 at 148-36 89TH AVENUE?",
+    "expected_answer": "ISSUED",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-440551485",
+    "evidence": "borough=QUEENS, house__=148-36, street_name=89TH AVENUE, job__=440551485, job_type=A3, work_type=EQ",
+    "acceptable_answers": [
+      "ISSUED",
+      "Issued",
+      "issued"
+    ],
+    "metadata": {
+      "description": "status",
+      "job__": "440551485",
+      "field": "permit_status"
+    }
+  },
+  {
+    "id": "real_estate_trades-002",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "On what date was the permit for job number 520368263 at 280 PARK HILL AVENUE issued?",
+    "expected_answer": "2020-06-05",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-520368263",
+    "evidence": "borough=STATEN ISLAND, house__=280, street_name=PARK HILL AVENUE, job__=520368263, job_type=A2, work_type=MH",
+    "acceptable_answers": [
+      "2020-06-05"
+    ],
+    "metadata": {
+      "description": "issued",
+      "job__": "520368263",
+      "field": "issuance_date"
+    }
+  },
+  {
+    "id": "real_estate_trades-003",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "What is the expiration date of the permit for job number 220659213 at 3913 PROVOST AVENUE?",
+    "expected_answer": "2021-05-14",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-220659213",
+    "evidence": "borough=BRONX, house__=3913, street_name=PROVOST AVENUE, job__=220659213, job_type=A2, work_type=OT",
+    "acceptable_answers": [
+      "2021-05-14"
+    ],
+    "metadata": {
+      "description": "expiration",
+      "job__": "220659213",
+      "field": "expiration_date"
+    }
+  },
+  {
+    "id": "real_estate_trades-004",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "What work_type code is listed for job number 240099433 at 666 EAST 181ST ST.?",
+    "expected_answer": "MH",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-240099433",
+    "evidence": "borough=BRONX, house__=666, street_name=EAST 181ST ST., job__=240099433, job_type=A2, work_type=MH",
+    "acceptable_answers": [
+      "MH",
+      "Mh",
+      "mh"
+    ],
+    "metadata": {
+      "description": "work",
+      "job__": "240099433",
+      "field": "work_type"
+    }
+  },
+  {
+    "id": "real_estate_trades-005",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "Which borough is job number 220666580 at 1932 WALLACE AVE located in?",
+    "expected_answer": "BRONX",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-220666580",
+    "evidence": "borough=BRONX, house__=1932, street_name=WALLACE AVE, job__=220666580, job_type=A2, work_type=PL",
+    "acceptable_answers": [
+      "BRONX",
+      "Bronx",
+      "bronx"
+    ],
+    "metadata": {
+      "description": "borough",
+      "job__": "220666580",
+      "field": "borough"
+    }
+  },
+  {
+    "id": "real_estate_trades-006",
+    "domain": "real_estate_trades",
+    "source_dataset": "NYC DOB Permits",
+    "question": "What is the job_type code for job number 440592976 at 47-31 206 STREET?",
+    "expected_answer": "A2",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/nyc_dob_permits_sample.csv"
+    ],
+    "source_id": "nyc-440592976",
+    "evidence": "borough=QUEENS, house__=47-31, street_name=206 STREET, job__=440592976, job_type=A2, work_type=OT",
+    "acceptable_answers": [
+      "A2",
+      "a2"
+    ],
+    "metadata": {
+      "description": "jobtype",
+      "job__": "440592976",
+      "field": "job_type"
+    }
+  },
+  {
+    "id": "real_estate_trades-007",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "In the Open Toronto permits dataset, what is the status of building permit 23 116563 BLD at 16 DONALBERT?",
+    "expected_answer": "Inspection",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-23 116563 BLD",
+    "evidence": "PERMIT_NUM=23 116563 BLD, STREET_NUM=16, STREET_NAME=DONALBERT, STATUS=Inspection, ISSUED_DATE=2023-05-09, EST_CONST_COST=1000000, WORK=New Building, BUILDER_NAME=LESLIE PATRICIA JAMIESON, STRUCTURE_TYPE=SFD - Detached",
+    "acceptable_answers": [
+      "Inspection",
+      "inspection"
+    ],
+    "metadata": {
+      "description": "status",
+      "PERMIT_NUM": "23 116563 BLD",
+      "field": "STATUS"
+    }
+  },
+  {
+    "id": "real_estate_trades-008",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "On what date was Toronto building permit 20 220720 BLD at 26 DEVERELL issued?",
+    "expected_answer": "2021-05-21",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-20 220720 BLD",
+    "evidence": "PERMIT_NUM=20 220720 BLD, STREET_NUM=26, STREET_NAME=DEVERELL, STATUS=Inspection, ISSUED_DATE=2021-05-21, EST_CONST_COST=200,000, WORK=Multiple Projects, BUILDER_NAME=KAREN ANDRECSIK, STRUCTURE_TYPE=SFD - Detached",
+    "acceptable_answers": [
+      "2021-05-21"
+    ],
+    "metadata": {
+      "description": "issued",
+      "PERMIT_NUM": "20 220720 BLD",
+      "field": "ISSUED_DATE"
+    }
+  },
+  {
+    "id": "real_estate_trades-009",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "What is the estimated construction cost (EST_CONST_COST) for Toronto building permit 26 128247 BLD?",
+    "expected_answer": "625000",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-26 128247 BLD",
+    "evidence": "PERMIT_NUM=26 128247 BLD, STREET_NUM=666, STREET_NAME=BRIAR HILL, STATUS=Permit Issued, ISSUED_DATE=2026-06-03, EST_CONST_COST=625000, WORK=New Building, BUILDER_NAME=SHARON GWARTZMAN, STRUCTURE_TYPE=SFD - Detached",
+    "acceptable_answers": [
+      "625000",
+      "625000.0",
+      "$625,000.00",
+      "$625,000"
+    ],
+    "metadata": {
+      "description": "cost",
+      "PERMIT_NUM": "26 128247 BLD",
+      "field": "EST_CONST_COST"
+    }
+  },
+  {
+    "id": "real_estate_trades-010",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "Which builder is named on Toronto building permit 25 255337 BLD for 357-359 CRAWFORD?",
+    "expected_answer": "EDWARD W TUTKALUK",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-25 255337 BLD",
+    "evidence": "PERMIT_NUM=25 255337 BLD, STREET_NUM=357-359, STREET_NAME=CRAWFORD, STATUS=Permit Issued, ISSUED_DATE=2025-12-22, EST_CONST_COST=1200000.00, WORK=New Building, BUILDER_NAME=EDWARD W TUTKALUK, STRUCTURE_TYPE=2 Unit - Detached",
+    "acceptable_answers": [
+      "EDWARD W TUTKALUK",
+      "Edward W Tutkaluk",
+      "edward w tutkaluk"
+    ],
+    "metadata": {
+      "description": "builder",
+      "PERMIT_NUM": "25 255337 BLD",
+      "field": "BUILDER_NAME"
+    }
+  },
+  {
+    "id": "real_estate_trades-011",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "What type of work is listed for Toronto building permit 24 175035 BLD at 424 ELLERSLIE?",
+    "expected_answer": "New Building",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-24 175035 BLD",
+    "evidence": "PERMIT_NUM=24 175035 BLD, STREET_NUM=424, STREET_NAME=ELLERSLIE, STATUS=Inspection, ISSUED_DATE=2024-09-17, EST_CONST_COST=430000, WORK=New Building, BUILDER_NAME=HARJINDER SINGH DHALIWAL, STRUCTURE_TYPE=SFD - Detached",
+    "acceptable_answers": [
+      "New Building",
+      "new building"
+    ],
+    "metadata": {
+      "description": "work",
+      "PERMIT_NUM": "24 175035 BLD",
+      "field": "WORK"
+    }
+  },
+  {
+    "id": "real_estate_trades-012",
+    "domain": "real_estate_trades",
+    "source_dataset": "Open Toronto Permits",
+    "question": "What structure type is listed for Toronto building permit 23 102449 BLD at 16 VERMONT?",
+    "expected_answer": "Laneway / Rear Yard Suite",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_toronto_permits.csv"
+    ],
+    "source_id": "toronto-23 102449 BLD",
+    "evidence": "PERMIT_NUM=23 102449 BLD, STREET_NUM=16, STREET_NAME=VERMONT, STATUS=Inspection, ISSUED_DATE=2023-03-27, EST_CONST_COST=250,000, WORK=New Laneway / Rear Yard Suite, BUILDER_NAME=SUSAN MEYER, STRUCTURE_TYPE=Laneway / Rear Yard Suite",
+    "acceptable_answers": [
+      "Laneway / Rear Yard Suite",
+      "laneway / rear yard suite"
+    ],
+    "metadata": {
+      "description": "structure",
+      "PERMIT_NUM": "23 102449 BLD",
+      "field": "STRUCTURE_TYPE"
+    }
+  },
+  {
+    "id": "real_estate_trades-013",
+    "domain": "real_estate_trades",
+    "source_dataset": "SEC-EDGAR REIT Leases",
+    "question": "Which company filed the SEC exhibit titled \"EX-10.1 AMENDMENT 10 TO NHI-NHC MASTER LEASE\" on 2022-09-08?",
+    "expected_answer": "NATIONAL HEALTH INVESTORS INC",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/sec_lease_01.txt"
+    ],
+    "source_id": "0000877860-22-000064:exhibit101nhi-nhcmasterlea.htm",
+    "evidence": "Company: NATIONAL HEALTH INVESTORS INC  (NHI)  (CIK 0000877860); Form: 8-K; Exhibit: EX-10.1; Date: 2022-09-08; Accession: 0000877860-22-000064",
+    "acceptable_answers": [
+      "NATIONAL HEALTH INVESTORS INC",
+      "NATIONAL HEALTH INVESTORS INC  (NHI)  (CIK 0000877860)"
+    ],
+    "metadata": {
+      "company": "NATIONAL HEALTH INVESTORS INC  (NHI)  (CIK 0000877860)",
+      "form": "8-K",
+      "file_type": "EX-10.1",
+      "filing_date": "2022-09-08",
+      "accession": "0000877860-22-000064",
+      "url": "https://www.sec.gov/Archives/edgar/data/877860/000087786022000064/exhibit101nhi-nhcmasterlea.htm",
+      "local_raw_file": "raw/sec_edgar_reit_leases/2022-09-08_0000877860_exhibit101nhi-nhcmasterlea.htm"
+    }
+  },
+  {
+    "id": "real_estate_trades-014",
+    "domain": "real_estate_trades",
+    "source_dataset": "SEC-EDGAR REIT Leases",
+    "question": "Which SEC form type (8-K or 10-K) contained the \"TEMPORARY LEASE AGREEMENT (ANADARKO)\" exhibit filed by KBS Real Estate Investment Trust II, Inc. on 2019-03-13?",
+    "expected_answer": "10-K",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/sec_lease_02.txt"
+    ],
+    "source_id": "0001411059-19-000012:kbsriiq42018exhibit1053.htm",
+    "evidence": "Company: KBS Real Estate Investment Trust II, Inc.  (CIK 0001411059); Form: 10-K; Exhibit: EX-10.53; Date: 2019-03-13; Accession: 0001411059-19-000012",
+    "acceptable_answers": [
+      "10-K"
+    ],
+    "metadata": {
+      "company": "KBS Real Estate Investment Trust II, Inc.  (CIK 0001411059)",
+      "form": "10-K",
+      "file_type": "EX-10.53",
+      "filing_date": "2019-03-13",
+      "accession": "0001411059-19-000012",
+      "url": "https://www.sec.gov/Archives/edgar/data/1411059/000141105919000012/kbsriiq42018exhibit1053.htm",
+      "local_raw_file": "raw/sec_edgar_reit_leases/2019-03-13_0001411059_kbsriiq42018exhibit1053.htm"
+    }
+  },
+  {
+    "id": "real_estate_trades-015",
+    "domain": "real_estate_trades",
+    "source_dataset": "SEC-EDGAR REIT Leases",
+    "question": "What is the SEC exhibit number for the \"EXHIBIT 10.9.1 FIRST AMENDMENT TO PORTLAND LEASE AGREEMENT\" document filed by CorEnergy Infrastructure Trust, Inc. on 2018-02-28?",
+    "expected_answer": "EX-10.9.1",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/sec_lease_03.txt"
+    ],
+    "source_id": "0001347652-18-000021:corr-20171231x10kexx1091fi.htm",
+    "evidence": "Company: CorEnergy Infrastructure Trust, Inc.  (CIK 0001347652); Form: 10-K; Exhibit: EX-10.9.1; Date: 2018-02-28; Accession: 0001347652-18-000021",
+    "acceptable_answers": [
+      "EX-10.9.1"
+    ],
+    "metadata": {
+      "company": "CorEnergy Infrastructure Trust, Inc.  (CIK 0001347652)",
+      "form": "10-K",
+      "file_type": "EX-10.9.1",
+      "filing_date": "2018-02-28",
+      "accession": "0001347652-18-000021",
+      "url": "https://www.sec.gov/Archives/edgar/data/1347652/000134765218000021/corr-20171231x10kexx1091fi.htm",
+      "local_raw_file": "raw/sec_edgar_reit_leases/2018-02-28_0001347652_corr-20171231x10kexx1091fi.htm"
+    }
+  },
+  {
+    "id": "real_estate_trades-016",
+    "domain": "real_estate_trades",
+    "source_dataset": "SEC-EDGAR REIT Leases",
+    "question": "On what date did KBS Growth & Income REIT, Inc. file the \"SECOND AMENDMENT TO LEASE (GREENHOUSE)\" exhibit?",
+    "expected_answer": "2017-03-09",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/sec_lease_04.txt"
+    ],
+    "source_id": "0001631256-17-000018:kbsgiq42016exhibit1022.htm",
+    "evidence": "Company: KBS Growth & Income REIT, Inc.  (CIK 0001631256); Form: 10-K; Exhibit: EX-10.22; Date: 2017-03-09; Accession: 0001631256-17-000018",
+    "acceptable_answers": [
+      "2017-03-09"
+    ],
+    "metadata": {
+      "company": "KBS Growth & Income REIT, Inc.  (CIK 0001631256)",
+      "form": "10-K",
+      "file_type": "EX-10.22",
+      "filing_date": "2017-03-09",
+      "accession": "0001631256-17-000018",
+      "url": "https://www.sec.gov/Archives/edgar/data/1631256/000163125617000018/kbsgiq42016exhibit1022.htm",
+      "local_raw_file": "raw/sec_edgar_reit_leases/2017-03-09_0001631256_kbsgiq42016exhibit1022.htm"
+    }
+  },
+  {
+    "id": "real_estate_trades-017",
+    "domain": "real_estate_trades",
+    "source_dataset": "SEC-EDGAR REIT Leases",
+    "question": "What is the SEC EDGAR accession number for the filing containing the \"SALE AND LEASEBACK AGREEMENT OF HAARLERBERGWEG 13-23 AMSTERADAM ZUIDOOST\" exhibit filed by American Realty Capital Global Trust II, Inc.?",
+    "expected_answer": "0001609865-15-000005",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/sec_lease_05.txt"
+    ],
+    "source_id": "0001609865-15-000005:v405844_ex10-6.htm",
+    "evidence": "Company: American Realty Capital Global Trust II, Inc.  (CIK 0001609865); Form: 10-K; Exhibit: EX-10.6; Date: 2015-04-01; Accession: 0001609865-15-000005",
+    "acceptable_answers": [
+      "0001609865-15-000005"
+    ],
+    "metadata": {
+      "company": "American Realty Capital Global Trust II, Inc.  (CIK 0001609865)",
+      "form": "10-K",
+      "file_type": "EX-10.6",
+      "filing_date": "2015-04-01",
+      "accession": "0001609865-15-000005",
+      "url": "https://www.sec.gov/Archives/edgar/data/1609865/000160986515000005/v405844_ex10-6.htm",
+      "local_raw_file": "raw/sec_edgar_reit_leases/2015-04-01_0001609865_v405844_ex10-6.htm"
+    }
+  },
+  {
+    "id": "real_estate_trades-018",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "What report number is shown on the CBHI Home Inspection Report for 123 Main Street in Denver?",
+    "expected_answer": "0000695",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/CBHI_Home_Inspection_Report.pdf"
+    ],
+    "source_id": "internachi-CBHI_Home_Inspection_Report.pdf",
+    "evidence": "Report: 0000695 Address: | Confidential Inspection Report | 123 Main Street, | Denver , CO 80301",
+    "acceptable_answers": [
+      "0000695",
+      "695"
+    ],
+    "metadata": {
+      "file": "CBHI_Home_Inspection_Report.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-019",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "What report number is assigned to the inspection of 8356 W 87th Drive, Unit C, Arvada, CO?",
+    "expected_answer": "1872",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/home_inspection_report_sample_internachi.pdf"
+    ],
+    "source_id": "internachi-home_inspection_report_sample_internachi.pdf",
+    "evidence": "Report: 1872 Address: 8356 W 87th Drive, Unit C",
+    "acceptable_answers": [
+      "1872"
+    ],
+    "metadata": {
+      "file": "home_inspection_report_sample_internachi.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-020",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "Who performed the inspection of the property at 8197 Happygo Lucky Lane, Encinitas, CA?",
+    "expected_answer": "Frank Rotte",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/FrankRotteHomeInspectionReportSample.pdf"
+    ],
+    "source_id": "internachi-FrankRotteHomeInspectionReportSample.pdf",
+    "evidence": "Certified Inspection Services, LLC | Frank Rotte, CPI | 8197 Happygo Lucky Lane | Encinitas CA 92024",
+    "acceptable_answers": [
+      "Frank Rotte",
+      "Frank Rotte, CPI"
+    ],
+    "metadata": {
+      "file": "FrankRotteHomeInspectionReportSample.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-021",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "Which inspection company produced the report for 123 Any Street, Any Town, PA?",
+    "expected_answer": "Accuracy Assured Home Inspections",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/ScottGilliganHomeInspectionReportSample.pdf"
+    ],
+    "source_id": "internachi-ScottGilliganHomeInspectionReportSample.pdf",
+    "evidence": "Accuracy Assured Home Inspections | Inspection Report | Property Address: 123 Any Street, Any Town, PA",
+    "acceptable_answers": [
+      "Accuracy Assured Home Inspections",
+      "Accuracy Assured Home"
+    ],
+    "metadata": {
+      "file": "ScottGilliganHomeInspectionReportSample.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-022",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "What property address is inspected in the Sean Fogarty sample report?",
+    "expected_answer": "123 Bobs-a-Troll Lane, Knoxville FL",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/SeanFogartyHomeInspectionReportSample.pdf"
+    ],
+    "source_id": "internachi-SeanFogartyHomeInspectionReportSample.pdf",
+    "evidence": "Property Address: 123 Bobs-a-Troll Lane | Knoxville FL",
+    "acceptable_answers": [
+      "123 Bobs-a-Troll Lane",
+      "123 Bobs-a-Troll Lane, Knoxville FL",
+      "123 Bobs-a-Troll Lane Knoxville FL"
+    ],
+    "metadata": {
+      "file": "SeanFogartyHomeInspectionReportSample.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-023",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "What subject property is listed in the Lon Henderson sample inspection agreement dated June 13, 2019?",
+    "expected_answer": "240 Pretty St., Denver",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/Lon_Henderson_Sample_Inspection_1.pdf"
+    ],
+    "source_id": "internachi-Lon_Henderson_Sample_Inspection_1.pdf",
+    "evidence": "THIS AGREEMENT made this 13th day of June, 2019 ... Subject Property: 240 Pretty St., Denver",
+    "acceptable_answers": [
+      "240 Pretty St., Denver",
+      "240 Pretty St., Denver, CO",
+      "240 Pretty St"
+    ],
+    "metadata": {
+      "file": "Lon_Henderson_Sample_Inspection_1.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-024",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "Who is the client named in the Lon Henderson sample inspection report for 71 Mountain Lane, Pine?",
+    "expected_answer": "Mary Janis",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/Lon_Henderson_Sample_Inspection_2.pdf"
+    ],
+    "source_id": "internachi-Lon_Henderson_Sample_Inspection_2.pdf",
+    "evidence": "THIS AGREEMENT made this 3rd day of November, 2019 ... between Western States Inspections & Services, Inc. ... and Mary Janis ... Subject Property: 71 Mountain Lane, Pine",
+    "acceptable_answers": [
+      "Mary Janis"
+    ],
+    "metadata": {
+      "file": "Lon_Henderson_Sample_Inspection_2.pdf"
+    }
+  },
+  {
+    "id": "real_estate_trades-025",
+    "domain": "real_estate_trades",
+    "source_dataset": "InterNACHI Reports",
+    "question": "What property address is inspected in the customized Texas sample home inspection report by SEI Inspections?",
+    "expected_answer": "14419 Muirfield Ln, Houston TX 77095",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/internachi_reports/page-uploads_2021_05_1621521657015-Texas_Sample_Home_Inspection_Report_Customzied.pdf"
+    ],
+    "source_id": "internachi-page-uploads_2021_05_1621521657015-Texas_Sample_Home_Inspection_Report_Customzied.pdf",
+    "evidence": "Inspection Report | Ms. Leslie Mehl | Property Address: 14419 Muirfield Ln | Houston TX 77095 | SEI Inspections",
+    "acceptable_answers": [
+      "14419 Muirfield Ln",
+      "14419 Muirfield Ln, Houston TX 77095",
+      "14419 Muirfield Ln Houston TX 77095"
+    ],
+    "metadata": {
+      "file": "page-uploads_2021_05_1621521657015-Texas_Sample_Home_Inspection_Report_Customzied.pdf"
+    }
+  }
+]

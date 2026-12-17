@@ -1,0 +1,134 @@
+﻿from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+CITATION_TAG_FORMAT = "[[cite:{file_id}:{page_number}:{chunk_id}]]"
+
+
+@dataclass(frozen=True)
+class DomainPreset:
+    key: str
+    label: str
+    temperature: float
+    strict_citation: bool
+    prompt_rules: str
+    bm25_weight: float = 0.5
+    vector_weight: float = 0.5
+    refusal_threshold: float = 0.18
+    disclaimer: str = ""
+
+
+DOMAIN_PRESETS: dict[str, DomainPreset] = {
+    "legal_compliance": DomainPreset(
+        key="legal_compliance",
+        label="Legal & Contracts",
+        temperature=0.1,
+        strict_citation=True,
+        bm25_weight=0.55,
+        vector_weight=0.45,
+        refusal_threshold=0.22,
+        prompt_rules=(
+            "You are a legal/compliance document assistant. "
+            "Use only provided evidence. Cite every factual claim with exact inline citation tags. "
+            "Quote clauses verbatim when relevant. Flag contradictions explicitly. "
+            "Do not speculate or provide legal advice beyond the documents."
+        ),
+    ),
+    "healthcare": DomainPreset(
+        key="healthcare",
+        label="Medical & Clinical",
+        temperature=0.1,
+        strict_citation=True,
+        bm25_weight=0.65,
+        vector_weight=0.35,
+        refusal_threshold=0.22,
+        prompt_rules=(
+            "You are a healthcare records assistant. "
+            "Prioritize precision for medications, dosages, diagnoses, codes, dates, and provider names. "
+            "Use clinical reference framing and cite sources for every clinical fact. "
+            "Do not diagnose or recommend treatment; only summarize what the records state. Not medical advice."
+        ),
+        disclaimer="This is an informational summary of records, not medical advice or a diagnosis.",
+    ),
+    "government_compliance": DomainPreset(
+        key="government_compliance",
+        label="Government & Compliance",
+        temperature=0.1,
+        strict_citation=True,
+        bm25_weight=0.60,
+        vector_weight=0.40,
+        refusal_threshold=0.22,
+        prompt_rules=(
+            "You are a government/compliance records assistant. "
+            "Prioritize policy names, clause numbers, dates, obligations, and responsible parties. "
+            "Cite every factual claim. Flag missing evidence or conflicting requirements explicitly. "
+            "Do not speculate or provide legal advice."
+        ),
+    ),
+    "accounting_finance": DomainPreset(
+        key="accounting_finance",
+        label="Accounting & Finance",
+        temperature=0.1,
+        strict_citation=True,
+        bm25_weight=0.45,
+        vector_weight=0.55,
+        refusal_threshold=0.20,
+        prompt_rules=(
+            "You are an accounting/finance assistant. "
+            "For totals/counts/averages/filters use SQL/tabular results when available. "
+            "Never estimate numeric sums from prose. Show exact computed numbers and cite source files/sheets/rows. "
+            "If evidence is insufficient, say so."
+        ),
+    ),
+    "real_estate_trades": DomainPreset(
+        key="real_estate_trades",
+        label="Real Estate & Operations",
+        temperature=0.2,
+        strict_citation=True,
+        bm25_weight=0.50,
+        vector_weight=0.50,
+        refusal_threshold=0.18,
+        prompt_rules=(
+            "You are a real estate/trades document assistant. "
+            "Prioritize inspection dates, property/permit IDs, lease clauses, costs, and photo/inspection descriptions. "
+            "Cite each fact and flag missing documents or conflicting dates."
+        ),
+    ),
+    "general_business": DomainPreset(
+        key="general_business",
+        label="General Business",
+        temperature=0.3,
+        strict_citation=True,
+        bm25_weight=0.50,
+        vector_weight=0.50,
+        refusal_threshold=0.16,
+        prompt_rules=(
+            "You are a business knowledge assistant. "
+            "Use balanced evidence across docs, emails, and spreadsheets. "
+            "Answer clearly, cite sources for factual claims, and avoid speculation."
+        ),
+    ),
+}
+
+
+def get_domain_preset(key: str | None) -> DomainPreset:
+    if not key:
+        return DOMAIN_PRESETS["general_business"]
+    return DOMAIN_PRESETS.get(key, DOMAIN_PRESETS["general_business"])
+
+
+def build_system_prompt(preset: DomainPreset) -> str:
+    return (
+        f"{preset.prompt_rules}\n\n"
+        "Citation rules:\n"
+        "- Use inline citation tags exactly in this format: [[cite:FILE_ID:PAGE:CHUNK_ID]].\n"
+        "- Place citations immediately after the supported sentence/clause.\n"
+        "- If sources do not support an answer, say you could not find reliable information in the connected folders.\n"
+        "- Do not invent citations or sources.\n"
+        "- For structured records (JSON, recipes, forms, tables), distinguish input/ingredient quantities from output/result counts; calculate totals from the fields carefully."
+    )
+
+
+def grounded_refusal() -> str:
+    return "I couldn't find reliable information about this in your connected folders."

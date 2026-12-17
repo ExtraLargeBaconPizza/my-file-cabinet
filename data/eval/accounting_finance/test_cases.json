@@ -1,0 +1,791 @@
+[
+  {
+    "id": "accounting_finance-001",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What is the value of the goodwill impairment charge in the fourth quarter of 2019?",
+    "expected_answer": "$1.9 million",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_000.txt"
+    ],
+    "source_id": "a353075ff10f74d710b82c55dab49e5f",
+    "evidence": "We recorded a goodwill impairment charge of $1.9 million in the fourth quarter of 2019, reducing the goodwill balance to zero at that time. We also recorded a goodwill impairment charge of $14.7 million in the third quarter of 2018. Refer to Note 2 and Note 6 of the accompanying consolidated financial statements for additional information on these goodwill impairment charges.",
+    "acceptable_answers": [
+      "$1.9 million"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 0,
+      "question_uid": "a353075ff10f74d710b82c55dab49e5f",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-002",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "How does TORM define loan-to-value (LTV)?",
+    "expected_answer": "TORM defines Loan-to-value (LTV) ratio as Vessel values divided by net borrowings on the vessels.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_001.txt"
+    ],
+    "source_id": "82929d282039a828a619a307e5814853",
+    "evidence": "Loan-to-value (LTV): TORM defines Loan-to-value (LTV) ratio as Vessel values divided by net borrowings on the vessels.",
+    "acceptable_answers": [
+      "TORM defines Loan-to-value (LTV) ratio as Vessel values divided by net borrowings on the vessels."
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 1,
+      "question_uid": "82929d282039a828a619a307e5814853",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-003",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What was the objective of the instruments?",
+    "expected_answer": "reduce variability in the forecasted interest payments of the Company's Variable Rate Loans, which is based on the LIBOR rate.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_002.txt"
+    ],
+    "source_id": "5e2e890a5854ba93c115fcdaa25614e0",
+    "evidence": "The Company has interest rate swap agreements to hedge the cash flows of a portion of its variable rate senior secured term loans (the \"Variable Rate Loans\"). The objective of these instruments is to reduce variability in the forecasted interest payments of the Company's Variable Rate Loans, which is based on the LIBOR rate. Under the terms of the interest rate swap agreements, the Company will receive monthly variable interest payments based on the one-month LIBOR rate and will pay interest at a fixed rate.",
+    "acceptable_answers": [
+      "reduce variability in the forecasted interest payments of the Company's Variable Rate Loans, which is based on the LIBOR rate."
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 2,
+      "question_uid": "5e2e890a5854ba93c115fcdaa25614e0",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-004",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "How much was the average operating income from 2015 to 2019?",
+    "expected_answer": "13237.4",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_003.txt"
+    ],
+    "source_id": "8a3cee1b015feb4d189a2f556be83788",
+    "evidence": " |  |  |  | As of and for the Year Ended May 31, | \n(in millions, except per share amounts) | 2019 | 2018 (4) | 2017 (4) | 2016 (4) | 2015 (4)\n | Consolidated Statements of Operations Data: |  |  |  | \nTotal revenues | $39,506 | $39,383 | $37,792 | $37,047 | $38,226",
+    "acceptable_answers": [
+      "13237.4"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 3,
+      "question_uid": "8a3cee1b015feb4d189a2f556be83788",
+      "answer_type": "arithmetic",
+      "answer_from": "table",
+      "derivation": " (13,535+13,264+12,913+12,604+13,871) / 5 ",
+      "req_comparison": false,
+      "scale": "million"
+    }
+  },
+  {
+    "id": "accounting_finance-005",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "How much did net financing costs increase by between 2018 and 2019?",
+    "expected_answer": "€1.3 billion",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_004.txt"
+    ],
+    "source_id": "885c5298a3b8afb75757e19d9bcad1df",
+    "evidence": "Net financing costs increased by €1.3 billion, primarily driven by mark-to-market losses (including hedges of the mandatory convertible bond) and adverse foreign exchange rate movements. Net financing costs before interest on settlement of tax issues includes increased interest costs as part of the financing for the Liberty Global transaction as well as adverse interest rate movements on borrowings in foreign operations. Excluding these, underlying financing costs remained stable, reflecting consistent average net debt balances and weighted average borrowing costs for both periods.",
+    "acceptable_answers": [
+      "€1.3 billion"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 4,
+      "question_uid": "885c5298a3b8afb75757e19d9bcad1df",
+      "answer_type": "span",
+      "answer_from": "table-text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-006",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "Why did the valuation allowance increase in fiscal 2019?",
+    "expected_answer": "mainly attributable to corresponding changes in deferred tax assets, primarily foreign tax credit carryforwards and certain state tax credit carryforwards.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_005.txt"
+    ],
+    "source_id": "2ab44ee2ab21b79181fa79282981d935",
+    "evidence": "The valuation allowance increased by $14 million in fiscal 2019. The increase is mainly attributable to corresponding changes in deferred tax assets, primarily foreign tax credit carryforwards and certain state tax credit carryforwards.",
+    "acceptable_answers": [
+      "mainly attributable to corresponding changes in deferred tax assets, primarily foreign tax credit carryforwards and certain state tax credit carryforwards."
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 5,
+      "question_uid": "2ab44ee2ab21b79181fa79282981d935",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-007",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What is the Teekay Corporation Consolidated revenues in 2019?",
+    "expected_answer": "1,945,391",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_006.txt"
+    ],
+    "source_id": "db3301d09c419606702f36f44f7652d4",
+    "evidence": " | Revenues |  | Income (loss) from vessel operations | \n(in thousands of U.S. dollars) | 2019 | 2018 | 2019 | 2018\nTeekay LNG | 601,256 | 510,762 | 299,253 | 148,599\nTeekay Tankers | 943,917 | 776,493 | 123,883 | 7,204",
+    "acceptable_answers": [
+      "1,945,391"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 6,
+      "question_uid": "db3301d09c419606702f36f44f7652d4",
+      "answer_type": "span",
+      "answer_from": "table",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": "thousand"
+    }
+  },
+  {
+    "id": "accounting_finance-008",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What is the total net sales in 2019?",
+    "expected_answer": "$1,791,790",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_007.txt"
+    ],
+    "source_id": "4810281f74f5079307200ffcef6b72f3",
+    "evidence": "Net sales for the fiscal year ended March 31, 2019 were $1,791.8 million compared to $1,562.5 million for the fiscal year ended March 31, 2018.",
+    "acceptable_answers": [
+      "$1,791,790"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 7,
+      "question_uid": "4810281f74f5079307200ffcef6b72f3",
+      "answer_type": "span",
+      "answer_from": "table-text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": "thousand"
+    }
+  },
+  {
+    "id": "accounting_finance-009",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What does Vessel Calendar Days refer to?",
+    "expected_answer": "the total number of days the vessels were in our fleet.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_008.txt"
+    ],
+    "source_id": "ed66df3d1f4e13b2cc5350bcf41a1780",
+    "evidence": "(1) Vessel Calendar Days is the total number of days the vessels were in our fleet.",
+    "acceptable_answers": [
+      "the total number of days the vessels were in our fleet."
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 8,
+      "question_uid": "ed66df3d1f4e13b2cc5350bcf41a1780",
+      "answer_type": "span",
+      "answer_from": "table-text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-010",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What is the change to the classification for carrying amount of financial assets?",
+    "expected_answer": "previously recognised as loans and receivables under IAS 39 now classified as amortised cost under IFRS 9, represents the maximum credit exposure",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_009.txt"
+    ],
+    "source_id": "04101630b98a334e2cf9e6d1650868eb",
+    "evidence": "The carrying amount of financial assets, previously recognised as loans and receivables under IAS 39 now classified as amortised cost under IFRS 9, represents the maximum credit exposure. The maximum exposure to credit risk at 31 March 2019 was £59.1m (2018: £56.5m).",
+    "acceptable_answers": [
+      "previously recognised as loans and receivables under IAS 39 now classified as amortised cost under IFRS 9, represents the maximum credit exposure"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 9,
+      "question_uid": "04101630b98a334e2cf9e6d1650868eb",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-011",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "How is the net average shell egg selling price calculated?",
+    "expected_answer": "blended price for all sizes and grades of shell eggs, including non-graded shell egg sales, breaking stock and undergrades.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_010.txt"
+    ],
+    "source_id": "822411c9af95717673323956e1e522fd",
+    "evidence": "The shell egg industry has historically been subject to periods of high profitability followed by periods of significant\nloss. The periods of high profitability have often reflected increased consumer demand relative to supply while the\nperiods of significant loss have often reflected excess supply for the then prevailing consumer demand. Historically,\ndemand for shell eggs increases in line with overall population growth. As reflected above, our operating results\nfluctuate with changes in the spot egg market quote and feed costs. The net average shell egg selling price is the\nblended price for all sizes and grades of shell eggs, including non-graded shell egg sales, breaking stock and undergrades. In fiscal 2017, our net average selling price and dozens sold decreased over the previous fiscal year\nprimarily due to the oversupply of eggs resulting from the repopulation of the national flock of laying hens to levels\nexceeding the flock size prior to the avian influenza outbreak in 2015, along with a reduced demand for egg products. In\nfiscal 2018, strong demand resulted in an increase in our average selling price and dozens sold, and feed costs decreased\nover prior years. Fiscal 201",
+    "acceptable_answers": [
+      "blended price for all sizes and grades of shell eggs, including non-graded shell egg sales, breaking stock and undergrades."
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 10,
+      "question_uid": "822411c9af95717673323956e1e522fd",
+      "answer_type": "span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-012",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What was the federal, state and foreign tax credit carryforwards in 2019 respectively?",
+    "expected_answer": "$41.8 million; $86.3 million; $5.7 million",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_011.txt"
+    ],
+    "source_id": "83eb636da9dd6c888d89dac14d977615",
+    "evidence": "At December 31, 2019, the Company had federal, state and foreign tax net operating loss carryforwards of approximately $269.3 million, $86.4 million and $11.7 million, respectively. The federal, state and foreign tax loss carryforwards will begin to expire in2 020, 2020 and 2026 respectively, unless previously utilized. At December 31, 2019, the Company had federal, state and foreign tax credit carryforwards of approximately $41.8 million, $86.3 million and $5.7 million, respectively. The federal and foreign tax credit carryforwards will begin to expire in 2023 and 2024 respectively, unless previously utilized. The state tax credit carryforwards do not expire. The Company also has foreign incentive deductions of approximately $24.5 million that do not expire.",
+    "acceptable_answers": [
+      "$41.8 million",
+      "$86.3 million",
+      "$5.7 million"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 11,
+      "question_uid": "83eb636da9dd6c888d89dac14d977615",
+      "answer_type": "multi-span",
+      "answer_from": "text",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-013",
+    "domain": "accounting_finance",
+    "source_dataset": "TAT-QA",
+    "question": "What was the low sale price per share for each quarters in 2018 in chronological order?",
+    "expected_answer": "$ 5.99; $ 4.79; $ 2.66; $ 1.88",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/tatqa_012.txt"
+    ],
+    "source_id": "f4c8e2d0155ac338249d0fe6feba49ac",
+    "evidence": " |  | Common Stock Price Range 2018\n | Low | High\nFirst Quarter | $ 5.99 | $ 8.40\nSecond Quarter | $ 4.79 | $ 6.48",
+    "acceptable_answers": [
+      "$ 5.99",
+      "$ 4.79",
+      "$ 2.66",
+      "$ 1.88"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 12,
+      "question_uid": "f4c8e2d0155ac338249d0fe6feba49ac",
+      "answer_type": "multi-span",
+      "answer_from": "table",
+      "derivation": "",
+      "req_comparison": false,
+      "scale": ""
+    }
+  },
+  {
+    "id": "accounting_finance-014",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what is the average payment volume per transaction for american express?",
+    "expected_answer": "127.40",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_V_2008_page_17.pdf-1_000.txt"
+    ],
+    "source_id": "V/2008/page_17.pdf-1",
+    "evidence": "company the american express of payments volume ( billions ) is 637 ; the american express of total volume ( billions ) is 647 ; the american express of total transactions ( billions ) is 5.0 ; the american express of cards ( millions ) is 86 ;",
+    "acceptable_answers": [
+      "127.40",
+      "127.4"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 0,
+      "id": "V/2008/page_17.pdf-1",
+      "filename": "V/2008/page_17.pdf",
+      "program": "divide(637, const_5)",
+      "exe_ans": 127.4,
+      "steps": [
+        {
+          "op": "divide1-1",
+          "arg1": "637",
+          "arg2": "const_5",
+          "res": "127.40"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-015",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what was the percentage cumulative total return for the five year period ended 31-dec-2017 of citi common stock?",
+    "expected_answer": "93.5%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_C_2017_page_328.pdf-1_001.txt"
+    ],
+    "source_id": "C/2017/page_328.pdf-1",
+    "evidence": "date the 31-dec-2012 of citi is 100.0 ; the 31-dec-2012 of s&p 500 is 100.0 ; the 31-dec-2012 of s&p financials is 100.0 ; date the 31-dec-2017 of citi is 193.5 ; the 31-dec-2017 of s&p 500 is 208.1 ; the 31-dec-2017 of s&p financials is 230.9 ;",
+    "acceptable_answers": [
+      "93.5%",
+      "0.935",
+      "0.94"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 1,
+      "id": "C/2017/page_328.pdf-1",
+      "filename": "C/2017/page_328.pdf",
+      "program": "subtract(193.5, const_100), divide(#0, const_100)",
+      "exe_ans": 0.935,
+      "steps": [
+        {
+          "op": "minus1-1",
+          "arg1": "193.5",
+          "arg2": "const_100",
+          "res": "93.5"
+        },
+        {
+          "op": "divide1-2",
+          "arg1": "#0",
+          "arg2": "const_100",
+          "res": "93.5%"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-016",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what percentage of the total oil and gas mmboe comes from canada?",
+    "expected_answer": "24.69%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_DVN_2007_page_58.pdf-2_002.txt"
+    ],
+    "source_id": "DVN/2007/page_58.pdf-2",
+    "evidence": "the canada of oil ( mmbbls ) is 23 ; the canada of gas ( bcf ) is 198 ; the canada of ngls ( mmbbls ) is 4 ; the canada of total ( mmboe ) is 60 ; the total of oil ( mmbbls ) is 66 ; the total of gas ( bcf ) is 894 ; the total of ngls ( mmbbls ) is 28 ; the total of total ( mmboe ) is 243 ; oil gas ngls total ( mmbbls ) ( bcf ) ( mmbbls ) ( mmboe ) .",
+    "acceptable_answers": [
+      "24.69%",
+      "24.69136",
+      "24.69",
+      "24.6914"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 2,
+      "id": "DVN/2007/page_58.pdf-2",
+      "filename": "DVN/2007/page_58.pdf",
+      "program": "divide(60, 243), multiply(#0, const_100)",
+      "exe_ans": 24.69136,
+      "steps": [
+        {
+          "op": "divide2-1",
+          "arg1": "60",
+          "arg2": "243",
+          "res": "0.2469"
+        },
+        {
+          "op": "multiply2-2",
+          "arg1": "#0",
+          "arg2": "const_100",
+          "res": "24.69"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-017",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "in 2010 what was the net change in net revenue in millions",
+    "expected_answer": "18.6",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_ETR_2011_page_341.pdf-3_003.txt"
+    ],
+    "source_id": "ETR/2011/page_341.pdf-3",
+    "evidence": "the volume/weather of amount ( in millions ) is 18.9 ; the other of amount ( in millions ) is -0.3 ( 0.3 ) ;",
+    "acceptable_answers": [
+      "18.6",
+      "19.2",
+      "19.20"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 3,
+      "id": "ETR/2011/page_341.pdf-3",
+      "filename": "ETR/2011/page_341.pdf",
+      "program": "add(18.9, 0.3)",
+      "exe_ans": 19.2,
+      "steps": [
+        {
+          "op": "add1-1",
+          "arg1": "18.9",
+          "arg2": "0.3",
+          "res": "18.6"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-018",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what are the deferred fuel cost revisions as a percentage of the increase in fuel cost recovery revenues?",
+    "expected_answer": "60.3%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_ETR_2004_page_213.pdf-2_004.txt"
+    ],
+    "source_id": "ETR/2004/page_213.pdf-2",
+    "evidence": "the deferred fuel cost revisions of ( in millions ) is 59.1 ; management's financial discussion and analysis gross operating revenues , fuel and purchased power expenses , and other regulatory credits gross operating revenues increased primarily due to : 2022 an increase of $ 98.0 million in fuel cost recovery revenues due to higher fuel rates ; and 2022 an increase due to volume/weather , as discussed above . following is an analysis of the change in net revenue comparing 2003 to 2002. .",
+    "acceptable_answers": [
+      "60.3%",
+      "0.60306",
+      "0.60"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 4,
+      "id": "ETR/2004/page_213.pdf-2",
+      "filename": "ETR/2004/page_213.pdf",
+      "program": "divide(59.1, 98.0)",
+      "exe_ans": 0.60306,
+      "steps": [
+        {
+          "op": "divide2-1",
+          "arg1": "59.1",
+          "arg2": "98.0",
+          "res": "60.3%"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-019",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what was the change in millions of operating income from 2016 to 2017?",
+    "expected_answer": "688",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_PM_2017_page_38.pdf-1_005.txt"
+    ],
+    "source_id": "PM/2017/page_38.pdf-1",
+    "evidence": "( in millions ) the operating income of for the years ended december 31 , 2017 is 11503 ; the operating income of for the years ended december 31 , 2016 is 10815 ; the operating income of for the years ended december 31 , $ is 688 ; the operating income of % ( % ) is 6.4% ( 6.4 % ) ;",
+    "acceptable_answers": [
+      "688",
+      "688.0",
+      "688.00"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 5,
+      "id": "PM/2017/page_38.pdf-1",
+      "filename": "PM/2017/page_38.pdf",
+      "program": "subtract(11503, 10815)",
+      "exe_ans": 688.0,
+      "steps": [
+        {
+          "op": "minus1-1",
+          "arg1": "11503",
+          "arg2": "10815",
+          "res": "688"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-020",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what was jpmorgan chase & co's common equity tier 1 ( cet1 ) ratio in 2008?",
+    "expected_answer": "10.94%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_JPM_2008_page_85.pdf-3_006.txt"
+    ],
+    "source_id": "JPM/2008/page_85.pdf-3",
+    "evidence": "december 31 ( in millions ) the total tier 1capital ( a ) of 2008 is $ 136104 ; the total tier 1capital ( a ) of 2007 is $ 88746 ; december 31 ( in millions ) the risk-weighted assets of 2008 is $ 1244659 ; the risk-weighted assets of 2007 is $ 1051879 ;",
+    "acceptable_answers": [
+      "10.94%",
+      "0.10935",
+      "0.11"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 6,
+      "id": "JPM/2008/page_85.pdf-3",
+      "filename": "JPM/2008/page_85.pdf",
+      "program": "divide(136104, 1244659)",
+      "exe_ans": 0.10935,
+      "steps": [
+        {
+          "op": "divide1-1",
+          "arg1": "136104",
+          "arg2": "1244659",
+          "res": "10.94%"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-021",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "at the end of 2014 , the notional value of derivatives designated as hedging instruments under gaap was what percent of the fair value?",
+    "expected_answer": "3044%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_PNC_2013_page_207.pdf-1_007.txt"
+    ],
+    "source_id": "PNC/2013/page_207.pdf-1",
+    "evidence": "in millions the derivatives designated as hedging instruments under gaap of december 31 2013 notional/contractamount is $ 36197 ; the derivatives designated as hedging instruments under gaap of december 31 2013 assetfairvalue ( a ) is $ 1189 ; the derivatives designated as hedging instruments under gaap of december 31 2013 liabilityfairvalue ( b ) is $ 364 ; the derivatives designated as hedging instruments under gaap of december 31 2013 notional/contractamount is $ 29270 ; the derivatives designated as hedging instruments under gaap of december 31 2013 assetfairvalue ( a ) is $ 1872 ; the derivatives designated as hedging instruments under gaap of liabilityfairvalue ( b ) is $ 152 ;",
+    "acceptable_answers": [
+      "3044%",
+      "30.44323",
+      "30.44",
+      "30.4432"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 7,
+      "id": "PNC/2013/page_207.pdf-1",
+      "filename": "PNC/2013/page_207.pdf",
+      "program": "divide(36197, 1189)",
+      "exe_ans": 30.44323,
+      "steps": [
+        {
+          "op": "divide1-1",
+          "arg1": "36197",
+          "arg2": "1189",
+          "res": "3044%"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-022",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what was the increase in class a common stock issued and outstanding between years , in thousands?",
+    "expected_answer": "995",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_CME_2017_page_97.pdf-5_008.txt"
+    ],
+    "source_id": "CME/2017/page_97.pdf-5",
+    "evidence": "( in thousands ) the class a common stock issued and outstanding of december 31 , 2017 is 339235 ; the class a common stock issued and outstanding of december 31 , 2016 is 338240 ;",
+    "acceptable_answers": [
+      "995",
+      "995.0",
+      "995.00"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 8,
+      "id": "CME/2017/page_97.pdf-5",
+      "filename": "CME/2017/page_97.pdf",
+      "program": "subtract(339235, 338240)",
+      "exe_ans": 995.0,
+      "steps": [
+        {
+          "op": "minus2-1",
+          "arg1": "339235",
+          "arg2": "338240",
+          "res": "995"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-023",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "in millions what was total residential mortgages balance for 2013 and 2012?",
+    "expected_answer": "3576",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_PNC_2013_page_62.pdf-2_009.txt"
+    ],
+    "source_id": "PNC/2013/page_62.pdf-2",
+    "evidence": "in millions the total residential mortgages of december 312013 is 1356 ; the total residential mortgages of december 312012 is 2220 ;",
+    "acceptable_answers": [
+      "3576",
+      "3576.0",
+      "3576.00"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 9,
+      "id": "PNC/2013/page_62.pdf-2",
+      "filename": "PNC/2013/page_62.pdf",
+      "program": "add(1356, 2220)",
+      "exe_ans": 3576.0,
+      "steps": [
+        {
+          "op": "add2-1",
+          "arg1": "1356",
+          "arg2": "2220",
+          "res": "3576"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-024",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what was the gross margin decline in fiscal 2004 from 2003?",
+    "expected_answer": ".2",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_AAPL_2004_page_36.pdf-2_010.txt"
+    ],
+    "source_id": "AAPL/2004/page_36.pdf-2",
+    "evidence": "the gross margin percentage of 2004 is 27.3% ( 27.3 % ) ; the gross margin percentage of 2003 is 27.5% ( 27.5 % ) ; the gross margin percentage of 2002 is 27.9% ( 27.9 % ) ;",
+    "acceptable_answers": [
+      ".2",
+      "0.2",
+      "0.20"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 10,
+      "id": "AAPL/2004/page_36.pdf-2",
+      "filename": "AAPL/2004/page_36.pdf",
+      "program": "subtract(27.5, 27.3)",
+      "exe_ans": 0.2,
+      "steps": [
+        {
+          "op": "minus2-1",
+          "arg1": "27.5",
+          "arg2": "27.3",
+          "res": ".2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "accounting_finance-025",
+    "domain": "accounting_finance",
+    "source_dataset": "FinQA",
+    "question": "what percentage of total purchase commitments are due after 2014?",
+    "expected_answer": "56%",
+    "answerable": true,
+    "scoring": "numeric",
+    "source_docs": [
+      "docs/finqa_PKG_2009_page_65.pdf-4_011.txt"
+    ],
+    "source_id": "PKG/2009/page_65.pdf-4",
+    "evidence": "the thereafter of ( in thousands ) is 25048 ; the total of ( in thousands ) is $ 44572 ;",
+    "acceptable_answers": [
+      "56%",
+      "0.56197",
+      "0.56"
+    ],
+    "metadata": {
+      "split": "dev",
+      "item_index": 11,
+      "id": "PKG/2009/page_65.pdf-4",
+      "filename": "PKG/2009/page_65.pdf",
+      "program": "divide(25048, 44572)",
+      "exe_ans": 0.56197,
+      "steps": [
+        {
+          "op": "divide1-1",
+          "arg1": "25048",
+          "arg2": "44572",
+          "res": "56%"
+        }
+      ]
+    }
+  }
+]

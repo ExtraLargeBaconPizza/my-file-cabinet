@@ -1,0 +1,248 @@
+﻿# AGENTS.md
+
+## Project
+MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for small business professionals.
+- 100% local on Windows 10/11 (x64) first, with cross-platform code hygiene for macOS/Linux builds
+- No cloud APIs, no external telemetry
+- Free and fully unlocked: no billing, licensing, revenue gates, or dual-edition toggles
+- Tauri v2 desktop shell + Python FastAPI sidecar + local llama.cpp inference
+
+## Monorepo Layout
+- /src-tauri/ - Tauri v2 (Rust) desktop app; manages backend sidecar lifecycle.
+- /src/ - React + TypeScript + Tailwind frontend (Vite).
+- /backend/ - Python 3.11+ FastAPI sidecar.
+  - /backend/storage/ - SQLite (state.db), LanceDB (lancedb_data/), DuckDB (	abular.duckdb) initialization and access.
+  - /backend/hardware/ - Cross-platform hardware probing with Windows WMI adapter, safe VRAM budget, model tier selection, runtime watchdog.
+  - /backend/inference/ - llama-server supervised process manager (Windows Job Object + POSIX process-group fallback), GPU job mutex.
+  - /backend/ingestion/ - Watcher, parsers, chunking/entity indexing, ingestion orchestration.
+  - /backend/rag/ - Intent router, hybrid retrieval/reranking, multihop agent, SQL tool, prompts, context manager, RAG orchestration.
+  - /backend/api/ - FastAPI routes.
+  - /backend/tests/ - pytest tests.
+- /bin/llama/ - Local llama-server binaries/DLLs and optional pre-staged model artifacts.
+- /AGENTS.md - This file (source of truth for architecture/process).
+
+## Phase 1 Scope (implemented)
+1. **Storage layer**
+   - SQLite state.db schema: watched_folders, ile_inventory, entity_links, pp_settings, chat_sessions, chat_messages.
+   - LanceDB embedded hybrid store with chunk table fields:
+     chunk_id, file_id, file_path, folder_tag, file_type, page_number, bbox_json, section_header, effective_date, entities_json, text, vector.
+     Vector index + Tantivy FTS (BM25) on 	ext.
+   - DuckDB 	abular.duckdb for spreadsheets/tabular JSON.
+
+2. **Windows hardware probing & model selection**
+   - Detect CPU cores, AVX2/AVX-512, total/available RAM via psutil.
+   - Detect NVIDIA GPUs via pynvml (VRAM total/free, CUDA capability).
+   - Detect AMD/Intel/other GPUs via WMI Win32_VideoController.
+   - Probe llama.cpp devices via llama-server.exe --list-devices when available.
+   - Detect if target GPU drives active Windows display (WDDM) via WMI.
+   - Deterministic Safe VRAM budget:
+     Safe_VRAM = Total_VRAM - OS_Display_Reserve(1.75GB if display GPU else 0.5GB) - CoResident_Reserve - Compute_Buffer(0.6GB).
+     CPU-only fallback budgets max 60% of available system RAM.
+   - Automatic model tier selector (Tier 1/2/3) + on-demand VLM slot (never concurrent with main LLM on <24GB GPUs).
+   - Model catalog JSON with GGUF filenames, HF repo IDs, byte sizes, and local pre-staged model support.
+
+3. **llama.cpp inference supervisor**
+   - Supervises llama-server.exe as Windows child process bound to a Job Object with KILL_ON_JOB_CLOSE (no orphaned VRAM hogs).
+   - Launch flags: -ngl 999 -fa on -ctk q8_0 -ctv q8_0 --parallel 1; adds --fit off when supported; adds --no-mmap when host RAM is tight vs VRAM.
+   - Pre-launch VRAM/context sizing: computes Weights + KV_Cache(n_ctx,q8_0) + Compute_Buffer and picks 
+_ctx from {8192,16384,32768,65536} to fit Safe_VRAM.
+   - Parses startup logs to assert offloaded N/N layers.
+   - GPU Job Mutex: async coordinator that pauses heavy GPU ingestion tasks (OCR/VLM) while user chat prompt is running.
+   - API endpoints: GET /api/system/hardware, GET /api/system/models/status.
+
+4. **Frontend shell**
+   - React + TS + Tailwind UI inside Tauri with Sidebar + Main Workspace + "Offline & Private" status pill, connected to FastAPI sidecar.
+
+## Phase 2 Scope (implemented)
+1. **Windows live folder watcher & incremental sync (/backend/ingestion/)**
+   - watchdog recursive monitoring for user-selected folders (Windows long-path normalization).
+   - Per-file debounce queue (default 3s) and ignored temp/lock files (~$*, *.tmp, Thumbs.db, desktop.ini).
+   - Windows file-lock guard with exponential backoff retries before parsing.
+   - SHA-256 incremental sync on startup scan and file events:
+     - created/modified -> re-ingest only changed file, atomically purge old derived rows/chunks by ile_id, then upsert new data
+     - deleted/moved -> purge chunks (LanceDB), tabular rows/tables (DuckDB), entity links/inventory rows (SQLite)
+   - Live progress events over SSE (/api/ingestion/events) with 	otal, processed, current_file, and warnings.
+
+2. **Format-specific parsers (/backend/ingestion/parsers/)**
+   - docling_parser.py: .pdf/.docx/.pptx/.html/.mht/.md/.txt/.rtf/.odt via Docling when available; fallbacks for plain text/PDF/DOCX. Preserves section/header blocks and page numbers where available. Flags low-quality/empty scanned PDF text with warning + ocr_confidence.
+   - 	abular_parser.py: .xlsx/.xls/.ods/.csv/.tsv/.parquet loaded into DuckDB per sheet/table (	bl_{file_id}_{sheet}) with sanitized column names; creates schema-card blocks (columns/types/row count/sample rows/ranges) for LanceDB.
+   - json_parser.py: uniform JSON arrays / .jsonl / .ndjson -> DuckDB + schema cards; nested JSON -> flattened key-path prose blocks preserving parent context.
+   - image_parser.py: EXIF extraction + fast OCR first; if sparse OCR (<30 chars) queues/calls optional VLM caption callback (intended to be mutex-guarded by caller) and indexes caption/tags/metadata.
+   - container_parser.py: .eml, Outlook .msg, .mbox, best-effort .pst notice; extracts headers/body/attachments and recursively ingests attachments. Archives .zip/.7z/.tar/.gz/.tgz with zip-bomb/size guards and virtual paths.
+   - udio_parser.py: modular .mp3/.wav/.m4a/.mp4 transcription via local aster-whisper when installed (timestamped transcript chunks); graceful warning when unavailable.
+
+3. **Chunking & lightweight entity indexing (/backend/ingestion/indexer.py)**
+   - Structure-aware chunking (~500-800 token target, overlap) preserving section headers/page metadata and keeping table-like markdown blocks intact where possible.
+   - Lightweight entity extraction via regex (+ optional GLiNER hook path, CPU-first design) for people/org hints, IDs, dates, money, emails/phones, med/code-like tokens.
+   - Local deterministic embedding fallback for tests/dev; chunks upserted to LanceDB and entities linked in SQLite.
+
+4. **API endpoints (Phase 2)**
+   - POST /api/folders (add/watch folder + trigger scan)
+   - DELETE /api/folders/{id} (remove watched folder)
+   - GET /api/folders (list watched folders)
+   - GET /api/ingestion/status (progress snapshot)
+   - GET /api/ingestion/warnings (warnings list)
+   - GET /api/ingestion/events (SSE progress stream)
+
+## Phase 3 Scope (implemented)
+1. **Dynamic thinking + llama.cpp client (/backend/rag/llm_client.py)**
+   - Async streaming HTTP client for local llama-server.exe /v1/chat/completions.
+   - Per-request thinking control via chat_template_kwargs.enable_thinking with /think + /no_think fallback.
+   - Parses <think>...</think> blocks into separate 	hinking vs answer tokens/content.
+
+2. **Intent router (/backend/rag/router.py)**
+   - Heuristic + structured LLM classification into CONVERSATIONAL, DIRECT_LOOKUP, MULTIHOP_REASONING, TABULAR_ANALYTICS.
+   - Extracts metadata filters (folder/date range/file type/entity hints) and sets per-path thinking mode.
+
+3. **Hybrid retrieval + reranking (/backend/rag/retriever.py)**
+   - Dense + BM25 hybrid search over LanceDB fused with RRF, metadata pre-filtering, and SQLite entity-boosting.
+   - Top candidate reranking via local cross-encoder-style heuristic reranker (pluggable) and top-6/8 selection.
+   - Strict grounding guardrail: low top-rerank score returns explicit refusal.
+
+4. **Multihop agent (/backend/rag/agent.py)**
+   - Decomposes complex queries (2-4 subqueries), runs parallel retrieval, evaluates missing refs, performs bounded follow-up hops (max 3), dedupes citations, synthesizes with thinking enabled.
+
+5. **Safe DuckDB SQL tool (/backend/rag/sql_tool.py)**
+   - Read-only SQL validator (SELECT/WITH only; blocks mutating/attach/copy/etc and multi-statements/comments).
+   - Executes against DuckDB in read-only mode with row cap; LLM SQL generation + one self-correction retry.
+   - Returns exact rows/columns plus SQL for citation/verification.
+
+6. **Domain presets + citations (/backend/rag/prompts.py, /backend/rag/service.py, /backend/api/chat.py)**
+   - 6 presets: legal_compliance, healthcare, government_compliance, ccounting_finance, eal_estate_trades, general_business (distinct temps/rules/disclaimer where applicable).
+   - Inline citation tag format: [[cite:FILE_ID:PAGE:CHUNK_ID]].
+   - Streaming chat endpoint POST /api/chat emits SSE status/route/token/thinking/citations/sql/done events.
+
+## Phase 4 Scope (implemented)
+1. **4-zone context manager & conversation self-optimization (/backend/rag/context_manager.py)**
+   - Budgets prompt assembly against active 
+_ctx:
+     - Zone A (~5%): pinned domain system instructions + user profile.
+     - Zone B (~15%): rolling "Running Case Brief" summary (key entities, resolved facts, constraints, cited doc IDs), triggered when history exceeds 6 turns or 30% context.
+     - Zone C (~20-25%): recent verbatim turns (last 2-4 pairs).
+     - Zone D (~50-55%): ephemeral per-turn RAG evidence injection only.
+   - Raw RAG chunks are not persisted in chat history; only user/assistant messages + citation IDs/metadata are stored.
+   - Overflow handler compacts large evidence (map-reduce style deterministic compaction) to fit Zone D.
+
+2. **Runtime VRAM & spillover watchdog (/backend/hardware/watchdog.py)**
+   - Polls GPU/system memory and llama-server eval speed every 3 seconds.
+   - Detects spillover/WDDM pressure signals (VRAM >= 92% or eval tok/s drops >55% below tier baseline).
+   - Emits structured alerts via GET /api/system/alerts and SSE GET /api/system/alerts/events.
+   - One-click optimize action (POST /api/system/alerts/optimize) pauses heavy ingestion signal and restarts llama-server one context step lower when running.
+
+3. **Turnkey non-technical frontend UX (/src/)**
+   - 3-step onboarding wizard (system check in plain English, purpose selection, folder connect + ingestion health panel).
+   - Chat workspace with live progress pills and clickable citations.
+   - Right-hand split-pane source viewer for cited PDF/text/table/image previews.
+   - Settings drawer: connected folders, domain mode, clear chat cache, system health + optimize action.
+   - Tauri folder picker integration (with browser prompt fallback in web dev).
+
+4. **Tauri sidecar lifecycle + packaging docs**
+   - Tauri Rust app starts backend sidecar (myfilecabinet-backend) on launch and kills it on exit; dev fallback spawns python -m uvicorn backend.main:app with platform-aware virtualenv paths.
+   - Added README.md with Windows/macOS/Linux build/test/packaging notes.
+
+## Phase 5 Scope (implemented)
+1. **Ollama-inspired monochrome design system (/src/)**
+   - Dark monochrome default palette (`#000000`/`#0A0A0A` surfaces, `#EDEDED` text, `#262626` hairline borders, `#737373` muted metadata).
+   - Clean sans-serif prose/headers paired with monospace for paths, sizes, speeds, ETA, hardware specs, and metrics.
+   - Hairline progress bars, flat bordered buttons, and vertically/horizontally centered `max-w-lg` wizard layout with fade transitions.
+
+2. **4-step dedicated full-screen onboarding (/src/components/onboarding/)**
+   - Welcome & hardware detection with `/api/system/hardware` probe summary, recommended tier explanation, and offline status.
+   - Workspace category picker with 5 free, unlocked workspace options and no licensing or revenue gates.
+   - Model download & verification with auto-start recommended GGUF download, live SSE progress, SHA-256 verification, Continue, and "Skip for now".
+  - Multi-folder picker via native Tauri dialog, file-count badges, removal, live ingestion progress, Finish Setup, and "Skip for now".
+
+3. **Settings drawer (/src/components/settings/)**
+   - Active local model display, watched folder management with error retry/recovery, workspace preset switching, system health/optimize, and cache clearing.
+
+4. **Backend streaming and model APIs (/backend/)**
+   - `backend/inference/downloader.py`: async chunked httpx downloader with Range resume, live speed/ETA/percent tracking, SHA-256 verification, and SSE event stream.
+   - `backend/inference/manager.py`: active model selection/registration and persisted metadata from downloaded/pre-staged models.
+   - `backend/ingestion/watcher.py`: multi-folder progress tracker + `IngestionProgressTracker` emitting per-folder/file counts; folder file-count helpers.
+   - Batch folder ingestion endpoint and aggregated ingestion progress SSE stream.
+
+## Phase 6 Scope (implemented)
+- **MyFileCabiNet identity** across package metadata, Tauri config/window titles, UI headers, README, and docs.
+- **Free, unlocked application**: no licensing checks, revenue attestation, billing screens, or dual-edition build toggles.
+- **Cross-platform hardening**: dynamic `llama-server` binary resolution (`llama-server.exe` on Windows vs `llama-server` on Unix), `pathlib.Path` filesystem usage, Windows Job Object adapter behind `sys.platform == "win32"`, and POSIX process-group/`start_new_session` fallbacks for macOS/Linux.
+- **Watcher resilience**: exponential-backoff retries for file-lock contention plus multi-folder batch ingestion progress.
+- **Direct citation metadata**: citations include `file_path`, `page_number`, `chunk_text`, and `bbox_json` for the split-pane viewer.
+
+## Phase 7 Scope (implemented)
+- **Ingestion controller** (`/backend/ingestion/controller.py`): thread-safe state machine (`idle`, `indexing`, `paused`, `cancelled`, `error`) with `pause()` (finishes active file then suspends), `resume()`, `cancel()` (clears queue and returns to `idle`), per-file progress with `percent`/`eta_seconds`/`active_folder`, and SSE progress publishing. Watched-folder scans run through this controller.
+- **Folder cascade purge** (`/backend/storage/purger.py`): `DELETE /api/folders/{folder_id}` (and `POST /api/folders/remove`) stops the folder watcher/debouncer/queued items, removes chunks from LanceDB, drops `tbl_{file_id}_*` tables and tabular mirrors from DuckDB, then transactionally deletes entity links, inventory rows, and the watched folder entry from SQLite.
+- **Live indexing controls UI**: `/src/components/ingestion/IndexingProgress.tsx` (hairline bar, monospace telemetry, Pause/Resume/Cancel), `/src/components/folders/FolderList.tsx` (monospace paths, file-count and status badges, confirmed removal, native Add Folder), and `/src/components/layout/StatusPill.tsx` (global Ready/Indexing/Paused status pill with inline controls and progress popover) wired into onboarding and the main workspace/settings.
+
+## Phase 8 Scope (implemented)
+- **Strict business file filtering** (`/backend/ingestion/filters.py`): extension allowlist for documents, spreadsheets, presentations, emails, images, and non-config business JSON/JSONL; denylist for programming code, developer configs, lockfiles, executables, hidden/system files, and Office temp locks.
+- **Pruned traversal and watcher gating** (`/backend/ingestion/watcher.py`): `iter_allowed_files()` prunes ignored directories (`node_modules`, `.git`, `.venv`, `dist`, `build`, `target`, etc.) before descent; watcher events, debounced queue, folder counts, and SSE progress only include eligible business documents.
+- **Tests** (`/backend/tests/test_filters.py`): allowlist/denylist, ignored directories, temp locks, and traversal pruning coverage.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8)
+- GET /health -> { "status": "ok" }
+- GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
+- GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).
+- GET /api/system/hardware -> hardware probe + safe VRAM budget + selected tier + model recommendation.
+- GET /api/system/models/status -> loaded model/server status, active model metadata, download snapshot, context size, offload verification, mutex state.
+- POST /api/system/models/download -> start/derive recommended GGUF download (chunked/resume-capable).
+- GET /api/system/models/download/status -> current model download progress snapshot.
+- GET /api/system/models/download/progress -> SSE download progress (`downloaded_bytes`, `total_bytes`, `speed_mbps`, `eta_seconds`, `percent`, `status`).
+- GET /api/system/alerts -> active runtime alerts + watchdog metrics.
+- GET /api/system/alerts/events -> 	ext/event-stream alert snapshots.
+- POST /api/system/alerts/optimize -> memory optimization/restart action result.
+- GET /api/system/settings / POST /api/system/settings -> app settings (domain profile, onboarding, model source dir, user profile).
+- POST /api/system/cache/clear -> clear chat sessions/messages/summaries and local warning cache.
+- GET /api/folders / POST /api/folders / POST /api/folders/batch / DELETE /api/folders/{id} / POST /api/folders/{id}/rescan -> watched folder management (folders include `file_count`; rescan resets errored files and schedules a rescan).
+- GET /api/ingestion/status / GET /api/ingestion/warnings / GET /api/ingestion/events / GET /api/ingestion/progress -> ingestion progress, per-folder counts, and warnings. Progress SSE emits `status`, `total_files`, `processed_files`, `current_file`, `percent`, `eta_seconds`, `active_folder`.
+- POST /api/ingestion/pause / POST /api/ingestion/resume / POST /api/ingestion/cancel -> lifecycle controls for the active indexing batch.
+- POST /api/folders/remove body { "path": "..." } -> purge watched folder by path (same cascade as DELETE /api/folders/{id}).
+- GET /api/files/content / GET /api/files/preview -> local file content/preview for citation viewer.
+- POST /api/chat body { "message": "...", "session_id"?: number, "domain_profile"?: "...", "filters"?: {...}, "request_id"?: "..." } -> 	ext/event-stream with route/status/thinking/token/citation/sql/done events (done carries `cancelled` when stopped).
+- POST /api/chat/cancel body { "request_id": "..." } -> cancels an in-flight chat stream, stops upstream llama-server streaming, and skips persisting the partial turn.
+
+## Windows Process Management Rules
+- Backend is launched as a Tauri-managed child process (sidecar pattern). No detached orphan processes.
+- On Windows, llama-server MUST be assigned to a Win32 Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+- On macOS/Linux, llama-server runs in its own POSIX process group/session with `start_new_session=True` so stop kills the entire process group (Linux also sets a parent-death signal via `prctl`).
+- Resolve llama-server binary names dynamically: `llama-server.exe` on Windows, `llama-server` on Unix.
+- On backend shutdown, stop inference supervisor first (terminate job/process), then close DB handles.
+- GPU-heavy jobs (OCR/VLM/embedding ingestion on GPU) must acquire GPU Job Mutex in non-chat mode; chat acquires priority lock and signals ingestion to pause.
+
+## Dev Commands
+### Backend
+`powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cd ..
+.\backend\.venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+`
+
+### Frontend
+`powershell
+npm install
+npm run dev
+`
+
+### Tauri (Windows)
+`powershell
+npm install
+npm run tauri dev
+`
+
+## Tests
+`powershell
+cd <project-root>
+.\backend\.venv\Scripts\python -m pytest backend/tests -q
+npm run build
+`
+
+## Notes
+- Runtime configuration lives in project-root `app_config.json` (`os` overrides + `dev`/`build` profiles; Tauri passes `BRIEFCASE_PROFILE` and `BRIEFCASE_CONFIG`). The legacy `dev_config.json` was removed. In dev, `test_case_selection` enables a chat picker backed by `data/eval/*/test_cases.json` so evaluation questions do not need manual copy/paste.
+- All inference/model execution is local. No cloud APIs.
+- The application is free and unlocked; do not add licensing, billing, revenue gates, or payment screens.
+- Pre-staged models may be loaded from local folder/USB (e.g. bin/llama/models or user-configured path).
+- Phase 2 parser dependencies are optional in some environments (Docling/faster-whisper/py7zr); code paths include graceful fallbacks and warnings.
+- Phase 3/4 LLM-dependent paths are designed for local llama-server but include fallbacks/mocks in tests.
+- Keep this document updated in every phase.

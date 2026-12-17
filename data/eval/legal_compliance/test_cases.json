@@ -1,0 +1,708 @@
+[
+  {
+    "id": "legal_compliance-001",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Effective Date\"?",
+    "expected_answer": "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR_AGREEMENT.txt"
+    ],
+    "source_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Effective Date",
+    "evidence": "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
+    "acceptable_answers": [
+      "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
+      "Unless  earlier   terminated   otherwise  provided                   therein,  this  Agreement,  subject to the  commencement  date                   established  in Section 1.3,  shall be effective  immediately."
+    ],
+    "metadata": {
+      "contract_title": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT",
+      "clause": "Effective Date",
+      "cuad_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Effective Date",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-002",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "Does the contract contain a clause about \"Notice Period To Terminate Renewal\"?",
+    "expected_answer": "No such clause found",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/cuad_LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR_AGREEMENT.txt"
+    ],
+    "source_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Notice Period To Terminate Renewal",
+    "evidence": "QA labelled is_impossible=true in CUAD_v1.json.",
+    "acceptable_answers": [
+      "I don't know",
+      "No such clause found",
+      "Not found",
+      "No",
+      "The contract does not contain such a clause.",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "contract_title": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT",
+      "clause": "Notice Period To Terminate Renewal",
+      "cuad_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Notice Period To Terminate Renewal",
+      "is_impossible": true
+    }
+  },
+  {
+    "id": "legal_compliance-003",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Expiration Date\"?",
+    "expected_answer": "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_WHITESMOKE_INC_11_08_2011-EX-10.26-PROMOTION_AND_DISTRIBUTION_AGREEMEN.txt"
+    ],
+    "source_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Expiration Date",
+    "evidence": "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
+    "acceptable_answers": [
+      "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
+      "This Agreement shall commence on the Effective Date and, unless earlier terminated as set out in this Agreement, shall continue  for the Term."
+    ],
+    "metadata": {
+      "contract_title": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT",
+      "clause": "Expiration Date",
+      "cuad_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Expiration Date",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-004",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "Does the contract contain a clause about \"Renewal Term\"?",
+    "expected_answer": "No such clause found",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/cuad_WHITESMOKE_INC_11_08_2011-EX-10.26-PROMOTION_AND_DISTRIBUTION_AGREEMEN.txt"
+    ],
+    "source_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Renewal Term",
+    "evidence": "QA labelled is_impossible=true in CUAD_v1.json.",
+    "acceptable_answers": [
+      "I don't know",
+      "No such clause found",
+      "Not found",
+      "No",
+      "The contract does not contain such a clause.",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "contract_title": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT",
+      "clause": "Renewal Term",
+      "cuad_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Renewal Term",
+      "is_impossible": true
+    }
+  },
+  {
+    "id": "legal_compliance-005",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Governing Law\"?",
+    "expected_answer": "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply_Agreemen.txt"
+    ],
+    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Governing Law",
+    "evidence": "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods.",
+    "acceptable_answers": [
+      "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods."
+    ],
+    "metadata": {
+      "contract_title": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement",
+      "clause": "Governing Law",
+      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Governing Law",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-006",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "Does the contract contain a clause about \"Effective Date\"?",
+    "expected_answer": "No such clause found",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/cuad_LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply_Agreemen.txt"
+    ],
+    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Effective Date",
+    "evidence": "QA labelled is_impossible=true in CUAD_v1.json.",
+    "acceptable_answers": [
+      "I don't know",
+      "No such clause found",
+      "Not found",
+      "No",
+      "The contract does not contain such a clause.",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "contract_title": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement",
+      "clause": "Effective Date",
+      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Effective Date",
+      "is_impossible": true
+    }
+  },
+  {
+    "id": "legal_compliance-007",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Renewal Term\"?",
+    "expected_answer": "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB_SITE_HOSTING_AGREEMENT.txt"
+    ],
+    "source_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Renewal Term",
+    "evidence": "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
+    "acceptable_answers": [
+      "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
+      "Agreement, which notice must be given not less than fifteen (15) days before the end of the respective initial or renewal term."
+    ],
+    "metadata": {
+      "contract_title": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT",
+      "clause": "Renewal Term",
+      "cuad_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Renewal Term",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-008",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "Does the contract contain a clause about \"Most Favored Nation\"?",
+    "expected_answer": "No such clause found",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/cuad_CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB_SITE_HOSTING_AGREEMENT.txt"
+    ],
+    "source_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Most Favored Nation",
+    "evidence": "QA labelled is_impossible=true in CUAD_v1.json.",
+    "acceptable_answers": [
+      "I don't know",
+      "No such clause found",
+      "Not found",
+      "No",
+      "The contract does not contain such a clause.",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "contract_title": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT",
+      "clause": "Most Favored Nation",
+      "cuad_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Most Favored Nation",
+      "is_impossible": true
+    }
+  },
+  {
+    "id": "legal_compliance-009",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Document Name\"?",
+    "expected_answer": "JOINT FILING AGREEMENT",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_NELNETINC_04_08_2020-EX-1-JOINT_FILING_AGREEMENT.txt"
+    ],
+    "source_id": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT__Document Name",
+    "evidence": "JOINT FILING AGREEMENT",
+    "acceptable_answers": [
+      "JOINT FILING AGREEMENT"
+    ],
+    "metadata": {
+      "contract_title": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT",
+      "clause": "Document Name",
+      "cuad_id": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT__Document Name",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-010",
+    "domain": "legal_compliance",
+    "source_dataset": "CUAD",
+    "question": "What does the contract say about \"Non-Compete\"?",
+    "expected_answer": "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product.",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/cuad_ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT_AGREEMENT.txt"
+    ],
+    "source_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Non-Compete",
+    "evidence": "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product.",
+    "acceptable_answers": [
+      "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product."
+    ],
+    "metadata": {
+      "contract_title": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT",
+      "clause": "Non-Compete",
+      "cuad_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Non-Compete",
+      "is_impossible": false
+    }
+  },
+  {
+    "id": "legal_compliance-011",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \" 064-19 Non Disclosure Agreement 2019.pdf\" as Entailment, Contradiction, or NotMentioned: \"Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.\"",
+    "expected_answer": "NotMentioned",
+    "answerable": false,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_1.txt"
+    ],
+    "source_id": "contractnli-1-nda-11",
+    "evidence": "Annotation choice=NotMentioned; short_description=No reverse engineering",
+    "acceptable_answers": [
+      "NotMentioned",
+      "Not Mentioned",
+      "not mentioned"
+    ],
+    "metadata": {
+      "document_id": "1",
+      "file_name": " 064-19 Non Disclosure Agreement 2019.pdf",
+      "nda_id": "nda-11",
+      "short_description": "No reverse engineering",
+      "hypothesis": "Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.",
+      "choice": "NotMentioned",
+      "url": "https://www.jea.com/About/Procurement/Formal_Procurement_Opportunities/064-19_Non_Disclosure_Agreement_2019.aspx"
+    }
+  },
+  {
+    "id": "legal_compliance-012",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"01_Bosch-Automotive-Service-Solutions-Mutual-Non-Disclosure-Agreement-7-12-17.pdf\" as Entailment, Contradiction, or NotMentioned: \"Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.\"",
+    "expected_answer": "Entailment",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_2.txt"
+    ],
+    "source_id": "contractnli-2-nda-11",
+    "evidence": "Recipient shall not without Disclosing Party’s prior written consent reverse engineer, disassemble or decompile any prototypes, software or other objects which embody the Disclosing Party’s Confidential Information to obtain access to Disclosing Party’s trade secrets and to the extent such consent is granted Recipient shall receive and hold such Confidential Information subject to the terms of this Agreement.",
+    "acceptable_answers": [
+      "Entailment",
+      "Entailed",
+      "entailment"
+    ],
+    "metadata": {
+      "document_id": "2",
+      "file_name": "01_Bosch-Automotive-Service-Solutions-Mutual-Non-Disclosure-Agreement-7-12-17.pdf",
+      "nda_id": "nda-11",
+      "short_description": "No reverse engineering",
+      "hypothesis": "Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.",
+      "choice": "Entailment",
+      "url": "http://suppliers.otctools.com/wp-content/uploads/2017/07/01_Bosch-Automotive-Service-Solutions-Mutual-Non-Disclosure-Agreement-7-12-17.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-013",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"118.3-Non-disclosure-agreement.pdf\" as Entailment, Contradiction, or NotMentioned: \"Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.\"",
+    "expected_answer": "NotMentioned",
+    "answerable": false,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_4.txt"
+    ],
+    "source_id": "contractnli-4-nda-11",
+    "evidence": "Annotation choice=NotMentioned; short_description=No reverse engineering",
+    "acceptable_answers": [
+      "NotMentioned",
+      "Not Mentioned",
+      "not mentioned"
+    ],
+    "metadata": {
+      "document_id": "4",
+      "file_name": "118.3-Non-disclosure-agreement.pdf",
+      "nda_id": "nda-11",
+      "short_description": "No reverse engineering",
+      "hypothesis": "Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.",
+      "choice": "NotMentioned",
+      "url": "https://frodsham.gov.uk/wp-content/uploads/2019/05/118.3-Non-disclosure-agreement.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-014",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"12032018_NDA_The%20Munt_EN.pdf\" as Entailment, Contradiction, or NotMentioned: \"Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.\"",
+    "expected_answer": "NotMentioned",
+    "answerable": false,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_5.txt"
+    ],
+    "source_id": "contractnli-5-nda-11",
+    "evidence": "Annotation choice=NotMentioned; short_description=No reverse engineering",
+    "acceptable_answers": [
+      "NotMentioned",
+      "Not Mentioned",
+      "not mentioned"
+    ],
+    "metadata": {
+      "document_id": "5",
+      "file_name": "12032018_NDA_The%20Munt_EN.pdf",
+      "nda_id": "nda-11",
+      "short_description": "No reverse engineering",
+      "hypothesis": "Receiving Party shall not reverse engineer any objects which embody Disclosing Party's Confidential Information.",
+      "choice": "NotMentioned",
+      "url": "https://www2.deloitte.com/content/dam/Deloitte/be/Documents/realestate/Sale_of_the_Munt/12032018_NDA_The%20Munt_EN.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-015",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"130806ca141.pdf\" as Entailment, Contradiction, or NotMentioned: \"Receiving Party shall destroy or return some Confidential Information upon the termination of Agreement.\"",
+    "expected_answer": "Entailment",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_6.txt"
+    ],
+    "source_id": "contractnli-6-nda-16",
+    "evidence": "In the event this Agreement is terminated, and the Disclosing Party so requests, the Receiving Party shall promptly return or destroy (and certify destruction of) all Confidential Information which it received from the Disclosing Party along with all copies. ",
+    "acceptable_answers": [
+      "Entailment",
+      "Entailed",
+      "entailment"
+    ],
+    "metadata": {
+      "document_id": "6",
+      "file_name": "130806ca141.pdf",
+      "nda_id": "nda-16",
+      "short_description": "Return of confidential information",
+      "hypothesis": "Receiving Party shall destroy or return some Confidential Information upon the termination of Agreement.",
+      "choice": "Entailment",
+      "url": "http://legacycontent.halifax.ca/council/agendasc/documents/130806ca141.PDF"
+    }
+  },
+  {
+    "id": "legal_compliance-016",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"1588052992CCTV%20Non%20Disclosure%20Agreement.pdf\" as Entailment, Contradiction, or NotMentioned: \"Confidential Information shall only include technical information.\"",
+    "expected_answer": "Entailment",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_8.txt"
+    ],
+    "source_id": "contractnli-8-nda-2",
+    "evidence": "WHEREAS the Discloser possesses certain information relating to the security set-up, security architecture, lay-out, security processes and procedures, designs, drawings, software and hardware configuration, computer programs, algorithms, services, customers etc that is confidential and proprietary in nature (hereinafter called as \"Confidential Information\"); and",
+    "acceptable_answers": [
+      "Entailment",
+      "Entailed",
+      "entailment"
+    ],
+    "metadata": {
+      "document_id": "8",
+      "file_name": "1588052992CCTV%20Non%20Disclosure%20Agreement.pdf",
+      "nda_id": "nda-2",
+      "short_description": "None-inclusion of non-technical information",
+      "hypothesis": "Confidential Information shall only include technical information.",
+      "choice": "Entailment",
+      "url": "https://www.hciwellington.gov.in/docs/1588052992CCTV%20Non%20Disclosure%20Agreement.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-017",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"18268-001%20Rev%20B%20Form%20Version%20in%20PDF.pdf\" as Entailment, Contradiction, or NotMentioned: \"Confidential Information shall only include technical information.\"",
+    "expected_answer": "Contradiction",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_11.txt"
+    ],
+    "source_id": "contractnli-11-nda-2",
+    "evidence": "The term “Confidential Information” means any and all tangible and intangible information disclosed to Receiver in oral, written, graphic, recorded, photographic, any machine-readable or in any other medium or form relating to the intellectual property, management, operations, products, inventions, suppliers, customers, financials of VIDAR or any present or contemplated project, contract or relationship between VIDAR and Receiver, including without limitation, any and all plans, Intellectual Property (defined below), know-how, computer programs, software (source and object code), algorithms, computer processing systems, techniques, methodologies, formulae, compilations of information, designs, drawings, schematics, analyses, evaluations, formulations, ingredients, samples, processes, machines, prototypes, mock-ups, product performance data, proposals, job notes, reports, records, specifications, manuals, supplier and customer lists and information, licenses, the prices it obtains or has obtained for the licensing of its software products and services, purchase and sales records, marketing information or any other information concerning the business and goodwill of VIDAR and any information which is identified as being of a confidential or proprietary nature or should be considered confidential under the circumstances.",
+    "acceptable_answers": [
+      "Contradiction",
+      "Contradicted",
+      "contradiction"
+    ],
+    "metadata": {
+      "document_id": "11",
+      "file_name": "18268-001%20Rev%20B%20Form%20Version%20in%20PDF.pdf",
+      "nda_id": "nda-2",
+      "short_description": "None-inclusion of non-technical information",
+      "hypothesis": "Confidential Information shall only include technical information.",
+      "choice": "Contradiction",
+      "url": "http://www.vidar.com/film/images/stories/PDFs/oem_resellers/18268-001%20Rev%20B%20Form%20Version%20in%20PDF.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-018",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"41629_1.pdf\" as Entailment, Contradiction, or NotMentioned: \"Confidential Information shall only include technical information.\"",
+    "expected_answer": "Contradiction",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_18.txt"
+    ],
+    "source_id": "contractnli-18-nda-2",
+    "evidence": "I acknowledge that The Business Partnership has provided, and/or has agreed to provide in the future, to me information of a confidential or proprietary nature (the Confidential Information) Confidential Information shall mean any information or data relating to any clients of The Business Partnership business or affairs disclosed whether in writing, orally or by any other means. ",
+    "acceptable_answers": [
+      "Contradiction",
+      "Contradicted",
+      "contradiction"
+    ],
+    "metadata": {
+      "document_id": "18",
+      "file_name": "41629_1.pdf",
+      "nda_id": "nda-2",
+      "short_description": "None-inclusion of non-technical information",
+      "hypothesis": "Confidential Information shall only include technical information.",
+      "choice": "Contradiction",
+      "url": "https://www.business-partnership.com/uploads/business/pdf/41629_1.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-019",
+    "domain": "legal_compliance",
+    "source_dataset": "ContractNLI",
+    "question": "Classify the following statement about the NDA \"5-NSK-Confidentiality-Agreement-for-Suppliers.pdf\" as Entailment, Contradiction, or NotMentioned: \"Confidential Information shall only include technical information.\"",
+    "expected_answer": "Contradiction",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/contractnli_21.txt"
+    ],
+    "source_id": "contractnli-21-nda-2",
+    "evidence": "2.1. Confidential Information means all confidential information relating to the Purpose which the Disclosing Party or any of its Affiliates, discloses or makes available, to the Receiving Party or any of its Affiliates, before, on or after the Effective Date.  This includes: c) all confidential or proprietary information relating to: the business, affairs, customers, clients, suppliers, plans, business opportunities, finances, pricing, operations, processes, product information, techniques, know-how, technical information, design, trade secrets and findings or analysis derived from Confidential Information, whether in tangible or intangible form.",
+    "acceptable_answers": [
+      "Contradiction",
+      "Contradicted",
+      "contradiction"
+    ],
+    "metadata": {
+      "document_id": "21",
+      "file_name": "5-NSK-Confidentiality-Agreement-for-Suppliers.pdf",
+      "nda_id": "nda-2",
+      "short_description": "None-inclusion of non-technical information",
+      "hypothesis": "Confidential Information shall only include technical information.",
+      "choice": "Contradiction",
+      "url": "https://www.nskeurope.com/content/dam/nskcmsr/downloads/literature_corporate/5-NSK-Confidentiality-Agreement-for-Suppliers.pdf"
+    }
+  },
+  {
+    "id": "legal_compliance-020",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "In the Open Ottawa zoning sample, what is the ZONE_CODE for the feature with UNIQUEID ZN00000664?",
+    "expected_answer": "O1",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00000664-ZONE_CODE",
+    "evidence": "{\"UNIQUEID\": \"ZN00000664\", \"ZONE_CODE\": \"O1\", \"ZONE_MAIN\": \"O1\", \"CONS_DATE\": \"June 25, 2008\", \"BYLAW_NUM\": \" \", \"ZNAME_EN\": \"Open Space Zones\", \"PARENTZONE\": \"O1\"}",
+    "acceptable_answers": [
+      "O1",
+      "o1"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "ZONE_CODE",
+      "uniqueid": "ZN00000664",
+      "properties": {
+        "UNIQUEID": "ZN00000664",
+        "ZONE_CODE": "O1",
+        "ZONE_MAIN": "O1",
+        "CONS_DATE": "June 25, 2008",
+        "BYLAW_NUM": " ",
+        "ZNAME_EN": "Open Space Zones",
+        "PARENTZONE": "O1"
+      }
+    }
+  },
+  {
+    "id": "legal_compliance-021",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "In the Open Ottawa zoning sample, what is the ZONE_MAIN value for the feature with UNIQUEID ZN00011575?",
+    "expected_answer": "R5",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00011575-ZONE_MAIN",
+    "evidence": "{\"UNIQUEID\": \"ZN00011575\", \"ZONE_CODE\": \"R5B[1717] S250 F(3.6)\", \"ZONE_MAIN\": \"R5\", \"CONS_DATE\": \"November 18, 2009\", \"BYLAW_NUM\": \"OMB order PL080119\", \"ZNAME_EN\": \"Residential Zone\", \"PARENTZONE\": \"R5\"}",
+    "acceptable_answers": [
+      "R5",
+      "r5"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "ZONE_MAIN",
+      "uniqueid": "ZN00011575",
+      "properties": {
+        "UNIQUEID": "ZN00011575",
+        "ZONE_CODE": "R5B[1717] S250 F(3.6)",
+        "ZONE_MAIN": "R5",
+        "CONS_DATE": "November 18, 2009",
+        "BYLAW_NUM": "OMB order PL080119",
+        "ZNAME_EN": "Residential Zone",
+        "PARENTZONE": "R5"
+      }
+    }
+  },
+  {
+    "id": "legal_compliance-022",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "In the Open Ottawa zoning sample, what is the CONS_DATE value for the feature with UNIQUEID ZN00001632?",
+    "expected_answer": "June 25, 2008",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00001632-CONS_DATE",
+    "evidence": "{\"UNIQUEID\": \"ZN00001632\", \"ZONE_CODE\": \"EP2\", \"ZONE_MAIN\": \"EP\", \"CONS_DATE\": \"June 25, 2008\", \"BYLAW_NUM\": \" \", \"ZNAME_EN\": \"Environmental Zones\", \"PARENTZONE\": \"EP\"}",
+    "acceptable_answers": [
+      "June 25, 2008",
+      "june 25, 2008"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "CONS_DATE",
+      "uniqueid": "ZN00001632",
+      "properties": {
+        "UNIQUEID": "ZN00001632",
+        "ZONE_CODE": "EP2",
+        "ZONE_MAIN": "EP",
+        "CONS_DATE": "June 25, 2008",
+        "BYLAW_NUM": " ",
+        "ZNAME_EN": "Environmental Zones",
+        "PARENTZONE": "EP"
+      }
+    }
+  },
+  {
+    "id": "legal_compliance-023",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "In the Open Ottawa zoning sample, what is the ZNAME_EN value for the feature with UNIQUEID ZN00000626?",
+    "expected_answer": "Mixed Use - Commercial Zones I",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00000626-ZNAME_EN",
+    "evidence": "{\"UNIQUEID\": \"ZN00000626\", \"ZONE_CODE\": \"GM13[434] H(20)\", \"ZONE_MAIN\": \"GM\", \"CONS_DATE\": \"June 25, 2008\", \"BYLAW_NUM\": \" \", \"ZNAME_EN\": \"Mixed Use - Commercial Zones I\", \"PARENTZONE\": \"GM\"}",
+    "acceptable_answers": [
+      "Mixed Use - Commercial Zones I",
+      "mixed use - commercial zones i"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "ZNAME_EN",
+      "uniqueid": "ZN00000626",
+      "properties": {
+        "UNIQUEID": "ZN00000626",
+        "ZONE_CODE": "GM13[434] H(20)",
+        "ZONE_MAIN": "GM",
+        "CONS_DATE": "June 25, 2008",
+        "BYLAW_NUM": " ",
+        "ZNAME_EN": "Mixed Use - Commercial Zones I",
+        "PARENTZONE": "GM"
+      }
+    }
+  },
+  {
+    "id": "legal_compliance-024",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "In the Open Ottawa zoning sample, what is the PARENTZONE value for the feature with UNIQUEID ZN00002140?",
+    "expected_answer": "I1",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00002140-PARENTZONE",
+    "evidence": "{\"UNIQUEID\": \"ZN00002140\", \"ZONE_CODE\": \"I1A H(15)\", \"ZONE_MAIN\": \"I1\", \"CONS_DATE\": \"June 25, 2008\", \"BYLAW_NUM\": \" \", \"ZNAME_EN\": \"Institutional Zones\", \"PARENTZONE\": \"I1\"}",
+    "acceptable_answers": [
+      "I1",
+      "i1"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "PARENTZONE",
+      "uniqueid": "ZN00002140",
+      "properties": {
+        "UNIQUEID": "ZN00002140",
+        "ZONE_CODE": "I1A H(15)",
+        "ZONE_MAIN": "I1",
+        "CONS_DATE": "June 25, 2008",
+        "BYLAW_NUM": " ",
+        "ZNAME_EN": "Institutional Zones",
+        "PARENTZONE": "I1"
+      }
+    }
+  },
+  {
+    "id": "legal_compliance-025",
+    "domain": "legal_compliance",
+    "source_dataset": "Open Ottawa Portal",
+    "question": "Which by-law number or order (BYLAW_NUM) is recorded for the Open Ottawa zoning feature with UNIQUEID ZN00011575?",
+    "expected_answer": "OMB order PL080119",
+    "answerable": true,
+    "scoring": "exact",
+    "source_docs": [
+      "docs/open_ottawa_zoning_sample.geojson"
+    ],
+    "source_id": "ottawa-ZN00011575-BYLAW_NUM",
+    "evidence": "{\"UNIQUEID\": \"ZN00011575\", \"ZONE_CODE\": \"R5B[1717] S250 F(3.6)\", \"ZONE_MAIN\": \"R5\", \"CONS_DATE\": \"November 18, 2009\", \"BYLAW_NUM\": \"OMB order PL080119\", \"ZNAME_EN\": \"Residential Zone\", \"PARENTZONE\": \"R5\"}",
+    "acceptable_answers": [
+      "OMB order PL080119",
+      "Omb Order Pl080119",
+      "omb order pl080119"
+    ],
+    "metadata": {
+      "dataset": "Zoning Bylaw 2008-250 feature service sample",
+      "field": "BYLAW_NUM",
+      "uniqueid": "ZN00011575",
+      "properties": {
+        "UNIQUEID": "ZN00011575",
+        "ZONE_CODE": "R5B[1717] S250 F(3.6)",
+        "ZONE_MAIN": "R5",
+        "CONS_DATE": "November 18, 2009",
+        "BYLAW_NUM": "OMB order PL080119",
+        "ZNAME_EN": "Residential Zone",
+        "PARENTZONE": "R5"
+      }
+    }
+  }
+]

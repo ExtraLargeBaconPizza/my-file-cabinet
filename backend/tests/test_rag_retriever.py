@@ -1,0 +1,93 @@
+﻿from __future__ import annotations
+
+from pathlib import Path
+
+from backend.rag.retriever import CrossEncoderReranker, HybridRetriever, parse_date_range
+from backend.rag.prompts import get_domain_preset
+from backend.storage.lancedb_store import init_lancedb, open_chunks_table
+from backend.storage.sqlite_store import init_sqlite, get_connection, insert_entity_links
+from backend.ingestion.indexer import LocalEmbedder
+
+
+def _seed_chunks(lancedb_dir: Path, rows):
+    db = init_lancedb(lancedb_dir)
+    table = db.open_table("chunks")
+    table.add(rows)
+
+
+def test_hybrid_retrieval_metadata_filter_and_refusal(tmp_path: Path):
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    init_sqlite(sqlite_path)
+    init_lancedb(lance_dir)
+    embedder = LocalEmbedder(dim=1024)
+
+    rows = []
+    texts = [
+        ("1:0", 1, "C:/docs/contracts/a.pdf", "contracts", "pdf", 2, "Vendor A indemnifies Client for losses.", "Indemnity"),
+        ("2:0", 2, "C:/docs/contracts/b.pdf", "contracts", "pdf", 3, "Vendor B limits liability and excludes indemnity.", "Liability"),
+        ("3:0", 3, "C:/docs/hr/policy.md", "hr", "md", 1, "Employees receive 15 vacation days.", "Policy"),
+    ]
+    vecs = embedder.embed_texts([t[6] for t in texts])
+    for (cid, fid, path, folder, ftype, page, text, header), vec in zip(texts, vecs):
+        rows.append({
+            "chunk_id": cid, "file_id": fid, "file_path": path, "folder_tag": folder, "file_type": ftype,
+            "page_number": page, "bbox_json": '[{"page":2,"l":1.0,"t":2.0,"r":3.0,"b":4.0}]', "section_header": header, "effective_date": "",
+            "entities_json": "[]", "text": text, "vector": vec,
+        })
+    _seed_chunks(lance_dir, rows)
+
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    preset = get_domain_preset("legal_compliance")
+
+    # metadata filter should keep only pdf/contracts
+    res = retriever.retrieve("indemnity clause", filters={"file_type": "pdf", "folder": "contracts"}, preset=preset, top_k=5)
+    assert res["chunks"]
+    assert all(c.file_type == "pdf" for c in res["chunks"])
+    assert all("contracts" in c.file_path.lower() or c.folder_tag == "contracts" for c in res["chunks"])
+    assert all(c.bbox_json and c.bbox_json != "[]" for c in res["chunks"])
+
+    # low-confidence refusal
+    res2 = retriever.retrieve("quantum flux capacitor warranty", filters={}, preset=preset, top_k=5)
+    assert res2["refused"] is True
+    assert res2["chunks"] == [] or res2["best_rerank_score"] < res2["threshold"]
+
+
+def test_retriever_accepts_string_date_range_filter(tmp_path: Path):
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    init_sqlite(sqlite_path)
+    init_lancedb(lance_dir)
+    embedder = LocalEmbedder(dim=1024)
+    texts = [
+        ("1:0", 1, "C:/docs/q4.txt", "docs", "txt", 1, "Goodwill impairment charge of $1.9 million in Q4 2019.", "Results", "2019-11-15"),
+        ("2:0", 2, "C:/docs/q3.txt", "docs", "txt", 1, "Goodwill impairment charge of $14.7 million in Q3 2018.", "Results", "2018-08-15"),
+    ]
+    vecs = embedder.embed_texts([t[6] for t in texts])
+    rows = []
+    for (cid, fid, path, folder, ftype, page, text, header, eff), vec in zip(texts, vecs):
+        rows.append({
+            "chunk_id": cid, "file_id": fid, "file_path": path, "folder_tag": folder, "file_type": ftype,
+            "page_number": page, "bbox_json": "[]", "section_header": header, "effective_date": eff,
+            "entities_json": "[]", "text": text, "vector": vec,
+        })
+    _seed_chunks(lance_dir, rows)
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    res = retriever.retrieve(
+        "goodwill impairment charge fourth quarter 2019",
+        filters={"date_range": "2019-10-01 to 2019-12-31"},
+        preset=get_domain_preset("accounting_finance"),
+        top_k=5,
+    )
+    assert [c.chunk_id for c in res["chunks"]] == ["1:0"]
+    assert parse_date_range("2019-10-01 to 2019-12-31") == ("2019-10-01", "2019-12-31")
+    assert parse_date_range({"start": "2019-01-01", "end": "2019-12-31"}) == ("2019-01-01", "2019-12-31")
+    assert parse_date_range("Q4 2019") == ("2019-01-01", "2019-12-31")
+
+
+def test_cross_encoder_reranker_has_offline_fallback(tmp_path: Path):
+    reranker = CrossEncoderReranker(model_path=tmp_path / "missing-reranker")
+    assert reranker.backend == "fallback"
+    scores = reranker.score("indemnity clause", ["Vendor indemnity clause", "Vacation policy"])
+    assert len(scores) == 2
+    assert scores[0] > scores[1]

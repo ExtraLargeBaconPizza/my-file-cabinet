@@ -1,0 +1,289 @@
+{
+  "name": "MyFileCabiNet Evaluation Suite",
+  "source_catalog": "data/EVALUATION_DATASETS.md",
+  "generated_at": "2026-12-17T09:55:30Z",
+  "test_cases_per_domain": 25,
+  "domains": {
+    "explicit_abstention": {
+      "description": "Explicit abstention & refusal (SQuAD 2.0, RGB, HaluEval)",
+      "docs_dir": "explicit_abstention/docs",
+      "raw_dir": "explicit_abstention/raw",
+      "test_cases_file": "explicit_abstention/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 28,
+      "docs_size_bytes": 125217,
+      "raw_size_bytes": 117679651,
+      "datasets": [
+        {
+          "name": "SQuAD 2.0",
+          "raw_dir": "explicit_abstention/raw/squad_v2",
+          "source_urls": [
+            "https://huggingface.co/datasets/rajpurkar/squad_v2"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 17720493
+        },
+        {
+          "name": "RGB",
+          "raw_dir": "explicit_abstention/raw/rgb",
+          "source_urls": [
+            "https://github.com/chen700564/RGB"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 36510823
+        },
+        {
+          "name": "HaluEval",
+          "raw_dir": "explicit_abstention/raw/halueval",
+          "source_urls": [
+            "https://github.com/RUCAIBox/HaluEval"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 63448335
+        }
+      ]
+    },
+    "multihop_reasoning": {
+      "description": "Multi-hop synthesis (MuSiQue, HotpotQA, 2WikiMultiHopQA)",
+      "docs_dir": "multihop_reasoning/docs",
+      "raw_dir": "multihop_reasoning/raw",
+      "test_cases_file": "multihop_reasoning/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 244,
+      "docs_size_bytes": 122899,
+      "raw_size_bytes": 1032652799,
+      "datasets": [
+        {
+          "name": "MuSiQue",
+          "raw_dir": "multihop_reasoning/raw/musique",
+          "source_urls": [
+            "https://huggingface.co/datasets/dgslibisey/MuSiQue",
+            "https://github.com/stonybrooknlp/musique"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 271486483
+        },
+        {
+          "name": "HotpotQA",
+          "raw_dir": "multihop_reasoning/raw/hotpotqa",
+          "source_urls": [
+            "https://huggingface.co/datasets/hotpotqa/hotpot_qa",
+            "https://hotpotqa.github.io/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 359239231
+        },
+        {
+          "name": "2WikiMultiHopQA",
+          "raw_dir": "multihop_reasoning/raw/2wikimultihopqa",
+          "source_urls": [
+            "https://github.com/Alab-NII/2wikimultihopqa",
+            "https://huggingface.co/datasets/xanhho/2WikiMultihopQA"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 401927085
+        }
+      ]
+    },
+    "real_estate_trades": {
+      "description": "Real estate & trades (NYC DOB, Open Toronto, SEC EDGAR REIT leases, InterNACHI)",
+      "docs_dir": "real_estate_trades/docs",
+      "raw_dir": "real_estate_trades/raw",
+      "test_cases_file": "real_estate_trades/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 19,
+      "docs_size_bytes": 127965817,
+      "raw_size_bytes": 128225964,
+      "datasets": [
+        {
+          "name": "NYC DOB Permits",
+          "raw_dir": "real_estate_trades/raw/nyc_dob_permits",
+          "source_urls": [
+            "https://data.cityofnewyork.us/Housing-Development/DOB-Permit-Issuance/ipu4-2q9a"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 22873754
+        },
+        {
+          "name": "Open Toronto Permits",
+          "raw_dir": "real_estate_trades/raw/open_toronto_permits",
+          "source_urls": [
+            "https://open.toronto.ca/dataset/building-permits-active/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 63082885
+        },
+        {
+          "name": "SEC-EDGAR REIT Leases",
+          "raw_dir": "real_estate_trades/raw/sec_edgar_reit_leases",
+          "source_urls": [
+            "https://efts.sec.gov/LATEST/search-index"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 351695
+        },
+        {
+          "name": "InterNACHI Reports",
+          "raw_dir": "real_estate_trades/raw/internachi_reports",
+          "source_urls": [
+            "https://www.nachi.org/home-inspection-report-samples.htm"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 41917630
+        }
+      ]
+    },
+    "healthcare": {
+      "description": "Healthcare (PubMedQA, BioASQ Task B, Synthea EHR)",
+      "docs_dir": "healthcare/docs",
+      "raw_dir": "healthcare/raw",
+      "test_cases_file": "healthcare/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 27,
+      "docs_size_bytes": 12197289,
+      "raw_size_bytes": 457805364,
+      "datasets": [
+        {
+          "name": "PubMedQA",
+          "raw_dir": "healthcare/raw/pubmedqa",
+          "source_urls": [
+            "https://huggingface.co/datasets/qiaojin/PubMedQA",
+            "https://pubmedqa.github.io/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 300496724
+        },
+        {
+          "name": "BioASQ (Task B)",
+          "raw_dir": "healthcare/raw/bioasq",
+          "source_urls": [
+            "https://huggingface.co/datasets/jmhb/BioASQ-taskb",
+            "http://bioasq.org/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 11043189
+        },
+        {
+          "name": "Synthea EHR",
+          "raw_dir": "healthcare/raw/synthea",
+          "source_urls": [
+            "https://github.com/synthetichealth/synthea",
+            "https://synthetichealth.github.io/synthea-sample-data/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 146265451
+        }
+      ]
+    },
+    "accounting_finance": {
+      "description": "Accounting & finance (TAT-QA, FinQA)",
+      "docs_dir": "accounting_finance/docs",
+      "raw_dir": "accounting_finance/raw",
+      "test_cases_file": "accounting_finance/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 25,
+      "docs_size_bytes": 78271,
+      "raw_size_bytes": 126302399,
+      "datasets": [
+        {
+          "name": "TAT-QA",
+          "raw_dir": "accounting_finance/raw/tatqa",
+          "source_urls": [
+            "https://huggingface.co/datasets/next-tat/TAT-QA",
+            "https://github.com/NExTplusplus/TAT-QA"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 17138868
+        },
+        {
+          "name": "FinQA",
+          "raw_dir": "accounting_finance/raw/finqa",
+          "source_urls": [
+            "https://github.com/czyssrs/FinQA"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 109163531
+        }
+      ]
+    },
+    "legal_compliance": {
+      "description": "Legal & compliance (CUAD, ContractNLI, Open Ottawa)",
+      "docs_dir": "legal_compliance/docs",
+      "raw_dir": "legal_compliance/raw",
+      "test_cases_file": "legal_compliance/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 27,
+      "docs_size_bytes": 7081468,
+      "raw_size_bytes": 112304724,
+      "datasets": [
+        {
+          "name": "CUAD",
+          "raw_dir": "legal_compliance/raw/cuad",
+          "source_urls": [
+            "https://huggingface.co/datasets/theatticusproject/cuad"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 40128638
+        },
+        {
+          "name": "ContractNLI",
+          "raw_dir": "legal_compliance/raw/contract_nli",
+          "source_urls": [
+            "https://github.com/stanfordnlp/contract-nli"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 65362913
+        },
+        {
+          "name": "Open Ottawa Portal",
+          "raw_dir": "legal_compliance/raw/open_ottawa",
+          "source_urls": [
+            "https://open.ottawa.ca/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 6813173
+        }
+      ]
+    },
+    "general_business": {
+      "description": "General business (QMSum, Enron Email)",
+      "docs_dir": "general_business/docs",
+      "raw_dir": "general_business/raw",
+      "test_cases_file": "general_business/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 12,
+      "docs_size_bytes": 139883,
+      "raw_size_bytes": 460656343,
+      "datasets": [
+        {
+          "name": "QMSum",
+          "raw_dir": "general_business/raw/qmsum",
+          "source_urls": [
+            "https://github.com/Yale-LILY/QMSum"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 17401556
+        },
+        {
+          "name": "Enron Email Dataset",
+          "raw_dir": "general_business/raw/enron",
+          "source_urls": [
+            "https://www.cs.cmu.edu/~enron/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 443254787
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Raw datasets are stored under <domain>/raw/<dataset>/ and are skipped on re-download.",
+    "NYC DOB Permits raw file is a 50,000-row sample (ordered by issuance_date DESC) of the full Socrata dataset.",
+    "SEC EDGAR REIT lease exhibits are Exhibit 10 documents returned by EDGAR full-text search for SIC 6798 (REITs).",
+    "Open Ottawa includes a 1,000-feature sample from the Zoning Bylaw 2008-250 feature service plus consolidated by-law PDFs from ottawa.ca.",
+    "BioASQ Task B is the public Hugging Face mirror (jmhb/BioASQ-taskb); the official participants area requires registration.",
+    "2WikiMultiHopQA is the Hugging Face mirror (xanhho/2WikiMultihopQA); the linked GitHub repository is no longer available.",
+    "Enron raw archive is complete; docs/ contains 10 representative emails for ingestion and Q&A.",
+    "InterNACHI docs/ contains the downloaded sample inspection report PDFs."
+  ]
+}

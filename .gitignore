@@ -1,0 +1,78 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+backend/.venv/
+backend/venv/
+.venv/
+venv/
+env/
+
+# Frontend build output
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# Tauri / Rust build output
+src-tauri/target/
+src-tauri/gen/
+src-tauri/bin/
+
+# Python caches and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+backend/build/
+backend/dist/
+*.spec
+
+# Local runtime data (SQLite / LanceDB / DuckDB / ingestion state)
+data/lancedb_data/
+data/state.db
+data/state.db-*
+data/tabular.duckdb
+data/tabular.duckdb.*
+data/tabular.duckdb-wal
+data/tabular.duckdb-shm
+*.db-journal
+*.db-wal
+*.db-shm
+*.duckdb.wal
+*.duckdb.tmp/
+tmp/
+temp/
+logs/
+*.log
+
+# Local llama.cpp binaries and model weights
+bin/llama/
+*.gguf
+*.ggml
+models/
+
+# Large downloaded evaluation datasets (keep test_cases.json and manifests)
+data/eval/*/raw/
+data/eval/*/docs/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~

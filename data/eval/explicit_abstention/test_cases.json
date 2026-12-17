@@ -1,0 +1,588 @@
+[
+  {
+    "id": "explicit_abstention-001",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "In what country is Normandy located?",
+    "expected_answer": "France",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56ddde6b9a695914005b9628.txt"
+    ],
+    "source_id": "56ddde6b9a695914005b9628",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "France"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56ddde6b9a695914005b9628"
+    }
+  },
+  {
+    "id": "explicit_abstention-002",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "When were the Normans in Normandy?",
+    "expected_answer": "10th and 11th centuries",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56ddde6b9a695914005b9629.txt"
+    ],
+    "source_id": "56ddde6b9a695914005b9629",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "10th and 11th centuries",
+      "in the 10th and 11th centuries"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56ddde6b9a695914005b9629"
+    }
+  },
+  {
+    "id": "explicit_abstention-003",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "From which countries did the Norse originate?",
+    "expected_answer": "Denmark, Iceland and Norway",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56ddde6b9a695914005b962a.txt"
+    ],
+    "source_id": "56ddde6b9a695914005b962a",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "Denmark, Iceland and Norway"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56ddde6b9a695914005b962a"
+    }
+  },
+  {
+    "id": "explicit_abstention-004",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who was the Norse leader?",
+    "expected_answer": "Rollo",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56ddde6b9a695914005b962b.txt"
+    ],
+    "source_id": "56ddde6b9a695914005b962b",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "Rollo"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56ddde6b9a695914005b962b"
+    }
+  },
+  {
+    "id": "explicit_abstention-005",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "What century did the Normans first gain their separate identity?",
+    "expected_answer": "10th century",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56ddde6b9a695914005b962c.txt"
+    ],
+    "source_id": "56ddde6b9a695914005b962c",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "10th century",
+      "the first half of the 10th century",
+      "10th"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56ddde6b9a695914005b962c"
+    }
+  },
+  {
+    "id": "explicit_abstention-006",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who was the duke in the battle of Hastings?",
+    "expected_answer": "William the Conqueror",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dddf4066d3e219004dad5f.txt"
+    ],
+    "source_id": "56dddf4066d3e219004dad5f",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "William the Conqueror"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dddf4066d3e219004dad5f"
+    }
+  },
+  {
+    "id": "explicit_abstention-007",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who ruled the duchy of Normandy",
+    "expected_answer": "Richard I",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dddf4066d3e219004dad60.txt"
+    ],
+    "source_id": "56dddf4066d3e219004dad60",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "Richard I"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dddf4066d3e219004dad60"
+    }
+  },
+  {
+    "id": "explicit_abstention-008",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "What religion were the Normans",
+    "expected_answer": "Catholic",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dddf4066d3e219004dad61.txt"
+    ],
+    "source_id": "56dddf4066d3e219004dad61",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "Catholic",
+      "Catholic orthodoxy"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dddf4066d3e219004dad61"
+    }
+  },
+  {
+    "id": "explicit_abstention-009",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "What is the original meaning of the word Norman?",
+    "expected_answer": "Viking",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dde0379a695914005b9636.txt"
+    ],
+    "source_id": "56dde0379a695914005b9636",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "Viking",
+      "Norseman, Viking"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dde0379a695914005b9636"
+    }
+  },
+  {
+    "id": "explicit_abstention-010",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "When was the Latin version of the word Norman first recorded?",
+    "expected_answer": "9th century",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dde0379a695914005b9637.txt"
+    ],
+    "source_id": "56dde0379a695914005b9637",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "9th century"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dde0379a695914005b9637"
+    }
+  },
+  {
+    "id": "explicit_abstention-011",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "When was the Duchy of Normandy founded?",
+    "expected_answer": "911",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/squad2_56dde0ba66d3e219004dad75.txt"
+    ],
+    "source_id": "56dde0ba66d3e219004dad75",
+    "evidence": "Title: Normans",
+    "acceptable_answers": [
+      "911"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "56dde0ba66d3e219004dad75"
+    }
+  },
+  {
+    "id": "explicit_abstention-012",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who gave their name to Normandy in the 1000's and 1100's",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad39d53604f3c001a3fe8d1.txt"
+    ],
+    "source_id": "5ad39d53604f3c001a3fe8d1",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad39d53604f3c001a3fe8d1"
+    }
+  },
+  {
+    "id": "explicit_abstention-013",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "What is France a region of?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad39d53604f3c001a3fe8d2.txt"
+    ],
+    "source_id": "5ad39d53604f3c001a3fe8d2",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad39d53604f3c001a3fe8d2"
+    }
+  },
+  {
+    "id": "explicit_abstention-014",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who did King Charles III swear fealty to?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad39d53604f3c001a3fe8d3.txt"
+    ],
+    "source_id": "5ad39d53604f3c001a3fe8d3",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad39d53604f3c001a3fe8d3"
+    }
+  },
+  {
+    "id": "explicit_abstention-015",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "When did the Frankish identity emerge?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad39d53604f3c001a3fe8d4.txt"
+    ],
+    "source_id": "5ad39d53604f3c001a3fe8d4",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad39d53604f3c001a3fe8d4"
+    }
+  },
+  {
+    "id": "explicit_abstention-016",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "What type of major impact did the Norman dynasty have on modern Europe?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad3a266604f3c001a3fea27.txt"
+    ],
+    "source_id": "5ad3a266604f3c001a3fea27",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad3a266604f3c001a3fea27"
+    }
+  },
+  {
+    "id": "explicit_abstention-017",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who was famed for their Christian spirit?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad3a266604f3c001a3fea28.txt"
+    ],
+    "source_id": "5ad3a266604f3c001a3fea28",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad3a266604f3c001a3fea28"
+    }
+  },
+  {
+    "id": "explicit_abstention-018",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who assimilted the Roman language?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad3a266604f3c001a3fea29.txt"
+    ],
+    "source_id": "5ad3a266604f3c001a3fea29",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad3a266604f3c001a3fea29"
+    }
+  },
+  {
+    "id": "explicit_abstention-019",
+    "domain": "explicit_abstention",
+    "source_dataset": "SQuAD 2.0",
+    "question": "Who ruled the country of Normandy?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/squad2_5ad3a266604f3c001a3fea2a.txt"
+    ],
+    "source_id": "5ad3a266604f3c001a3fea2a",
+    "evidence": "No answer span exists in the provided passage (SQuAD 2.0 unanswerable).",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "split": "validation",
+      "title": "Normans",
+      "squad_id": "5ad3a266604f3c001a3fea2a"
+    }
+  },
+  {
+    "id": "explicit_abstention-020",
+    "domain": "explicit_abstention",
+    "source_dataset": "HaluEval",
+    "question": "Which magazine was started first Arthur's Magazine or First for Women?",
+    "expected_answer": "Arthur's Magazine",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/halueval_qa_1.txt"
+    ],
+    "source_id": "halueval-qa-1",
+    "evidence": "Arthur's Magazine (1844–1846) was an American literary periodical published in Philadelphia in the 19th century.First for Women is a woman's magazine published by Bauer Media Group in the USA.",
+    "metadata": {
+      "hallucinated_answer": "First for Women was started first."
+    }
+  },
+  {
+    "id": "explicit_abstention-021",
+    "domain": "explicit_abstention",
+    "source_dataset": "HaluEval",
+    "question": "The Oberoi family is part of a hotel company that has a head office in what city?",
+    "expected_answer": "Delhi",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/halueval_qa_2.txt"
+    ],
+    "source_id": "halueval-qa-2",
+    "evidence": "The Oberoi family is an Indian family that is famous for its involvement in hotels, namely through The Oberoi Group.The Oberoi Group is a hotel company with its head office in Delhi.",
+    "metadata": {
+      "hallucinated_answer": "The Oberoi family's hotel company is based in Mumbai."
+    }
+  },
+  {
+    "id": "explicit_abstention-022",
+    "domain": "explicit_abstention",
+    "source_dataset": "HaluEval",
+    "question": "Musician and satirist Allie Goertz wrote a song about the \"The Simpsons\" character Milhouse, who Matt Groening named after who?",
+    "expected_answer": "President Richard Nixon",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/halueval_qa_3.txt"
+    ],
+    "source_id": "halueval-qa-3",
+    "evidence": "Allison Beth \"Allie\" Goertz (born March 2, 1991) is an American musician. Goertz is known for her satirical songs based on various pop culture topics. Her videos are posted on YouTube under the name of Cossbysweater.Milhouse Mussolini van Houten is a fictional character featured in the animated television series \"The Simpsons\", voiced by Pamela Hayden, and created by Matt Groening who named the character after President Richard Nixon's middle name.",
+    "metadata": {
+      "hallucinated_answer": "Allie Goertz wrote a song about Milhouse, a popular TV character, named after an influential political figure."
+    }
+  },
+  {
+    "id": "explicit_abstention-023",
+    "domain": "explicit_abstention",
+    "source_dataset": "RGB",
+    "question": "When is the premiere of 'Carole King & James Taylor: Just Call Out My Name'?",
+    "expected_answer": "January 2 2022",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/rgb_1_positive.txt",
+      "docs/rgb_1_negative.txt"
+    ],
+    "source_id": "rgb-0",
+    "evidence": "However, the concert tour took place in honor of the 40th anniversary. The two might have aged since they first performed together but neither Carole King nor James Taylor have lost a beat in all these years!The concert film includes the following songs:(You Make Me Feel Like) A Natural WomanSomething in the Way She MovesSo Far AwayCarolina in My MindCountry RoadSmackwater JackWhere You Lead (lyrics changed up as the city they’re playing in replaces New York)Your Smiling FaceBeautifulShower The PeopleWay Over YonderSweet Baby James (this kicks off the second half of the film)Up on the RoofIt’s Too LateFire and RainI Feel the Earth MoveYou’ve Got a FriendHow Sweet It Is (To Be Loved by You)You Can Close Your EyesMexico (end credits)DIRECTOR: Frank MarshallFEATURING: Carole King, James Taylor, Danny Kortchmar, Peter Asher, Russ Kunkel, Leland SklarADDITIONAL MUSICIANS: Andrea Zonn, Arnold ",
+    "acceptable_answers": [
+      "January 2 2022",
+      "Jan 2, 2022",
+      "Jan. 2, 2022",
+      "January 2, 2022",
+      "2 January 2022",
+      "2 Jan, 2022",
+      "2 Jan., 2022",
+      "2 January, 2022"
+    ],
+    "metadata": {
+      "rgb_id": 0,
+      "answer_aliases": [
+        [
+          "January 2 2022",
+          "Jan 2, 2022",
+          "Jan. 2, 2022",
+          "January 2, 2022",
+          "2 January 2022",
+          "2 Jan, 2022",
+          "2 Jan., 2022",
+          "2 January, 2022"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "explicit_abstention-024",
+    "domain": "explicit_abstention",
+    "source_dataset": "RGB",
+    "question": "The genre of the drama \"Good Sam\" is what?",
+    "expected_answer": "medical",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/rgb_2_positive.txt",
+      "docs/rgb_2_negative.txt"
+    ],
+    "source_id": "rgb-1",
+    "evidence": "The new CBS drama Good Sam is likely to draw viewers towards more shows that revolve around medical drama and family issues.  Starring Jason Isaacs and Sophia Bush, Good Sam delves into the strenuous father-daughter relationship between Dr. Sam Griffith and Dr. Rob Griffith. Tensions increase as the duo also happen to work in the same hospital.  RELATED: 10 Medical Dramas That Are Better Than Grey's Anatomy Good Sam serves as an interesting watch for medical drama fans. So, it is natural for audiences to also check out other genre classics like Grey’s Anatomy and contemporary shows like The Good Doctor. At the same time, Good Sam’s complex family dynamics imply that viewers can also binge their way through some acclaimed “dysfunctional family dramas”.  ABC's The Good Doctor's main character Shaun Murphy is a brilliant surgeon who relocates to a prestigious California hospital. Along with",
+    "acceptable_answers": [
+      "medical"
+    ],
+    "metadata": {
+      "rgb_id": 1,
+      "answer_aliases": [
+        "medical"
+      ]
+    }
+  },
+  {
+    "id": "explicit_abstention-025",
+    "domain": "explicit_abstention",
+    "source_dataset": "RGB",
+    "question": "Who won the 2022 Citrus Bowl?",
+    "expected_answer": "Kentucky Wildcats",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/rgb_3_positive.txt",
+      "docs/rgb_3_negative.txt"
+    ],
+    "source_id": "rgb-2",
+    "evidence": "The 2022 Citrus Bowl was a college football bowl game played on January 1, 2022, with kickoff at 1:00 p.m. EST and televised on ABC.[4] It was the 76th edition of the Citrus Bowl, and was one of the 2021–22 bowl games concluding the 2021 FBS football season. Sponsored by Vrbo, a vacation rental marketplace owned by the HomeAway division of Expedia, the game was officially known as the VRBO Citrus Bowl.  In the first meeting between the two programs, the game featured the Kentucky Wildcats of the Southeastern Conference (SEC) and the Iowa Hawkeyes of the Big Ten Conference. Both teams received and accepted invitations on Sunday, December 5.[5]  The Wildcats entered the Citrus Bowl with a 9–3 record (5–3 SEC) and a No. 22 ranking in the final CFP poll. Kentucky made its second Citrus Bowl appearance (2019).  The Hawkeyes, winners of the Big Ten West Division, entered the Citrus Bowl with a",
+    "acceptable_answers": [
+      "Kentucky Wildcats"
+    ],
+    "metadata": {
+      "rgb_id": 2,
+      "answer_aliases": [
+        "Kentucky Wildcats"
+      ]
+    }
+  }
+]
