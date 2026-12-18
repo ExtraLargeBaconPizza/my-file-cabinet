@@ -1,6 +1,4 @@
 export type Settings = {
-  domain_profile: string;
-  domain_profiles: string[];
   onboarding_complete: boolean;
   user_profile: string;
   model_source_dir: string | null;
@@ -114,7 +112,6 @@ export type Citation = { file_id?: number; file_path?: string; page_number?: num
 export type ChatSession = {
   id: number;
   title: string;
-  domain_profile?: string;
   created_at?: string;
   updated_at?: string;
 };
@@ -275,7 +272,7 @@ export function streamSse<T>(path: string, onEvent: (data: T) => void, onError?:
 
 export type ChatEvent = { type: string; data: any };
 
-export async function* streamChat(body: { message: string; session_id?: number | null; domain_profile?: string | null; filters?: Record<string, any>; request_id?: string }, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
+export async function* streamChat(body: { message: string; session_id?: number | null; filters?: Record<string, any>; request_id?: string }, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
   const request = () => fetch(`${BASE}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   let res: Response;
   try {

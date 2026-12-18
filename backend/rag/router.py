@@ -15,15 +15,42 @@ class RouteDecision:
     filters: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
     subqueries: list[str] = field(default_factory=list)
+    domain_hint: str = "general_business"
 
 
 INTENTS = {"CONVERSATIONAL", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
+
+DOMAIN_HINTS = {
+    "legal_compliance",
+    "healthcare",
+    "government_compliance",
+    "accounting_finance",
+    "real_estate_trades",
+    "general_business",
+}
+
+_DOMAIN_HINT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("healthcare", re.compile(r"\b(patient|medical|clinical|clinic|copay|diagnos[ie]s?|dosage|dose|medication|prescription|physician|provider|hospital|treatment|hipaa|lab results?|symptom)\b")),
+    ("real_estate_trades", re.compile(r"\b(property|properties|lease|tenant|landlord|inspection|permit|appraisal|deed|mortgage|contractor|renovation|job site|real estate)\b")),
+    ("government_compliance", re.compile(r"\b(government|regulation|regulatory|statute|ordinance|compliance|agency|public policy|policy number|obligations?)\b")),
+    ("legal_compliance", re.compile(r"\b(contract|clause|indemnif\w*|liability|lawsuit|attorney|legal|nda|non-disclosure|terms and conditions|termination|discrepanc\w*)\b")),
+    ("accounting_finance", re.compile(r"\b(invoice|ledger|revenue|expense|budget|payroll|accounting|finance|financial|tax return|balance sheet|profit|spreadsheet|workbook|vendor|amount|total|subtotal)\b")),
+]
+
+
+def _heuristic_domain_hint(query: str) -> str:
+    ql = (query or "").lower()
+    for key, pattern in _DOMAIN_HINT_PATTERNS:
+        if pattern.search(ql):
+            return key
+    return "general_business"
 
 
 def _heuristic_route(query: str) -> RouteDecision | None:
     q = query.strip()
     ql = q.lower()
     filters: dict[str, Any] = {}
+    domain_hint = _heuristic_domain_hint(q)
     mtype = re.search(r"\b(pdf|docx|xlsx|csv|jsonl|json|email|eml|msg|image|png|jpg)\b", ql)
     if mtype:
         t = mtype.group(1)
@@ -37,10 +64,10 @@ def _heuristic_route(query: str) -> RouteDecision | None:
         filters["date_range"] = {"start": f"{y}-01-01", "end": f"{y}-12-31"}
 
     if re.match(r"^(hi|hello|hey|thanks|thank you|ok|okay|cool|great|ping|yo)\b", ql) or                re.fullmatch(r"(hi|hello|hey|thanks|thank you|ok|okay|cool|great|test|testing|ping|yo|you there|are you there|how are you( doing)?|how's it going|what's up|good morning|good afternoon|good evening|good night|nice|perfect|awesome|got it|makes sense|understood|bye|goodbye)[\s!.,?]*", ql) or                (re.search(r"\b(summarize that|rewrite that|make it shorter|bullet points)\b", ql) and len(ql.split()) < 10):
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, reason="heuristic: conversational")
+        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: conversational")
 
     if re.search(r"\b(folders?|files?|documents?|sources?)\b.*\b(access|have|connected|indexed|watched|available|searching|searchable)\b", ql) or                re.search(r"\b(what can you do|who are you|what are you|how do you work|what folders|what files|what documents|connected folders|watched folders|your capabilities)\b", ql):
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters={}, reason="heuristic: app/meta question")
+        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters={}, domain_hint=domain_hint, reason="heuristic: app/meta question")
 
     looks_like_request = bool(
         "?" in q
@@ -50,21 +77,21 @@ def _heuristic_route(query: str) -> RouteDecision | None:
         )
     )
     if not looks_like_request:
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, reason="heuristic: not a question")
+        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: not a question")
 
     if re.search(r"\b(tell me about|explain|describe|summarize|summary of|overview of|walk me through|what does .* say|what was covered|covered in)\b", ql):
-        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, reason="heuristic: direct lookup")
+        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: direct lookup")
 
     if (re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b", ql) and        re.search(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b", ql)) or        re.search(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b", ql) or        (re.search(r"\b(total|sum|average|avg|count|how many)\b", ql) and re.search(r"\b(spreadsheet|xlsx|csv|jsonl|ledger|table)\b", ql)):
-        return RouteDecision(intent="TABULAR_ANALYTICS", thinking_enabled=True, filters=filters, reason="heuristic: tabular analytics")
+        return RouteDecision(intent="TABULAR_ANALYTICS", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: tabular analytics")
 
     if re.search(r"\b(compare|contrast|difference|differences|discrepanc|contradict|timeline|across|between .* and .*|reconcile|which .* but .*|summarize .* across)\b", ql):
-        return RouteDecision(intent="MULTIHOP_REASONING", thinking_enabled=True, filters=filters, reason="heuristic: multihop reasoning")
+        return RouteDecision(intent="MULTIHOP_REASONING", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: multihop reasoning")
 
     if re.search(r"\b(what is|what's|when is|when did|who is|where is|find|show me|look up|policy for|amount for|date of)\b", ql):
-        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, reason="heuristic: direct lookup")
+        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: direct lookup")
     if len(ql.split()) <= 14:
-        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, reason="heuristic: short lookup")
+        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: short lookup")
     return None
 
 
@@ -101,21 +128,33 @@ class IntentRouter:
             "content": (
                 "Classify the user query for a local RAG system. Return JSON only with keys: "
                 "intent (CONVERSATIONAL|DIRECT_LOOKUP|MULTIHOP_REASONING|TABULAR_ANALYTICS), "
+                "domain (legal_compliance|healthcare|government_compliance|accounting_finance|real_estate_trades|general_business), "
                 "filters (object with optional folder,date_range,file_type,entity_names), "
                 "subqueries (array of strings), reason (short). "
                 "Use CONVERSATIONAL for greetings, thanks, small talk, app/meta questions, or any message that is not asking a question or requesting information from documents. "
                 "Use DIRECT_LOOKUP only when the user is asking a question or requesting information that should be searched in local documents. "
                 "Use TABULAR_ANALYTICS for totals/counts/averages/filters over spreadsheets/jsonl/tables. "
-                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis."
+                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis. "
+                "Set domain to the subject area of the question and its likely source documents: "
+                "legal_compliance for contracts, clauses, policies, liability, and legal terms; "
+                "healthcare for medical records, clinical notes, medications, diagnoses, and providers; "
+                "government_compliance for regulations, statutes, permits with policy obligations, and government rules; "
+                "accounting_finance for invoices, ledgers, budgets, revenue, expenses, and spreadsheet totals; "
+                "real_estate_trades for leases, properties, inspections, permits, and job costs; "
+                "general_business for emails, general business documents, or when the subject is unclear."
             ),
         }
         user = {"role": "user", "content": f"Query: {query}\nJSON:"}
         try:
-            resp = await self.llm.chat_completion(messages=[prompt, user], temperature=0.0, max_tokens=220, enable_thinking=False)
+            resp = await self.llm.chat_completion(messages=[prompt, user], temperature=0.0, max_tokens=260, enable_thinking=False)
             obj = _extract_json_object(resp.content) or {}
             intent = str(obj.get("intent", "")).upper().strip()
             if intent not in INTENTS:
                 raise ValueError("bad intent")
+            raw_domain = str(obj.get("domain") or "").strip().lower()
+            if raw_domain == "other":
+                raw_domain = "general_business"
+            domain_hint = raw_domain if raw_domain in DOMAIN_HINTS else (heur.domain_hint if heur else "general_business")
             filters = obj.get("filters") if isinstance(obj.get("filters"), dict) else {}
             folder_filter = filters.get("folder")
             if isinstance(folder_filter, str) and folder_filter.strip().lower() in {"", "all", "any", "every", "*"}:
@@ -145,7 +184,10 @@ class IntentRouter:
                 filters=filters,
                 reason=str(obj.get("reason") or "llm classification"),
                 subqueries=[str(s) for s in subqueries[:4] if str(s).strip()],
+                domain_hint=domain_hint,
             )
+            if heur is not None:
+                heur.domain_hint = domain_hint
             if heur and heur.intent == "CONVERSATIONAL":
                 return heur
             if heur and heur.intent == "TABULAR_ANALYTICS" and intent != "TABULAR_ANALYTICS":

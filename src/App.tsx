@@ -12,9 +12,10 @@ import {
   apiBase, cancelChat, cancelIngestion, deleteChatSession, getAlerts, getChatSession, getChatSessions, getFolders, getIngestionStatus, getIngestionWarnings, getRuntimeConfig, getTestCaseDomains, optimizeMemory, pauseIngestion, previewFile, resumeIngestion, streamChat, streamSse,
   type Alert, type ChatSession, type Citation, type Folder, type IngestionProgress, type IngestionStatus, type RuntimeConfig, type TestCaseDomain,
 } from "./lib/api";
-import { baseName, domainLabel, folderLabel } from "./lib/constants";
+import { baseName, folderLabel } from "./lib/constants";
 
-type Msg = { id: string; role: "user" | "assistant"; text: string; citations?: Citation[]; thinking?: string; streaming?: boolean };
+type RouteMeta = { intent?: string; domain_hint?: string; thinking_enabled?: boolean; reason?: string };
+type Msg = { id: string; role: "user" | "assistant"; text: string; citations?: Citation[]; thinking?: string; streaming?: boolean; route?: RouteMeta };
 
 function friendlyStatus(message: string): string {
   const lower = message.toLowerCase();
@@ -108,6 +109,7 @@ function AppInner() {
   const ingestionEpochRef = useRef(0);
   const indexingBusy = indexingProgress?.status === "indexing" || indexingProgress?.status === "paused";
   const indexingPaused = indexingProgress?.status === "paused";
+  const devMode = runtimeConfig?.profile === "dev";
 
   const refreshSessions = async () => {
     try { setSessions((await getChatSessions()).sessions || []); } catch { /* backend starting */ }
@@ -263,14 +265,21 @@ function AppInner() {
     let answer = "";
     let thinking = "";
     let citations: Citation[] = [];
+    let routeMeta: RouteMeta | undefined;
     let cancelled = false;
     try {
-      for await (const event of streamChat({ message: text, session_id: sessionId, domain_profile: settings?.domain_profile || null, request_id: requestId }, controller.signal)) {
+      for await (const event of streamChat({ message: text, session_id: sessionId, request_id: requestId }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
           cancelled = true;
           break;
         }
         if (event.type === "route") {
+          routeMeta = {
+            intent: event.data.intent,
+            domain_hint: event.data.domain_hint,
+            thinking_enabled: event.data.thinking_enabled,
+            reason: event.data.reason,
+          };
           setStatusLine(event.data.intent === "TABULAR_ANALYTICS" ? "Checking spreadsheets..." : event.data.intent === "MULTIHOP_REASONING" ? "Cross-referencing documents..." : "Searching your files...");
         }
         if (event.type === "status") setStatusLine(friendlyStatus(String(event.data.message || "")));
@@ -288,7 +297,7 @@ function AppInner() {
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, route: routeMeta } : message));
       }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -568,12 +577,6 @@ function AppInner() {
                 </div>
                 <div className="scrollbar-thin max-h-[420px] space-y-3 overflow-auto p-3">
                   <div>
-                    <div className="px-1 text-[11px] font-medium text-muted">Workspace</div>
-                    <div className="mt-1.5 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
-                      <span className="truncate text-ink">{domainLabel(settings.domain_profile)}</span>
-                    </div>
-                  </div>
-                  <div>
                     <div className="flex items-center justify-between px-1 text-[11px] font-medium text-muted">
                       <span>Ingested folders</span>
                       <span>{folders.reduce((sum, folder) => sum + (folder.file_count ?? 0), 0)} files</span>
@@ -664,6 +667,13 @@ function AppInner() {
                             <div className="flex w-full max-w-3xl gap-3">
                               <MyFileCabiNetMark className="mt-1 h-5 w-5 shrink-0 opacity-80" />
                               <div className="min-w-0 flex-1">
+                                {devMode && message.route?.domain_hint ? (
+                                  <div className="mb-1.5 font-mono text-[10px] text-muted" title={message.route.reason || undefined}>
+                                    hint: {message.route.domain_hint}
+                                    {message.route.intent ? ` · intent: ${message.route.intent}` : ""}
+                                    {message.route.thinking_enabled ? " · thinking" : ""}
+                                  </div>
+                                ) : null}
                                 <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={setActiveCitation} />
                               </div>
                             </div>

@@ -275,8 +275,6 @@ def get_settings():
         from backend.ingestion.modes import get_indexing_mode
 
         return {
-            "domain_profile": get_setting(conn, "domain_profile", "general_business"),
-            "domain_profiles": get_setting(conn, "domain_profiles", []),
             "onboarding_complete": get_setting(conn, "onboarding_complete", False),
             "user_profile": get_setting(conn, "user_profile", ""),
             "model_source_dir": get_setting(conn, "model_source_dir", None),
@@ -298,12 +296,11 @@ def update_settings(payload: dict[str, Any] = Body(default_factory=dict)):
         new_mode = value
     conn = get_connection()
     try:
-        for key in ("domain_profile", "onboarding_complete", "user_profile", "model_source_dir"):
+        for key in ("onboarding_complete", "user_profile", "model_source_dir"):
             if key in payload:
                 set_setting(conn, key, payload[key])
         result = {
             "ok": True,
-            "domain_profile": get_setting(conn, "domain_profile", "general_business"),
             "onboarding_complete": get_setting(conn, "onboarding_complete", False),
             "user_profile": get_setting(conn, "user_profile", ""),
             "model_source_dir": get_setting(conn, "model_source_dir", None),

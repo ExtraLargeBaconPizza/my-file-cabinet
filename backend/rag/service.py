@@ -22,20 +22,6 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def get_domain_profile(sqlite_path=None) -> str:
-    conn = get_connection(sqlite_path) if sqlite_path else get_connection()
-    try:
-        row = conn.execute("SELECT value_json FROM app_settings WHERE key='domain_profile'").fetchone()
-        if not row:
-            return "general_business"
-        val = json.loads(row["value_json"])
-        return str(val)
-    except Exception:
-        return "general_business"
-    finally:
-        conn.close()
-
-
 def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
     table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
     cards: list[dict[str, Any]] = []
@@ -267,30 +253,30 @@ class RAGService:
         finally:
             conn.close()
 
-    async def answer_stream(self, *, message: str, session_id: int | None = None, domain_profile: str | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None) -> AsyncIterator[str]:
+    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None) -> AsyncIterator[str]:
         cancelled = cancel_check or (lambda: False)
         try:
-            preset = get_domain_preset(domain_profile or get_domain_profile(self.sqlite_path))
             route = await self.router.route(message, use_llm=self.llm.enabled)
             if cancelled():
                 return
+            preset = get_domain_preset(route.domain_hint)
             if filters:
                 route.filters = {**route.filters, **filters}
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "filters": route.filters, "reason": route.reason})
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": route.filters, "reason": route.reason})
 
             if route.intent == "CONVERSATIONAL":
-                async for ev in self._stream_conversational(message, preset, session_id=session_id, cancel_check=cancelled):
+                async for ev in self._stream_conversational(message, preset, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
                     yield ev
                 return
             if route.intent == "TABULAR_ANALYTICS":
-                async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled):
+                async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
                     yield ev
                 return
             if route.intent == "MULTIHOP_REASONING":
-                async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled):
+                async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
                     yield ev
                 return
-            async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled):
+            async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
                 yield ev
         except asyncio.CancelledError:
             raise
@@ -299,7 +285,7 @@ class RAGService:
             yield _sse("token", {"text": "I hit a temporary local error while answering. Please try again."})
             yield _sse("done", {"ok": False, "error": str(e), "citations": [], "session_id": session_id})
 
-    async def _stream_conversational(self, message: str, preset, *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+    async def _stream_conversational(self, message: str, preset, *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
         sys = build_system_prompt(preset) + "\nFor casual conversation, respond briefly and clearly."
         if re.search(r"\b(folders?|files?|documents?|sources?|access|connected|indexed|watched|searchable)\b", message.lower()):
             sys += self._connected_folders_context()
@@ -318,7 +304,7 @@ class RAGService:
         answer_parts: list[str] = []
         was_cancelled = False
         try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=min(0.5, preset.temperature + 0.1), max_tokens=400, enable_thinking=False):
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=min(0.5, preset.temperature + 0.1), max_tokens=400, enable_thinking=enable_thinking):
                 if cancel_check():
                     was_cancelled = True
                     break
@@ -362,7 +348,7 @@ class RAGService:
             })())
         return hits
 
-    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Searching local documents..."})
         result = await asyncio.to_thread(self.retriever.retrieve, message, filters=filters, preset=preset, top_k=8)
         if cancel_check():
@@ -410,7 +396,7 @@ class RAGService:
         answer_parts: list[str] = []
         was_cancelled = False
         try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=700, enable_thinking=False):
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=700, enable_thinking=enable_thinking):
                 if cancel_check():
                     was_cancelled = True
                     break
@@ -432,7 +418,7 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
 
-    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
         if subqueries:
             yield _sse("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
@@ -473,7 +459,7 @@ class RAGService:
         answer_parts: list[str] = []
         was_cancelled = False
         try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=900, enable_thinking=True):
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=900, enable_thinking=enable_thinking):
                 if cancel_check():
                     was_cancelled = True
                     break
@@ -497,7 +483,7 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.subqueries, "session_id": ctx.session_id})
 
-    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False) -> AsyncIterator[str]:
+    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
         schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=8)
         if not schema_cards:
@@ -511,7 +497,7 @@ class RAGService:
         user = f"Question:\n{message}\n\nAvailable table schemas:\n{schema_text}\n\nSQL:"
         sql_text = ""
         if self.llm.enabled:
-            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=300, enable_thinking=True)
+            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=300, enable_thinking=enable_thinking)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return

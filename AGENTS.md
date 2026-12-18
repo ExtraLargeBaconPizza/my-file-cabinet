@@ -146,14 +146,13 @@ _ctx:
    - Clean sans-serif prose/headers paired with monospace for paths, sizes, speeds, ETA, hardware specs, and metrics.
    - Hairline progress bars, flat bordered buttons, and vertically/horizontally centered `max-w-lg` wizard layout with fade transitions.
 
-2. **4-step dedicated full-screen onboarding (/src/components/onboarding/)**
+2. **Dedicated full-screen onboarding (/src/components/onboarding/)** (now 3 steps; workspace picker removed in Phase 9)
    - Welcome & hardware detection with `/api/system/hardware` probe summary, recommended tier explanation, and offline status.
-   - Workspace category picker with 5 free, unlocked workspace options and no licensing or revenue gates.
    - Model download & verification with auto-start recommended GGUF download, live SSE progress, SHA-256 verification, Continue, and "Skip for now".
   - Multi-folder picker via native Tauri dialog, file-count badges, removal, live ingestion progress, Finish Setup, and "Skip for now".
 
 3. **Settings drawer (/src/components/settings/)**
-   - Active local model display, watched folder management with error retry/recovery, workspace preset switching, system health/optimize, and cache clearing.
+   - Watched folder management with error retry/recovery, system health/optimize, cache clearing, and appearance/theme controls.
 
 4. **Backend streaming and model APIs (/backend/)**
    - `backend/inference/downloader.py`: async chunked httpx downloader with Range resume, live speed/ETA/percent tracking, SHA-256 verification, and SSE event stream.
@@ -178,7 +177,13 @@ _ctx:
 - **Pruned traversal and watcher gating** (`/backend/ingestion/watcher.py`): `iter_allowed_files()` prunes ignored directories (`node_modules`, `.git`, `.venv`, `dist`, `build`, `target`, etc.) before descent; watcher events, debounced queue, folder counts, and SSE progress only include eligible business documents.
 - **Tests** (`/backend/tests/test_filters.py`): allowlist/denylist, ignored directories, temp locks, and traversal pruning coverage.
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8)
+## Phase 9 Scope (implemented)
+- **Question-driven model tuning** (`/backend/rag/router.py`, `/backend/rag/service.py`): the user-selected Workspace setting is removed. `RouteDecision.domain_hint` is classified per question in the existing LLM classification JSON call (new `domain` key), with a deterministic keyword pre-classifier fallback (`_heuristic_domain_hint`) when the model is unavailable, invalid, or omits the field (LLM's valid hint is kept even when heuristic intent overrides fire). Presets in `DOMAIN_PRESETS` remain as an internal tuning table selected from `route.domain_hint` after routing; `route.thinking_enabled` is threaded into the generation/SQL calls instead of duplicated hardcoded flags; the `route` SSE event includes `domain_hint`.
+- **Workspace setting removal**: onboarding is a 3-step flow (Welcome → model download → folders; `DomainStep.tsx` deleted), settings drawer has no Workspace section, chat payloads no longer send `domain_profile`, and `/api/system/settings` no longer reads/writes/seeds `domain_profile` or `domain_profiles`. `ChatRequest.domain_profile` was removed (extra JSON keys are ignored for backwards compatibility). `chat_sessions.domain_profile` remains for schema compatibility and stores the detected preset key at session creation.
+- **Tests**: `backend/tests/test_rag_router.py` covers heuristic hints, LLM `domain` parsing, invalid-domain fallback, and override hint preservation; `backend/tests/test_question_driven_tuning.py` verifies `answer_stream` resolves the preset from the route hint, reports it, threads `thinking_enabled`, and falls back to `general_business`.
+- **Plan and reasoning**: `/data/QUESTION_DRIVEN_TUNING_PLAN.md`.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).
@@ -190,14 +195,14 @@ _ctx:
 - GET /api/system/alerts -> active runtime alerts + watchdog metrics.
 - GET /api/system/alerts/events -> 	ext/event-stream alert snapshots.
 - POST /api/system/alerts/optimize -> memory optimization/restart action result.
-- GET /api/system/settings / POST /api/system/settings -> app settings (domain profile, onboarding, model source dir, user profile).
+- GET /api/system/settings / POST /api/system/settings -> app settings (onboarding, model source dir, user profile, indexing mode). Workspace/domain profile is no longer a setting; tuning is derived per question by the intent router.
 - POST /api/system/cache/clear -> clear chat sessions/messages/summaries and local warning cache.
 - GET /api/folders / POST /api/folders / POST /api/folders/batch / DELETE /api/folders/{id} / POST /api/folders/{id}/rescan -> watched folder management (folders include `file_count`; rescan resets errored files and schedules a rescan).
 - GET /api/ingestion/status / GET /api/ingestion/warnings / GET /api/ingestion/events / GET /api/ingestion/progress -> ingestion progress, per-folder counts, and warnings. Progress SSE emits `status`, `total_files`, `processed_files`, `current_file`, `percent`, `eta_seconds`, `active_folder`.
 - POST /api/ingestion/pause / POST /api/ingestion/resume / POST /api/ingestion/cancel -> lifecycle controls for the active indexing batch.
 - POST /api/folders/remove body { "path": "..." } -> purge watched folder by path (same cascade as DELETE /api/folders/{id}).
 - GET /api/files/content / GET /api/files/preview -> local file content/preview for citation viewer.
-- POST /api/chat body { "message": "...", "session_id"?: number, "domain_profile"?: "...", "filters"?: {...}, "request_id"?: "..." } -> 	ext/event-stream with route/status/thinking/token/citation/sql/done events (done carries `cancelled` when stopped).
+- POST /api/chat body { "message": "...", "session_id"?: number, "filters"?: {...}, "request_id"?: "..." } -> 	ext/event-stream with route/status/thinking/token/citation/sql/done events (route includes `intent`, `thinking_enabled`, `domain_hint`, `filters`, `reason`; done carries `cancelled` when stopped).
 - POST /api/chat/cancel body { "request_id": "..." } -> cancels an in-flight chat stream, stops upstream llama-server streaming, and skips persisting the partial turn.
 
 ## Windows Process Management Rules

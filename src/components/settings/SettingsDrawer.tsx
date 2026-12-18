@@ -1,14 +1,13 @@
 ﻿import { useEffect, useState, type ReactNode } from "react";
 import {
   addFoldersBatch, clearCache, getFolders, removeFolder,
-  rescanFolder, retryFailedFolder, saveSettings,
+  rescanFolder, retryFailedFolder,
   type Alert, type Folder, type IngestionProgress, type IngestionStatus,
 } from "../../lib/api";
-import { DOMAIN_OPTIONS } from "../../lib/constants";
 import { useApp, type ThemePreference } from "../../store";
 import { FolderList } from "../folders/FolderList";
 import {
-  Button, ChevronDownIcon, ConfirmDialog, IconButton, LoaderIcon, MonitorIcon, MoonIcon,
+  Button, ConfirmDialog, IconButton, LoaderIcon, MonitorIcon, MoonIcon,
   SunIcon, TrashIcon, XIcon, cx,
 } from "../ui";
 
@@ -42,7 +41,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendOk, alerts, ingestion, indexingProgress = null, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
-  const { settings, theme, setTheme, setSettingsLocal } = useApp();
+  const { theme, setTheme } = useApp();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderBusy, setFolderBusy] = useState(false);
   const [retryingId, setRetryingId] = useState<number | null>(null);
@@ -66,8 +65,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendO
     const timer = window.setInterval(() => { void refreshFolders(); }, 2000);
     return () => window.clearInterval(timer);
   }, [open, indexingProgress?.status, indexingProgress?.active_folder]);
-
-  const workspaceValue = DOMAIN_OPTIONS.some((option) => option.key === settings?.domain_profile) ? String(settings?.domain_profile) : "other";
 
   const handleAddFolders = async (paths: string[]) => {
     if (!paths.length) return;
@@ -123,16 +120,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendO
       setFolderError(String(e?.message || e));
     } finally {
       setRetryingId(null);
-    }
-  };
-
-  const handleDomainChange = async (value: string) => {
-    try {
-      const next = await saveSettings({ domain_profile: value });
-      if (settings) setSettingsLocal({ ...settings, ...next });
-      await onChanged();
-    } catch (e: any) {
-      setFolderError(String(e?.message || e));
     }
   };
 
@@ -209,22 +196,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendO
               onResume={onResumeIndexing}
               onCancel={onCancelIndexing}
             />
-          </Section>
-
-          <Section title="Workspace">
-            <div className="relative">
-              <select
-                aria-label="Workspace"
-                value={workspaceValue}
-                onChange={(event) => void handleDomainChange(event.target.value)}
-                className="w-full appearance-none rounded-xl border border-line bg-surface py-2 pl-3 pr-10 text-sm text-ink"
-              >
-                {DOMAIN_OPTIONS.map((option) => (
-                  <option key={option.key} value={option.key} className="bg-panel text-ink">{option.label}</option>
-                ))}
-              </select>
-              <ChevronDownIcon className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            </div>
           </Section>
 
           <Section title="Conversations">

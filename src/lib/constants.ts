@@ -1,18 +1,5 @@
 import type { ModelInfo } from "./api";
 
-export const DOMAIN_OPTIONS = [
-  { key: "legal_compliance", label: "Legal & Compliance", desc: "Contracts, policies, and clause review" },
-  { key: "healthcare", label: "Healthcare", desc: "Clinical notes, labs, and care records" },
-  { key: "accounting_finance", label: "Accounting & Finance", desc: "Invoices, spreadsheets, and totals" },
-  { key: "real_estate_trades", label: "Real Estate & Trades", desc: "Leases, inspections, permits, and jobs" },
-  { key: "other", label: "Other", desc: "General business documents, emails, and more" },
-] as const;
-
-export function domainLabel(key?: string | null): string {
-  if (!key || key === "general_business") return "Other";
-  return DOMAIN_OPTIONS.find((item) => item.key === key)?.label || "Other";
-}
-
 export function prettyTier(tier?: string): string {
   if (!tier) return "Checking...";
   if (tier.includes("1")) return "Quick";

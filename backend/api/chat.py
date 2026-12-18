@@ -22,7 +22,6 @@ _cancel_ids: set[str] = set()
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     session_id: int | None = None
-    domain_profile: str | None = None
     filters: dict[str, Any] = Field(default_factory=dict)
     request_id: str | None = None
 
@@ -148,7 +147,6 @@ async def chat(req: ChatRequest):
             async for chunk in service.answer_stream(
                 message=req.message,
                 session_id=req.session_id,
-                domain_profile=req.domain_profile,
                 filters=req.filters,
                 cancel_check=cancel_check,
             ):

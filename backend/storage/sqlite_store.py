@@ -9,16 +9,6 @@ from typing import Any
 from backend.config import SQLITE_DB_PATH
 
 
-DOMAIN_PROFILES = [
-    "legal_compliance",
-    "healthcare",
-    "accounting_finance",
-    "real_estate_trades",
-    "general_business",
-    "other",
-]
-
-
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -187,8 +177,6 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
 
         now = _utc_now()
         defaults: dict[str, Any] = {
-            "domain_profile": "general_business",
-            "domain_profiles": DOMAIN_PROFILES,
             "model_source_dir": None,
             "user_profile": "",
             "onboarding_complete": False,
