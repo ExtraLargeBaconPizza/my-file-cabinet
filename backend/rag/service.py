@@ -305,7 +305,6 @@ def match_indexed_tabular_tables(
             continue
         accepted = bool(
             details["meta_overlap"]
-            or details["phrase_hits"]
             or len(details["col_overlap"]) >= 2
             or (details["col_overlap"] and has_cue)
         )

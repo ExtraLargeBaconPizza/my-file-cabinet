@@ -28,6 +28,12 @@ def _seed_sales_db(tmp_path: Path) -> Path:
             "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
             (2, "C:/docs/support_tickets.csv", "support_tickets", 1, json.dumps({"ticket_id": "TICKET_ID", "priority": "PRIORITY", "opened_date": "OPENED_DATE"})),
         )
+        conn.execute('CREATE TABLE "tbl_3_people" ("first" VARCHAR, "last" VARCHAR, "notes" VARCHAR)')
+        conn.execute("INSERT INTO \"tbl_3_people\" VALUES ('Ada', 'Lovelace', 'example')")
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (3, "C:/docs/people.csv", "people", 1, json.dumps({"first": "FIRST", "last": "LAST", "notes": "NOTES"})),
+        )
     return db
 
 
@@ -67,6 +73,12 @@ def test_match_indexed_tabular_tables_uses_file_and_column_metadata(tmp_path: Pa
         duckdb_path=db,
     )
     assert unrelated == []
+
+    generic_column_word = match_indexed_tabular_tables(
+        "Which story is told in first person about a long journey?",
+        duckdb_path=db,
+    )
+    assert generic_column_word == []
 
 
 def test_find_schema_cards_merges_all_duckdb_columns_and_samples(tmp_path: Path):
