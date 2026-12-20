@@ -26,7 +26,7 @@ export function WelcomeStep({ onNext }: { onNext: () => void | Promise<void> }) 
           {ready ? <CheckIcon className="h-4 w-4" /> : <LoaderIcon className="h-4 w-4 animate-spin" />}
         </span>
         <div className="min-w-0">
-          <div className="text-sm font-medium text-ink">{ready ? "System Calibrated" : "Checking your computer..."}</div>
+          <div className="text-sm font-medium text-ink">{ready ? "Hardware Evaluated" : "Checking your computer..."}</div>
           <div className="mt-0.5 text-xs leading-5 text-muted">{tierDescription(tier?.tier)}</div>
         </div>
       </div>

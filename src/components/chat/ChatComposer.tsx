@@ -12,7 +12,7 @@ type Props = {
 
 export function ChatComposer({ input, onInputChange, onSend, busy, onStop, textareaRef }: Props) {
   return (
-    <div className="rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle">
+    <div className="flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle">
       <textarea
         ref={textareaRef}
         value={input}
@@ -27,9 +27,9 @@ export function ChatComposer({ input, onInputChange, onSend, busy, onStop, texta
         rows={2}
         autoFocus
         aria-label="Ask a question about your connected files"
-        className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
+        className="h-full max-h-48 min-h-[52px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
       />
-      <div className="flex items-center justify-end gap-1.5 px-0.5 pt-1">
+      <div className="flex shrink-0 items-end">
         {busy ? (
           <IconButton
             variant="primary"
@@ -38,7 +38,7 @@ export function ChatComposer({ input, onInputChange, onSend, busy, onStop, texta
             title="Stop generating"
             className="h-9 w-9 rounded-full"
           >
-            <SquareIcon className="h-4 w-4" />
+            <SquareIcon className="h-4 w-4 fill-current" />
           </IconButton>
         ) : (
           <IconButton

@@ -84,11 +84,8 @@ export function friendlyStatus(message: string): string {
   return message;
 }
 
-export function thoughtLine(thinking: string, fallback: string): string {
-  const cleaned = thinking.replace(/[*_`#>]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned) return fallback;
-  const tail = cleaned.length > 140 ? cleaned.slice(-140).replace(/^\S*/, "").trim() || cleaned.slice(-140) : cleaned;
-  return `Thinking: ${tail}`;
+export function thoughtLine(_thinking: string, _fallback: string): string {
+  return "Thinking...";
 }
 
 export function resolveCitation(content: string, citations: Citation[]): Citation {
