@@ -132,6 +132,8 @@ def validate_read_only_sql(sql: str, *, allowed_tables: set[str] | None = None) 
         return SQLValidationResult(False, "SQL comments are not allowed")
     if FORBIDDEN_FUNCTIONS.search(scrubbed):
         return SQLValidationResult(False, "SQL table/file reader functions are not allowed")
+    if re.search(r"\b(?:from|join)\s+'", s, re.IGNORECASE):
+        return SQLValidationResult(False, "String-literal table sources are not allowed")
     identifiers = _strip_single_quoted_segments(s)
     disallowed = _disallowed_tables(identifiers, allowed_tables)
     if disallowed:

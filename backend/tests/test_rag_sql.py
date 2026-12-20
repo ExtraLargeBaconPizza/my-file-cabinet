@@ -57,6 +57,7 @@ def test_sql_validator_blocks_file_functions_and_disallowed_tables():
         "SELECT * FROM read_parquet('C:/secret.parquet')",
         "SELECT * FROM glob('C:/**')",
         "SELECT * FROM query('SELECT * FROM tbl_2_sheet1')",
+        "SELECT * FROM 'C:/secret.csv'",
     ]
     for q in bad:
         assert validate_read_only_sql(q).ok is False, q
