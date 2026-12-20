@@ -68,7 +68,7 @@ def test_prompts_do_not_hardcode_dataset_or_benchmark_details():
 
         async def chat_completion(self, messages, **kwargs):
             captured["system"] = messages[0]["content"]
-            return SimpleNamespace(content='{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+            return SimpleNamespace(content='{"verdict":"supported","reason":"ok"}')
 
     chunk = SimpleNamespace(chunk_id="c1", file_path="C:/docs/a.txt", page_number=1, text="Evidence text.")
     asyncio.run(verify_with_llm("Question?", "Answer.", [chunk], CaptureLLM()))

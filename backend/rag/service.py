@@ -496,7 +496,7 @@ class RAGService:
         citations: list[dict[str, Any]],
     ) -> tuple[Any, str, list[dict[str, Any]]]:
         outcome = await self.verifier.verify(question=question, answer=answer, chunks=hits, citations=citations)
-        final_answer = outcome.final_answer if outcome.revised else answer.strip()
+        final_answer = answer.strip()
         final_citations = trim_citations(final_answer, citations, hits, question=question)
         return outcome, final_answer, final_citations
 
@@ -534,16 +534,7 @@ class RAGService:
         events: list[str] = []
         if self.verifier.mode != "off":
             events.append(_sse("verification", outcome.telemetry()))
-        if outcome.revised:
-            reason_parts = list(outcome.reasons)
-            if outcome.llm_reason:
-                reason_parts.append(outcome.llm_reason)
-            events.append(_sse("revision", {
-                "text": final_answer,
-                "citations": final_citations,
-                "reason": "; ".join(reason_parts)[:300],
-            }))
-        elif final_citations != citations:
+        if final_citations != citations:
             events.append(_sse("citations", {"citations": final_citations}))
         events.append(_sse("confidence", compute_answer_confidence(
             route="document",
@@ -553,7 +544,6 @@ class RAGService:
             supporting_citations=len(final_citations),
             total_citations=original_citation_count,
             answer=final_answer,
-            revised=outcome.revised,
             question=question,
         )))
         return final_answer, final_citations, events
@@ -985,6 +975,8 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
+        if not answer:
+            answer = grounded_refusal()
         answer, citations, final_events = await self._finalize_document_answer(
             question=message,
             answer=answer,
@@ -1113,6 +1105,8 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
+        if not answer:
+            answer = grounded_refusal()
         answer, citations, final_events = await self._finalize_document_answer(
             question=message,
             answer=answer,
@@ -1251,7 +1245,6 @@ class RAGService:
                 "stage": "skipped",
                 "verdict": "deterministic_sql",
                 "escalated": False,
-                "revised": False,
                 "reasons": ["sql_result"],
                 "llm_verdict": "",
                 "supporting_chunk_ids": [],

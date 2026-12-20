@@ -53,7 +53,7 @@ backend\.venv\Scripts\python.exe data\eval\run_benchmark.py
 backend\.venv\Scripts\python.exe data\eval\run_benchmark.py explicit_abstention accounting_finance --llm-judge
 ```
 
-Answer verification mode can be overridden with `--verification-mode off|shadow|enforce` (default from `app_config.json`). Reports include verifier trigger rate, LLM calls, revisions, prevented hallucinations, false corrections, verifier-added latency, confidence buckets, answered-only source-doc hit rate, source-doc recall mean, and citation precision including zero-citation answered cases.
+Answer verification mode can be overridden with `--verification-mode off|shadow|enforce` (default from `app_config.json`). Reports include verifier trigger rate, LLM calls, verifier-added latency, confidence buckets, answered-only source-doc hit rate, source-doc recall mean, and citation precision including zero-citation answered cases.
 
 The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.
 

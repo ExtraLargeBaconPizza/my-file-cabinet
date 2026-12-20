@@ -26,7 +26,6 @@ def test_chat_history_detail_restores_assistant_metadata(tmp_path, monkeypatch):
             "route": {"intent": "DIRECT_LOOKUP", "domain_hint": "accounting_finance"},
             "verification": {"stage": "deterministic", "verdict": "pass"},
             "confidence": {"level": "high", "score": 88, "abstained": False, "signals": {}},
-            "revised": False,
             "refused": False,
         }
         assert sqlite_store.update_last_assistant_message_metadata(conn, sid, metadata) is True

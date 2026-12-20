@@ -63,8 +63,6 @@ export function useChatController(backendOk: boolean) {
     let thinking = "";
     let citations: Citation[] = [];
     let routeMeta: RouteMeta | undefined;
-    let revised = false;
-    let revisionReason = "";
     let confidence: ConfidenceInfo | undefined;
     let cancelled = false;
     try {
@@ -93,13 +91,6 @@ export function useChatController(backendOk: boolean) {
         if (event.type === "verification") {
           if (event.data?.stage && event.data.stage !== "skipped") setStatusLine("Checking your answer against the sources...");
         }
-        if (event.type === "revision") {
-          answer = String(event.data?.text ?? answer);
-          if (Array.isArray(event.data?.citations)) citations = event.data.citations;
-          revised = true;
-          revisionReason = String(event.data?.reason || "");
-          setStatusLine("Answer revised after evidence check.");
-        }
         if (event.type === "confidence") { confidence = event.data as ConfidenceInfo; }
         if (event.type === "done") {
           if (event.data?.session_id) setSessionId(event.data.session_id);
@@ -108,7 +99,7 @@ export function useChatController(backendOk: boolean) {
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, revised, revisionReason, confidence, route: routeMeta } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta } : message));
       }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -171,8 +162,6 @@ export function useChatController(backendOk: boolean) {
         text: message.content || "",
         citations: message.citations || [],
         confidence: message.metadata?.confidence,
-        revised: Boolean(message.metadata?.revised),
-        revisionReason: message.metadata?.revision_reason || "",
         route: message.metadata?.route,
       })));
     } catch {

@@ -602,8 +602,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     verification: dict[str, Any] = {}
     verification_events: list[dict[str, Any]] = []
     confidence: dict[str, Any] = {}
-    pre_revision_answer = ""
-    revision_count = 0
     error: str | None = None
     start = time.perf_counter()
     first_token_at: float | None = None
@@ -644,14 +642,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
                 verification_at = now
             elif event == "confidence":
                 confidence = dict(data)
-            elif event == "revision":
-                if not pre_revision_answer:
-                    pre_revision_answer = answer
-                if data.get("text") is not None:
-                    answer = str(data.get("text") or "")
-                if isinstance(data.get("citations"), list):
-                    citations = list(data.get("citations") or [])
-                revision_count += 1
             elif event == "done":
                 done = data
                 done_at = now
@@ -725,32 +715,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     hallucination = (not effective_correct) and not refused and not error
     effective_hallucination = hallucination
 
-    revised_answer = revision_count > 0
-    prevented_hallucination = False
-    false_correction = False
-    pre_correct: bool | None = None
-    pre_refused: bool | None = None
-    pre_judge_correct: bool | None = None
-    if revised_answer:
-        pre_det_correct, _ = grade_case(case, pre_revision_answer)
-        pre_refused = is_refusal(pre_revision_answer)
-        should_judge_pre = (
-            bool(args.llm_judge)
-            and not negative_case
-            and not error
-            and not pre_det_correct
-            and (semantic_mode or len(expected_text) >= args.judge_min_expected_chars)
-        )
-        if should_judge_pre:
-            pre_judge_correct, _ = await judge_answer(
-                llm, case, pre_revision_answer, eval_root=eval_root, semantic_mode=semantic_mode
-            )
-        pre_correct = bool(pre_det_correct or pre_judge_correct)
-        prevented_hallucination = bool(
-            (not pre_correct and not pre_refused) and (refused or effective_correct)
-        )
-        false_correction = bool(pre_correct and not effective_correct)
-
     verification_added_seconds = None
     if verification_at is not None and last_token_at is not None:
         verification_added_seconds = max(0.0, verification_at - last_token_at)
@@ -785,14 +749,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "verifier_escalated": bool(verification.get("escalated")),
         "verifier_deterministic_verdict": verification.get("verdict"),
         "verifier_llm_verdict": verification.get("llm_verdict"),
-        "revised_answer": revised_answer,
-        "revision_count": revision_count,
-        "pre_revision_answer": pre_revision_answer,
-        "pre_correct": pre_correct,
-        "pre_refused": pre_refused,
-        "pre_judge_correct": pre_judge_correct,
-        "prevented_hallucination": prevented_hallucination,
-        "false_correction": false_correction,
         "verification_added_seconds": (
             round(verification_added_seconds, 4) if verification_added_seconds is not None else None
         ),
@@ -870,7 +826,6 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     ]
     verifier_triggered = [r for r in verifier_checked if r.get("verifier_escalated")]
     verifier_llm_cases = [r for r in verifier_checked if r.get("verifier_stage") == "llm"]
-    verifier_revisions = [r for r in records if r.get("revised_answer")]
     verifier_added_latencies = [
         float(r["verification_added_seconds"])
         for r in verifier_checked
@@ -947,9 +902,6 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "verifier_triggered_cases": len(verifier_triggered),
         "verifier_trigger_rate_pct": pct(len(verifier_triggered), len(verifier_checked)),
         "verifier_llm_cases": len(verifier_llm_cases),
-        "verifier_revision_cases": len(verifier_revisions),
-        "prevented_hallucinations": sum(1 for r in records if r.get("prevented_hallucination")),
-        "false_corrections": sum(1 for r in records if r.get("false_correction")),
         "verifier_added_latency_seconds": latency_stats(verifier_added_latencies),
         "confidence_distribution": confidence_distribution,
         "confidence_accuracy": confidence_accuracy,
@@ -1036,11 +988,7 @@ def write_markdown_report(
         f"| Verifier Checked / Triggered / Trigger Rate (%) | {overall.get('verifier_checked_cases')} / "
         f"{overall.get('verifier_triggered_cases')} / {_fmt(overall.get('verifier_trigger_rate_pct'))} |"
     )
-    lines.append(f"| Verifier LLM Calls / Revisions | {overall.get('verifier_llm_cases')} / {overall.get('verifier_revision_cases')} |")
-    lines.append(
-        f"| Prevented Hallucinations / False Corrections | {overall.get('prevented_hallucinations')} / "
-        f"{overall.get('false_corrections')} |"
-    )
+    lines.append(f"| Verifier LLM Calls | {overall.get('verifier_llm_cases')} |")
     verifier_added = overall.get("verifier_added_latency_seconds") or {}
     lines.append(f"| Verifier Added Latency mean / P90 (s) | {_fmt(verifier_added.get('mean'), 3)} / {_fmt(verifier_added.get('p90'), 3)} |")
     conf_dist = overall.get("confidence_distribution") or {}
@@ -1126,7 +1074,6 @@ def write_markdown_report(
     lines.append("- **Source-doc Hit Rate**: cases whose returned citations include at least one expected source document; **answered only** excludes refused/abstained answers. **Source-doc Recall Mean**: mean fraction of expected source documents cited across all cases with expected sources. **Citation Precision**: fraction of returned citations that are expected source documents, averaged over cases with citations; the **incl. zero-citation answered** variant counts answered cases with no citations as 0 so dropping citations cannot inflate precision.")
     lines.append("- **Effective Answer Accuracy**: deterministic accuracy plus LLM-judge overrides for judged long-form failures when `--llm-judge` is enabled.")
     lines.append("- **Verifier Trigger Rate**: share of checked answers where the deterministic verifier returned `escalate`/`fail` and verification was triggered (LLM verifier runs only in `enforce` mode).")
-    lines.append("- **Verifier Revisions**: answers replaced via a `revision` event after verification; **Prevented Hallucinations** counts pre-revision answers that were incorrect and non-refusal and whose final answer is correct/refused; **False Corrections** counts pre-revision answers graded correct that became incorrect after revision (pre-answer uses the same semantic/LLM-judge grading when enabled; correct→correct refusals or quote-only edits are not false corrections).")
     lines.append("- **Verifier Added Latency**: seconds from the last streamed token to the `verification` event (LLM verifier time on escalated answers).")
     lines.append("- **Confidence**: heuristic 0–100 score emitted by the `confidence` SSE event (combining rerank score vs threshold, verifier verdict, and supporting citations; SQL path uses row result); used to check whether high/medium/low buckets are calibrated.")
     lines.append("")

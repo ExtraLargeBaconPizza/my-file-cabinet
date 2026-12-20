@@ -308,9 +308,7 @@ def test_trim_citations_keeps_cited_supporting_and_refusal_sources():
 
 def test_confidence_scores_and_signals():
     passed = VerificationOutcome(
-        original_answer="Revenue was $41.8 million.",
-        final_answer="Revenue was $41.8 million.",
-        revised=False,
+        answer="Revenue was $41.8 million.",
         mode="enforce",
         stage="deterministic",
         deterministic=VerificationResult(verdict="pass"),
@@ -329,9 +327,7 @@ def test_confidence_scores_and_signals():
     assert high["signals"]["supporting_citations"] == 2
 
     shadow = VerificationOutcome(
-        original_answer="Revenue was $99 million.",
-        final_answer="Revenue was $99 million.",
-        revised=False,
+        answer="Revenue was $99 million.",
         mode="shadow",
         stage="deterministic",
         deterministic=VerificationResult(verdict="fail", reasons=["unsupported_number:99000000"]),
@@ -375,7 +371,7 @@ def test_confidence_scores_and_signals():
 class _FakeVerifyLLM:
     enabled = True
 
-    def __init__(self, response: str = '{"verdict":"unsupported","corrected_answer":null,"reason":"missing"}', *, delay: float = 0.0):
+    def __init__(self, response: str = '{"verdict":"unsupported","reason":"missing"}', *, delay: float = 0.0):
         self.response = response
         self.delay = delay
         self.calls = 0
@@ -393,12 +389,12 @@ class _FakeVerifyLLM:
         return R()
 
 
-def test_answer_verifier_llm_only_on_failure_and_revises():
+def test_answer_verifier_llm_only_on_failure_and_never_revises():
     chunks = [_chunk("c1", "Revenue was $41.8 million in 2019.")]
     good_llm = _FakeVerifyLLM()
     verifier = AnswerVerifier(good_llm, mode="enforce")
     outcome = asyncio.run(verifier.verify(question="What was revenue?", answer="Revenue was $41.8 million in 2019.", chunks=chunks))
-    assert outcome.revised is False
+    assert outcome.answer == "Revenue was $41.8 million in 2019."
     assert outcome.stage == "deterministic"
     assert good_llm.calls == 0
 
@@ -406,27 +402,24 @@ def test_answer_verifier_llm_only_on_failure_and_revises():
     verifier2 = AnswerVerifier(bad_llm, mode="enforce")
     outcome2 = asyncio.run(verifier2.verify(question="What was revenue?", answer="Revenue was $99 million.", chunks=chunks))
     assert bad_llm.calls == 1
-    assert outcome2.revised is True
-    assert outcome2.final_answer == grounded_refusal()
+    assert outcome2.answer == "Revenue was $99 million."
     assert outcome2.telemetry()["llm_verdict"] == "unsupported"
 
     corrected_llm = _FakeVerifyLLM(
-        '{"verdict":"unsupported","corrected_answer":"Revenue was $41.8 million in 2019.","reason":"fixed"}'
+        '{"verdict":"unsupported","reason":"fixed"}'
     )
     verifier3 = AnswerVerifier(corrected_llm, mode="enforce")
     outcome3 = asyncio.run(verifier3.verify(question="What was revenue?", answer="Revenue was $99 million.", chunks=chunks))
-    assert outcome3.revised is True
-    assert outcome3.final_answer == "Revenue was $41.8 million in 2019."
+    assert outcome3.answer == "Revenue was $99 million."
 
     quote_only_llm = _FakeVerifyLLM(
-        '{"verdict":"unsupported","corrected_answer":"**Revenue was $99 million.**","reason":"format"}'
+        '{"verdict":"unsupported","reason":"format"}'
     )
     verifier4 = AnswerVerifier(quote_only_llm, mode="enforce")
     outcome4 = asyncio.run(
         verifier4.verify(question="What was revenue?", answer="Revenue was $99 million. [[cite:1:1:c1]]", chunks=chunks)
     )
-    assert outcome4.revised is False
-    assert outcome4.final_answer == "Revenue was $99 million. [[cite:1:1:c1]]"
+    assert outcome4.answer == "Revenue was $99 million. [[cite:1:1:c1]]"
 
 
 def test_answer_verifier_shadow_off_and_timeout_fallback():
@@ -434,8 +427,7 @@ def test_answer_verifier_shadow_off_and_timeout_fallback():
     llm = _FakeVerifyLLM()
     shadow = AnswerVerifier(llm, mode="shadow")
     outcome = asyncio.run(shadow.verify(question="What was revenue?", answer="Revenue was $99 million.", chunks=chunks))
-    assert outcome.revised is False
-    assert outcome.final_answer == "Revenue was $99 million."
+    assert outcome.answer == "Revenue was $99 million."
     assert outcome.escalated is True
     assert llm.calls == 0
 
@@ -450,22 +442,21 @@ def test_answer_verifier_shadow_off_and_timeout_fallback():
         timeout_verifier.verify(question="What was revenue?", answer="Revenue was $99 million.", chunks=chunks)
     )
     assert timeout_outcome.stage == "deterministic_fallback"
-    assert timeout_outcome.revised is True
-    assert timeout_outcome.final_answer == grounded_refusal()
+    assert timeout_outcome.answer == "Revenue was $99 million."
 
 
 def test_verify_with_llm_parses_json():
     chunks = [_chunk("c1", "Revenue was $41.8 million in 2019.")]
-    llm = _FakeVerifyLLM('{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+    llm = _FakeVerifyLLM('{"verdict":"supported","reason":"ok"}')
     result = asyncio.run(verify_with_llm("What was revenue?", "Revenue was $41.8 million.", chunks, llm))
     assert result.verdict == "supported"
-    assert result.corrected_answer == ""
+    assert not hasattr(result, "corrected_answer")
 
 
 class _FakeStreamLLM:
     enabled = True
 
-    def __init__(self, token_chunks: list[str], verification_json: str = '{"verdict":"unsupported","corrected_answer":null,"reason":"bad"}', *, delay: float = 0.0):
+    def __init__(self, token_chunks: list[str], verification_json: str = '{"verdict":"unsupported","reason":"bad"}', *, delay: float = 0.0):
         self.token_chunks = token_chunks
         self.verification_json = verification_json
         self.delay = delay
@@ -518,7 +509,7 @@ def _make_service(llm, chunks, verifier):
     return svc
 
 
-def test_service_streams_revision_and_persists_verifier_answer():
+def test_service_streams_verification_without_revision_and_persists_original_answer():
     hit = _chunk("c1", "Revenue was $41.8 million in 2019.")
     llm = _FakeStreamLLM(["Revenue was ", "$99 million in 2019. [[cite:1:1:c1]]"])
     svc = _make_service(llm, [hit], AnswerVerifier(llm, mode="enforce"))
@@ -529,17 +520,15 @@ def test_service_streams_revision_and_persists_verifier_answer():
 
     events = _parse_sse(asyncio.run(collect()))
     names = [name for name, _ in events]
-    assert names.index("verification") < names.index("revision") < names.index("done")
-    revision = next(data for name, data in events if name == "revision")
-    assert revision["text"] == grounded_refusal()
-    assert [c["chunk_id"] for c in revision["citations"]] == ["c1"]
+    assert "verification" in names
+    assert "revision" not in names
+    verification = next(data for name, data in events if name == "verification")
+    assert verification["llm_verdict"] == "unsupported"
     confidence = next(data for name, data in events if name == "confidence")
-    assert confidence["abstained"] is True
-    assert confidence["level"] == "low"
     assert confidence["signals"]["supporting_citations"] == 1
     done = next(data for name, data in events if name == "done")
     assert [c["chunk_id"] for c in done["citations"]] == ["c1"]
-    assert svc.context_manager.persisted[-1]["assistant_message"] == grounded_refusal()
+    assert "$99 million" in svc.context_manager.persisted[-1]["assistant_message"]
     assert [c["chunk_id"] for c in svc.context_manager.persisted[-1]["citations"]] == ["c1"]
     assert llm.chat_calls == 1
 
@@ -575,7 +564,7 @@ def test_service_skips_llm_verifier_for_grounded_answer_and_trims_citations():
     assert svc.context_manager.persisted[-1]["assistant_message"].startswith("Revenue was $41.8 million")
 
 
-def test_service_shadow_mode_records_but_does_not_revise():
+def test_service_shadow_mode_records_verification_only():
     hit = _chunk("c1", "Revenue was $41.8 million in 2019.")
     llm = _FakeStreamLLM(["Revenue was ", "$99 million in 2019. [[cite:1:1:c1]]"])
     svc = _make_service(llm, [hit], AnswerVerifier(llm, mode="shadow"))
@@ -629,32 +618,32 @@ def test_answer_verifier_passes_cited_chunk_to_llm_even_after_many_hits():
     hits = [_chunk(f"d{i}", "Unrelated long text. " * 100, path=f"C:/docs/d{i}.txt") for i in range(10)]
     cited = _chunk("c1", "The Duchy of Normandy began in 911.", path="C:/docs/normans.txt")
     hits.append(cited)
-    llm = _CapturingVerifyLLM('{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+    llm = _CapturingVerifyLLM('{"verdict":"supported","reason":"ok"}')
     verifier = AnswerVerifier(llm, mode="enforce")
     outcome = asyncio.run(verifier.verify(
         question="When was the Duchy of Normandy founded?",
         answer="The Duchy of Normandy began in 911 under King Charles III of West Francia. [[cite:1:1:c1]]",
         chunks=hits,
     ))
-    assert outcome.revised is False
+    assert outcome.answer.startswith("The Duchy of Normandy began in 911")
     assert llm.messages, "LLM verifier should have been called"
     user_prompt = llm.messages[0][-1]["content"]
     assert "The Duchy of Normandy began in 911" in user_prompt
 
 
-def test_answer_verifier_soft_escalation_preserves_answer_instead_of_refusing():
+def test_answer_verifier_soft_escalation_preserves_answer():
     chunks = [_chunk("c1", "NDA text mentions confidentiality but no reverse engineering clause.")]
     answer = "NotMentioned: the suppliers indemnify the distributor for tax liabilities."
-    llm = _CapturingVerifyLLM('{"verdict":"unsupported","corrected_answer":null,"reason":"uncertain"}')
+    llm = _CapturingVerifyLLM('{"verdict":"unsupported","reason":"uncertain"}')
     verifier = AnswerVerifier(llm, mode="enforce")
     outcome = asyncio.run(verifier.verify(
         question="Classify as Entailment, Contradiction, or NotMentioned: reverse engineering.",
         answer=answer,
         chunks=chunks,
     ))
-    assert outcome.revised is True
-    assert "NotMentioned" in outcome.final_answer
-    assert outcome.final_answer != grounded_refusal()
+    assert outcome.answer == answer
+    assert "NotMentioned" in outcome.answer
+    assert outcome.answer != grounded_refusal()
 
 
 def test_deterministic_verifier_checks_claim_against_its_own_citation():
@@ -671,46 +660,45 @@ def test_deterministic_verifier_checks_claim_against_its_own_citation():
     assert any(r.startswith("claim_citation_mismatch:unsupported_number") for r in res.reasons)
 
 
-def test_answer_verifier_does_not_replace_soft_escalation_with_llm_correction():
+def test_answer_verifier_does_not_replace_answer_with_llm_correction():
     chunks = [_chunk("c1", "Jane Smith leads the account team in Denver.")]
     answer = "Jane Smith leads the account team in Denver, and Bob Jones approves the budget. [[cite:1:1:c1]]"
     det = verify_deterministic("Who leads the account team?", answer, chunks)
     assert det.verdict == "escalate", det.reasons
     llm = _FakeVerifyLLM(
-        '{"verdict":"unsupported","corrected_answer":"Jane Smith leads the account team in Denver.","reason":"extra claim"}'
+        '{"verdict":"unsupported","reason":"extra claim"}'
     )
     outcome = asyncio.run(
         AnswerVerifier(llm, mode="enforce").verify(question="Who leads the account team?", answer=answer, chunks=chunks)
     )
-    assert outcome.revised is True
-    assert outcome.final_answer.startswith(answer)
-    assert "Bob Jones" in outcome.final_answer
-    assert outcome.final_answer != "Jane Smith leads the account team in Denver."
+    assert outcome.answer == answer
+    assert "Bob Jones" in outcome.answer
+    assert outcome.answer != "Jane Smith leads the account team in Denver."
 
 
-def test_answer_verifier_refuses_hard_failure_even_if_llm_says_supported():
+def test_answer_verifier_does_not_replace_hard_failure_even_if_llm_says_supported():
     chunks = [_chunk("c1", "Revenue was $41.8 million in 2019.")]
-    llm = _FakeVerifyLLM('{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+    llm = _FakeVerifyLLM('{"verdict":"supported","reason":"ok"}')
+    answer = "Revenue was $99 million in 2019. [[cite:1:1:c1]]"
     outcome = asyncio.run(
         AnswerVerifier(llm, mode="enforce").verify(
             question="What was revenue?",
-            answer="Revenue was $99 million in 2019. [[cite:1:1:c1]]",
+            answer=answer,
             chunks=chunks,
         )
     )
-    assert outcome.revised is True
-    assert outcome.final_answer == grounded_refusal()
+    assert outcome.answer == answer
+    assert outcome.llm_verdict == "supported"
 
 
-def test_empty_answer_fails_verification_and_becomes_refusal():
+def test_empty_answer_fails_verification_without_revision():
     chunks = [_chunk("c1", "Revenue was 41.8 million.")]
     det = verify_deterministic("What was revenue?", "", chunks)
     assert det.verdict == "fail"
     assert "empty_answer" in det.reasons
     verifier = AnswerVerifier(_CapturingVerifyLLM('{"verdict":"supported"}'), mode="enforce")
     outcome = asyncio.run(verifier.verify(question="What was revenue?", answer="", chunks=chunks))
-    assert outcome.revised is True
-    assert outcome.final_answer == grounded_refusal()
+    assert outcome.answer == ""
 
 
 def test_question_fidelity_keeps_general_period_check_only():
@@ -765,7 +753,7 @@ def test_service_retries_empty_answer_without_thinking():
 
         async def chat_completion(self, *, messages, **kwargs):
             class R:
-                content = '{"verdict":"supported","corrected_answer":null,"reason":"ok"}'
+                content = '{"verdict":"supported","reason":"ok"}'
             return R()
 
     hit = _chunk("c1", "Revenue was $41.8 million in 2019.")

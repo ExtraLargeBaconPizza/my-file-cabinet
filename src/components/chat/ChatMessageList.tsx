@@ -40,24 +40,14 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                     </div>
                   ) : null}
                   <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
-                  {(message.confidence || message.revised) ? (
+                  {message.confidence ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {message.confidence ? (
-                        <div
-                          className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
-                          title={confidenceTooltip(message.confidence)}
-                        >
-                          {confidenceLabel(message.confidence)}
-                        </div>
-                      ) : null}
-                      {message.revised ? (
-                        <div
-                          className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
-                          title={message.revisionReason || undefined}
-                        >
-                          Revised after evidence check
-                        </div>
-                      ) : null}
+                      <div
+                        className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
+                        title={confidenceTooltip(message.confidence)}
+                      >
+                        {confidenceLabel(message.confidence)}
+                      </div>
                     </div>
                   ) : null}
                 </div>

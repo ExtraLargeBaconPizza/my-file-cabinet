@@ -151,9 +151,6 @@ def _collect_metadata(chunk: str, metadata: dict[str, Any]) -> tuple[dict[str, A
         metadata["route"] = data
     elif event == "verification":
         metadata["verification"] = data
-    elif event == "revision":
-        metadata["revised"] = True
-        metadata["revision_reason"] = str(data.get("reason") or "")
     elif event == "confidence":
         metadata["confidence"] = data
     elif event == "done":
@@ -195,7 +192,7 @@ async def chat(req: ChatRequest):
                         persisted = {
                             key: value
                             for key, value in stream_metadata.items()
-                            if key in {"route", "verification", "confidence", "revised", "revision_reason"}
+                            if key in {"route", "verification", "confidence"}
                         }
                         persisted["refused"] = bool(done_data.get("refused"))
                         try:

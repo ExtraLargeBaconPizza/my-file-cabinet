@@ -140,8 +140,6 @@ export type ChatMessageMetadata = {
     abstained?: boolean;
     signals?: Record<string, any>;
   };
-  revised?: boolean;
-  revision_reason?: string;
   refused?: boolean;
 };
 

@@ -12,8 +12,6 @@ from backend.rag.prompts import grounded_refusal
 
 CITE_TAG_RE = re.compile(r"\[\[cite:([^:\]\s]+):([^:\]\s]+):([^\]]+)\]\]")
 
-UNCERTAINTY_CAVEAT = "Note: Some details could not be fully verified against the connected sources."
-
 _STRONG_REFUSAL_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
@@ -127,15 +125,12 @@ class VerificationResult:
 @dataclass
 class LLMVerificationResult:
     verdict: str
-    corrected_answer: str = ""
     reason: str = ""
 
 
 @dataclass
 class VerificationOutcome:
-    original_answer: str
-    final_answer: str
-    revised: bool
+    answer: str
     mode: str
     stage: str
     deterministic: VerificationResult | None = None
@@ -151,7 +146,6 @@ class VerificationOutcome:
             "stage": self.stage,
             "verdict": det.verdict if det else "",
             "escalated": self.escalated,
-            "revised": self.revised,
             "reasons": list(self.reasons),
             "llm_verdict": self.llm_verdict,
             "llm_reason": self.llm_reason,
@@ -178,14 +172,6 @@ def _chunk_text(chunk: Any) -> str:
 
 def strip_citation_tags(text: str) -> str:
     return CITE_TAG_RE.sub(" ", str(text or ""))
-
-
-def _canonical_answer_text(text: str) -> str:
-    clean = strip_citation_tags(text or "")
-    clean = clean.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
-    clean = re.sub(r"[*_`#>]+", " ", clean)
-    clean = re.sub(r"\s+", " ", clean).strip().lower()
-    return clean
 
 
 def extract_citation_chunk_ids(text: str) -> list[str]:
@@ -1011,20 +997,19 @@ async def verify_with_llm(
     system = (
         "You are a strict evidence verification checker for a local document assistant. "
         "Compare the ANSWER with the EVIDENCE and return JSON only with keys: "
-        "verdict (supported|unsupported|uncertain), corrected_answer (string or null), reason (short string). "
+        "verdict (supported|unsupported|uncertain), reason (short string). "
         "supported means every factual claim in the answer is explicitly supported by the evidence or is a correct arithmetic derivation from evidence values, "
         "with no invented entities, numbers, dates, identifiers, or attributes. "
         "unsupported means at least one claim is contradicted by or absent from the evidence, or the answer states a nearby fact instead of the requested one. "
         "uncertain means the evidence is ambiguous or insufficient to decide without guessing. "
-        "A difference only in scale/unit wording, formatting, quote style, or inline citation tags is not itself unsupported if the underlying numeric value or factual content matches the evidence; treat that as supported, or return a corrected_answer with the fix. "
+        "A difference only in scale/unit wording, formatting, quote style, or inline citation tags is not itself unsupported if the underlying numeric value or factual content matches the evidence; treat that as supported. "
         "Missing or malformed inline citation tags are not a factual error; judge the answer's claims against the EVIDENCE. "
-        "If the answer is substantively correct and only has wording, formatting, unit, or citation-tag issues, return supported or a corrected_answer, never unsupported. "
+        "If the answer is substantively correct and only has wording, formatting, unit, or citation-tag issues, return supported, never unsupported. "
         "Return unsupported only when a specific claim is contradicted by the evidence or absent from it and cannot be derived from it, and name that conflicting or missing evidence span in the reason. "
         "A refusal that says the evidence does not support an answer is supported, not unsupported. "
         "For classification questions, when the supplied label set includes a label meaning absent or not mentioned and the evidence does not address the tested claim, treat that classification as supported by the evidence. "
         "If the question asks for a specific period/qualifier/relation/attribute and the answer addresses a nearby period, qualifier, reversed relation, or different attribute, return unsupported. "
-        "If a yes/no question is about evidence that only says something might/may be true, is limited, or does not confirm it, a definitive Yes/No is unsupported. "
-        "If corrected_answer is provided it must use only facts from the evidence and answer the question directly; otherwise return null."
+        "If a yes/no question is about evidence that only says something might/may be true, is limited, or does not confirm it, a definitive Yes/No is unsupported."
     )
     user = (
         f"QUESTION:\n{question}\n\n"
@@ -1051,12 +1036,8 @@ async def verify_with_llm(
     raw_verdict = str(obj.get("verdict") or "").strip().lower()
     if raw_verdict not in {"supported", "unsupported", "uncertain"}:
         return LLMVerificationResult(verdict="error", reason="invalid_verdict")
-    corrected = obj.get("corrected_answer")
-    corrected_text = str(corrected).strip() if isinstance(corrected, str) else ""
-    if corrected_text.lower() in {"null", "none", ""}:
-        corrected_text = ""
     reason = str(obj.get("reason") or "").strip()[:300]
-    return LLMVerificationResult(verdict=raw_verdict, corrected_answer=corrected_text[:4000], reason=reason)
+    return LLMVerificationResult(verdict=raw_verdict, reason=reason)
 
 
 def _clamp01(value: float) -> float:
@@ -1072,7 +1053,6 @@ def compute_answer_confidence(
     supporting_citations: int = 0,
     total_citations: int = 0,
     answer: str = "",
-    revised: bool = False,
     refused: bool = False,
     sql_rows: int | None = None,
     question: str = "",
@@ -1151,8 +1131,6 @@ def compute_answer_confidence(
         raw = sum(value * weight for value, weight in components) / sum(weight for _, weight in components) if components else 0.5
         if outcome is not None and outcome.escalated and (not outcome.llm_verdict or outcome.llm_verdict.lower() != "supported"):
             raw = min(raw, 0.70)
-        if revised and not abstained:
-            raw = min(raw, 0.70)
         if abstained:
             raw = min(raw * 0.25, 0.20)
         score = int(round(_clamp01(raw) * 100))
@@ -1177,7 +1155,6 @@ def compute_answer_confidence(
         "total_citations": total,
         "verification": verifier_label,
         "verification_mode": mode,
-        "revised": bool(revised),
         "abstained": abstained,
         "reasons": reasons[:6],
     }
@@ -1244,33 +1221,16 @@ class AnswerVerifier:
         original = str(answer or "").strip()
         if self.mode == "off":
             return VerificationOutcome(
-                original_answer=original,
-                final_answer=original,
-                revised=False,
+                answer=original,
                 mode="off",
                 stage="skipped",
                 deterministic=None,
                 reasons=["verification_off"],
             )
-        if not original:
-            empty_det = VerificationResult(verdict="fail", reasons=["empty_answer"], unsupported=["empty_answer"])
-            final = grounded_refusal()
-            return VerificationOutcome(
-                original_answer=original,
-                final_answer=final,
-                revised=True,
-                mode=self.mode,
-                stage="deterministic",
-                deterministic=empty_det,
-                escalated=False,
-                reasons=["empty_answer"],
-            )
         det = verify_deterministic(question, original, chunks)
         if det.verdict == "pass":
             return VerificationOutcome(
-                original_answer=original,
-                final_answer=original,
-                revised=False,
+                answer=original,
                 mode=self.mode,
                 stage="deterministic",
                 deterministic=det,
@@ -1278,9 +1238,7 @@ class AnswerVerifier:
             )
         if self.mode == "shadow":
             return VerificationOutcome(
-                original_answer=original,
-                final_answer=original,
-                revised=False,
+                answer=original,
                 mode="shadow",
                 stage="deterministic",
                 deterministic=det,
@@ -1296,59 +1254,8 @@ class AnswerVerifier:
             timeout=self.llm_timeout_s,
             max_evidence_chars=self.max_evidence_chars,
         )
-        final = original
-        revised = False
-        fidelity_prefixes = ("period_mismatch",)
-        has_fidelity_issue = any(str(reason).startswith(fidelity_prefixes) for reason in det.reasons)
-        if llm_result.verdict == "supported":
-            if has_fidelity_issue:
-                corrected = llm_result.corrected_answer.strip()
-                if corrected and verify_deterministic(question, corrected, chunks).verdict != "fail":
-                    final = corrected
-                else:
-                    final = grounded_refusal()
-                revised = final != original
-            elif det.verdict == "fail":
-                # A same-model verifier must not overrule a hard deterministic
-                # failure (invented number/date/identifier). Refuse instead.
-                final = grounded_refusal()
-                revised = True
-            else:
-                final = original
-        elif llm_result.verdict == "unsupported":
-            corrected = llm_result.corrected_answer.strip()
-            if corrected and _canonical_answer_text(corrected) == _canonical_answer_text(original):
-                final = original
-            elif corrected and det.verdict == "fail" and verify_deterministic(question, corrected, chunks).verdict != "fail":
-                # Only replace a hard-failing answer with a verified correction.
-                # Soft escalations keep the original and add a caveat to avoid
-                # false corrections from same-model verifier disagreements.
-                final = corrected
-            elif det.verdict == "fail":
-                final = grounded_refusal()
-            else:
-                # Soft escalation only (e.g., wording/entity heuristics or
-                # long-form classification): keep the answer rather than
-                # replacing it with a generic refusal.
-                final = original + "\n\n" + UNCERTAINTY_CAVEAT
-            revised = final != original
-        elif llm_result.verdict == "uncertain":
-            if det.verdict == "fail":
-                final = grounded_refusal()
-            else:
-                final = original + "\n\n" + UNCERTAINTY_CAVEAT
-            revised = final != original
-        else:
-            if det.verdict == "fail":
-                final = grounded_refusal()
-                revised = final != original
-            else:
-                final = original + "\n\n" + UNCERTAINTY_CAVEAT
-                revised = final != original
         return VerificationOutcome(
-            original_answer=original,
-            final_answer=final,
-            revised=revised,
+            answer=original,
             mode=self.mode,
             stage="llm" if llm_result.verdict != "error" else "deterministic_fallback",
             deterministic=det,

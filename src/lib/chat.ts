@@ -13,7 +13,6 @@ export type ConfidenceSignals = {
   total_citations?: number;
   verification?: string;
   verification_mode?: string;
-  revised?: boolean;
   abstained?: boolean;
   reasons?: string[];
   rerank_score?: number;
@@ -35,8 +34,6 @@ export type ChatMessage = {
   citations?: Citation[];
   thinking?: string;
   streaming?: boolean;
-  revised?: boolean;
-  revisionReason?: string;
   confidence?: ConfidenceInfo;
   route?: RouteMeta;
 };
@@ -68,7 +65,6 @@ export function confidenceTooltip(confidence: ConfidenceInfo): string {
     const mode = signals.verification_mode ? ` (${signals.verification_mode})` : "";
     lines.push(`Verification: ${signals.verification}${mode}`);
   }
-  if (signals.revised) lines.push("Revised after evidence check");
   if (Array.isArray(signals.reasons) && signals.reasons.length) lines.push(`Reasons: ${signals.reasons.join("; ")}`);
   return lines.join("\n");
 }
