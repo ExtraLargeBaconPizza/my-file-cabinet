@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -161,15 +162,16 @@ def preview_file(
             from backend.config import DUCKDB_PATH
             con = duckdb.connect(str(DUCKDB_PATH), read_only=True)
             try:
-                tables = con.execute("SHOW TABLES").fetchall()
-                # best-effort match by file_id
+                tables = [str(t[0]) for t in con.execute("SHOW TABLES").fetchall()]
                 fid = rec.get("file_id")
-                candidates = [t[0] for t in tables if fid is not None and f"tbl_{fid}_" in t[0]]
-                table_name = candidates[0] if candidates else (tables[0][0] if tables else None)
+                candidates = [t for t in tables if fid is not None and t.startswith(f"tbl_{fid}_")]
+                table_name = candidates[0] if candidates else None
                 if not table_name:
                     return {**preview, "kind": "table", "columns": [], "rows": [], "note": "No extracted table found."}
-                cols = [r[1] for r in con.execute(f"PRAGMA table_info('{table_name}')").fetchall()]
-                rows = con.execute(f'SELECT * FROM "{table_name}" LIMIT {int(limit)}').fetchall()
+                pragma_table = table_name.replace("'", "''")
+                cols = [r[1] for r in con.execute(f"PRAGMA table_info('{pragma_table}')").fetchall()]
+                quoted_table = table_name.replace('"', '""')
+                rows = con.execute(f'SELECT * FROM "{quoted_table}" LIMIT {int(limit)}').fetchall()
                 return {**preview, "kind": "table", "table_name": table_name, "columns": cols, "rows": rows}
             finally:
                 con.close()
@@ -177,7 +179,7 @@ def preview_file(
             return {**preview, "kind": "unsupported", "note": f"Could not preview table: {e}"}
 
     if suffix in {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}:
-        return {**preview, "kind": "image", "url": f"/api/files/content?path={str(p)}"}
+        return {**preview, "kind": "image", "url": f"/api/files/content?path={quote(str(p), safe='')}"}
 
     if suffix == "pdf":
         # Return file URL for browser/pdf viewer; frontend can use embed. Also include extracted text snippet via pypdf if available.
@@ -197,7 +199,7 @@ def preview_file(
                 note = "No extractable text found on this PDF page. The page may be scanned; use the PDF view above."
         except Exception:
             note = "PDF text preview unavailable; showing document file."
-        return {**preview, "kind": "pdf", "url": f"/api/files/content?path={str(p)}", "text": text, "note": note}
+        return {**preview, "kind": "pdf", "url": f"/api/files/content?path={quote(str(p), safe='')}", "text": text, "note": note}
 
     # default: serve as downloadable/content
-    return {**preview, "kind": "binary", "url": f"/api/files/content?path={str(p)}"}
+    return {**preview, "kind": "binary", "url": f"/api/files/content?path={quote(str(p), safe='')}"}

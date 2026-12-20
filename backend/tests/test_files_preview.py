@@ -77,3 +77,47 @@ def test_file_inventory_lists_searches_and_filters(tmp_path: Path, monkeypatch):
     warnings = files_api.inventory_files(query=None, folder_id=None, status="warning", limit=50, offset=0)
     assert warnings["total"] == 1
     assert warnings["files"][0]["file_name"] == "invoice.csv"
+
+
+def test_binary_preview_url_encodes_path(monkeypatch, tmp_path: Path):
+    target = tmp_path / "client file #1.bin"
+    target.write_bytes(b"\x00\x01")
+    monkeypatch.setattr(files_api, "_lookup_file", lambda file_id, path: {"file_id": file_id, "path": str(target)})
+    monkeypatch.setattr(files_api, "_lookup_chunk", lambda chunk_id: None)
+
+    preview = files_api.preview_file(file_id=7, path=None, page=1, limit=50, chunk_id=None)
+
+    assert preview["kind"] == "binary"
+    assert preview["url"].startswith("/api/files/content?path=")
+    assert "client%20file%20%231.bin" in preview["url"]
+
+
+def test_table_preview_only_matches_file_id(monkeypatch, tmp_path: Path):
+    import duckdb
+
+    from backend import config
+
+    db = tmp_path / "tabular.duckdb"
+    con = duckdb.connect(str(db))
+    try:
+        con.execute('CREATE TABLE "tbl_1_sheet1" (name VARCHAR)')
+        con.execute("INSERT INTO \"tbl_1_sheet1\" VALUES ('mine')")
+        con.execute('CREATE TABLE "tbl_2_sheet1" (name VARCHAR)')
+        con.execute("INSERT INTO \"tbl_2_sheet1\" VALUES ('other')")
+    finally:
+        con.close()
+    monkeypatch.setattr(config, "DUCKDB_PATH", db)
+    workbook = tmp_path / "book.xlsx"
+    workbook.write_bytes(b"placeholder")
+
+    monkeypatch.setattr(files_api, "_lookup_file", lambda file_id, path: {"file_id": file_id, "path": str(workbook)})
+    monkeypatch.setattr(files_api, "_lookup_chunk", lambda chunk_id: None)
+
+    preview = files_api.preview_file(file_id=1, path=None, page=1, limit=50, chunk_id=None)
+    assert preview["table_name"] == "tbl_1_sheet1"
+    assert preview["rows"] == [("mine",)]
+
+    missing = files_api.preview_file(file_id=99, path=None, page=1, limit=50, chunk_id=None)
+    assert missing["columns"] == []
+    assert missing["rows"] == []
+    assert missing["note"] == "No extracted table found."
