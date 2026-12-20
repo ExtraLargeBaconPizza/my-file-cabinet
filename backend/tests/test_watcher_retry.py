@@ -88,3 +88,51 @@ def test_watcher_schedules_exponential_retries_for_locked_files(tmp_path: Path, 
     assert calls[0][2] == compute_lock_retry_delay(1)
     assert calls[1][2] == compute_lock_retry_delay(2)
     assert Path(calls[0][0]) == locked.resolve()
+
+
+def test_watcher_lock_retry_keeps_job_queued_for_resume(tmp_path: Path, monkeypatch):
+    locked = tmp_path / "locked.xlsx"
+    locked.write_text("locked", encoding="utf-8")
+    service = FolderWatcherService()
+    service._debouncer.stop()
+    job_calls: list[tuple[str, str, str]] = []
+
+    class FakeDebouncer:
+        def enqueue(self, *args, **kwargs):
+            return None
+
+        def stop(self):
+            return None
+
+    class FakeJobs:
+        def mark_queued(self, path: str, *, stage: str = "queued"):
+            job_calls.append(("mark_queued", path, stage))
+
+        def mark_done(self, path: str):
+            job_calls.append(("mark_done", path, ""))
+
+        def mark_error(self, path: str, error: str):
+            job_calls.append(("mark_error", path, error))
+
+        def mark_done_items(self, paths):
+            job_calls.append(("mark_done_items", ",".join(paths), ""))
+
+    service._debouncer = FakeDebouncer()
+    service.jobs = FakeJobs()
+    monkeypatch.setattr(service, "watched_paths", lambda: [str(tmp_path)])
+    monkeypatch.setattr(
+        watcher_module,
+        "ingest_file",
+        lambda *args, **kwargs: {
+            "status": "error",
+            "path": str(locked),
+            "error": "PermissionError: WinError 32 sharing violation",
+        },
+    )
+
+    result = service._handle_controller_item(str(locked), "upsert")
+
+    assert result["status"] == "retry"
+    assert [name for name, _, _ in job_calls] == ["mark_queued"]
+    assert job_calls[0][2] == "retry"
+    assert Path(job_calls[0][1]) == locked.resolve()

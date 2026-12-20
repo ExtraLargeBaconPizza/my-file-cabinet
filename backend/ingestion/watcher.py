@@ -413,6 +413,8 @@ class FolderWatcherService:
         status = res.get("status") if isinstance(res, dict) else None
         if status == "error":
             self._job_call(self.jobs.mark_error, job_path, str(res.get("error") or res.get("warning") or "ingestion error"))
+        elif status == "retry":
+            self._job_call(self.jobs.mark_queued, job_path, stage="retry")
         else:
             self._record_job_done(job_path)
         return res if isinstance(res, dict) else {"status": "ok", "path": job_path}
@@ -454,7 +456,7 @@ class FolderWatcherService:
                     delay = compute_lock_retry_delay(attempt)
                     self._debouncer.enqueue(path, "upsert", delay=delay)
                     self._publish("file_retry", {"path": path, "attempt": attempt, "delay_seconds": delay, "error": error, **self.stats()})
-                    return
+                    return {**res, "status": "retry", "retry_attempt": attempt, "delay_seconds": delay}
                 self._add_warning(f"File remained locked after retries: {Path(path).name}", path)
             else:
                 self._add_warning(format_file_error(path, error), path)
