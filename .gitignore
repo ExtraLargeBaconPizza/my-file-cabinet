@@ -63,6 +63,9 @@ models/
 data/eval/*/raw/
 data/eval/*/docs/
 
+# Generated benchmark reports (large local artifacts)
+data/eval/reports/
+
 # Environment and secrets
 .env
 .env.*
