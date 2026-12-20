@@ -131,11 +131,26 @@ export type ChatSession = {
   updated_at?: string;
 };
 
+export type ChatMessageMetadata = {
+  route?: { intent?: string; domain_hint?: string; thinking_enabled?: boolean; reason?: string; filters?: Record<string, any>; meta_kind?: string };
+  verification?: Record<string, any>;
+  confidence?: {
+    level?: string;
+    score?: number;
+    abstained?: boolean;
+    signals?: Record<string, any>;
+  };
+  revised?: boolean;
+  revision_reason?: string;
+  refused?: boolean;
+};
+
 export type ChatSessionMessage = {
   id?: number;
   role: "user" | "assistant" | string;
   content: string;
   citations?: Citation[];
+  metadata?: ChatMessageMetadata;
   created_at?: string;
 };
 

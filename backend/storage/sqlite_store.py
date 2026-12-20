@@ -171,6 +171,7 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
             )
             """
         )
+        _ensure_column(conn, "chat_messages", "metadata_json", "metadata_json TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)")
         conn.execute(
@@ -463,20 +464,48 @@ def list_chat_messages(conn: sqlite3.Connection, session_id: int, limit: int | N
     return [dict(r) for r in rows]
 
 
-def add_chat_message(conn: sqlite3.Connection, *, session_id: int, role: str, content: str, citations: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def add_chat_message(
+    conn: sqlite3.Connection,
+    *,
+    session_id: int,
+    role: str,
+    content: str,
+    citations: list[dict[str, Any]] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     now = _utc_now()
     # Persist citation IDs/metadata only (no bulky raw chunk text)
     slim_citations = []
     for c in (citations or []):
         slim_citations.append({k: c.get(k) for k in ("file_id", "file_path", "page_number", "chunk_id", "section_header", "score") if k in c})
+    metadata_json = json.dumps(metadata, ensure_ascii=False, default=str) if metadata else "{}"
     cur = conn.execute(
-        "INSERT INTO chat_messages(session_id, role, content, citations_json, created_at) VALUES(?,?,?,?,?)",
-        (int(session_id), role, content, json.dumps(slim_citations), now),
+        "INSERT INTO chat_messages(session_id, role, content, citations_json, metadata_json, created_at) VALUES(?,?,?,?,?,?)",
+        (int(session_id), role, content, json.dumps(slim_citations), metadata_json, now),
     )
     conn.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (now, int(session_id)))
     conn.commit()
     row = conn.execute("SELECT * FROM chat_messages WHERE id=?", (int(cur.lastrowid),)).fetchone()
     return dict(row)
+
+
+def update_last_assistant_message_metadata(
+    conn: sqlite3.Connection,
+    session_id: int,
+    metadata: dict[str, Any],
+) -> bool:
+    row = conn.execute(
+        "SELECT id FROM chat_messages WHERE session_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+        (int(session_id),),
+    ).fetchone()
+    if not row:
+        return False
+    conn.execute(
+        "UPDATE chat_messages SET metadata_json=? WHERE id=?",
+        (json.dumps(metadata, ensure_ascii=False, default=str), int(row["id"])),
+    )
+    conn.commit()
+    return True
 
 
 def get_chat_session_summary(conn: sqlite3.Connection, session_id: int) -> dict[str, Any] | None:

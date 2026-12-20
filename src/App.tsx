@@ -468,6 +468,10 @@ function AppInner() {
         role: message.role === "assistant" ? "assistant" : "user",
         text: message.content || "",
         citations: message.citations || [],
+        confidence: message.metadata?.confidence,
+        revised: Boolean(message.metadata?.revised),
+        revisionReason: message.metadata?.revision_reason || "",
+        route: message.metadata?.route,
       })));
     } catch {
       /* keep current chat if history could not be loaded */

@@ -316,10 +316,25 @@ class ContextManager:
         finally:
             conn.close()
 
-    def persist_turn(self, *, session_id: int, user_message: str, assistant_message: str, citations: list[dict[str, Any]] | None = None) -> None:
+    def persist_turn(
+        self,
+        *,
+        session_id: int,
+        user_message: str,
+        assistant_message: str,
+        citations: list[dict[str, Any]] | None = None,
+        assistant_metadata: dict[str, Any] | None = None,
+    ) -> None:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
         try:
             add_chat_message(conn, session_id=session_id, role="user", content=user_message, citations=None)
-            add_chat_message(conn, session_id=session_id, role="assistant", content=assistant_message, citations=citations or [])
+            add_chat_message(
+                conn,
+                session_id=session_id,
+                role="assistant",
+                content=assistant_message,
+                citations=citations or [],
+                metadata=assistant_metadata,
+            )
         finally:
             conn.close()
