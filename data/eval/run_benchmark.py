@@ -596,6 +596,7 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     thinking = ""
     citations: list[dict[str, Any]] = []
     route: dict[str, Any] = {}
+    retrieval: dict[str, Any] = {}
     statuses: list[str] = []
     done: dict[str, Any] = {}
     verification: dict[str, Any] = {}
@@ -624,6 +625,8 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
             if event == "route":
                 route = data
                 route_at = now
+            elif event == "retrieval":
+                retrieval = dict(data)
             elif event == "status":
                 statuses.append(str(data.get("message") or ""))
             elif event == "thinking":
@@ -673,6 +676,16 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
 
     expected_sources = {basename(x) for x in (case.get("source_docs") or []) if str(x).strip()}
     cited_sources = {basename(c.get("file_path")) for c in citations if c.get("file_path")}
+    retrieved_sources = {basename(p) for p in (retrieval.get("file_paths") or []) if str(p).strip()}
+    retrieval_present = bool(retrieval)
+    retrieval_source_hit = (
+        bool(expected_sources & retrieved_sources) if (expected_sources and retrieval_present) else None
+    )
+    retrieval_source_recall = (
+        len(expected_sources & retrieved_sources) / len(expected_sources)
+        if (expected_sources and retrieval_present)
+        else None
+    )
     source_hit = bool(expected_sources & cited_sources)
     source_recall = (
         len(expected_sources & cited_sources) / len(expected_sources) if expected_sources else None
@@ -755,6 +768,10 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "answer": answer,
         "thinking": thinking[:4000],
         "route": route,
+        "retrieval": retrieval,
+        "retrieval_present": retrieval_present,
+        "retrieval_source_hit": retrieval_source_hit,
+        "retrieval_source_recall": retrieval_source_recall,
         "expected_intent": expected_intent,
         "intent_correct": intent_correct,
         "statuses": statuses,
@@ -831,6 +848,9 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
 
     source_cases = [r for r in records if r.get("source_recall") is not None]
     source_hits = sum(1 for r in source_cases if r.get("source_hit"))
+    retrieval_cases = [r for r in records if r.get("retrieval_present")]
+    retrieval_source_cases = [r for r in records if r.get("retrieval_source_recall") is not None]
+    retrieval_source_hits = sum(1 for r in retrieval_source_cases if r.get("retrieval_source_hit"))
     answered_source_cases = [r for r in records if r.get("source_hit_answered") is not None]
     answered_source_hits = sum(1 for r in answered_source_cases if r.get("source_hit_answered"))
     citation_precisions = [float(r["citation_precision"]) for r in records if r.get("citation_precision") is not None]
@@ -892,6 +912,18 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "abstention_false_answer_rate_pct": pct(negative_halluc, len(negative)),
         "over_abstention_rate_pct": pct(over_abstain, len(non_negative)),
         "refusal_rate_pct": pct(refused, n),
+        "retrieval_event_coverage_pct": pct(len(retrieval_cases), n),
+        "retrieval_source_doc_hit_rate_pct": pct(retrieval_source_hits, len(retrieval_source_cases)),
+        "retrieval_source_doc_recall_mean_pct": (
+            round(
+                100.0
+                * sum(float(r["retrieval_source_recall"]) for r in retrieval_source_cases)
+                / len(retrieval_source_cases),
+                2,
+            )
+            if retrieval_source_cases
+            else None
+        ),
         "source_doc_hit_rate_pct": pct(source_hits, len(source_cases)),
         "source_doc_hit_rate_answered_pct": pct(answered_source_hits, len(answered_source_cases)),
         "source_doc_recall_mean_pct": (
@@ -992,6 +1024,9 @@ def write_markdown_report(
     total = overall.get("total_response_time_seconds") or {}
     lines.append(f"| TTFT mean / median / P90 / P95 (s) | {_fmt(ttft.get('mean'), 3)} / {_fmt(ttft.get('median'), 3)} / {_fmt(ttft.get('p90'), 3)} / {_fmt(ttft.get('p95'), 3)} |")
     lines.append(f"| Total Response Time mean / median / P90 / P95 (s) | {_fmt(total.get('mean'), 3)} / {_fmt(total.get('median'), 3)} / {_fmt(total.get('p90'), 3)} / {_fmt(total.get('p95'), 3)} |")
+    lines.append(f"| Retrieval Event Coverage (%) | {_fmt(overall.get('retrieval_event_coverage_pct'))} |")
+    lines.append(f"| Retrieval Source-doc Hit Rate (%) | {_fmt(overall.get('retrieval_source_doc_hit_rate_pct'))} |")
+    lines.append(f"| Retrieval Source-doc Recall Mean (%) | {_fmt(overall.get('retrieval_source_doc_recall_mean_pct'))} |")
     lines.append(f"| Source-doc Hit Rate (%) | {_fmt(overall.get('source_doc_hit_rate_pct'))} |")
     lines.append(f"| Source-doc Hit Rate (answered only, %) | {_fmt(overall.get('source_doc_hit_rate_answered_pct'))} |")
     lines.append(f"| Source-doc Recall Mean (%) | {_fmt(overall.get('source_doc_recall_mean_pct'))} |")

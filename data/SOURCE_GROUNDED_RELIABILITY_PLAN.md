@@ -1,6 +1,15 @@
 # Source-Grounded (NotebookLM-Style) Reliability Plan
 
-Status: in progress (2026-12-19).
+Status: partially implemented (2026-12-19). Phases 0–4 are substantially implemented; Phase 5 is partial.
+
+Implemented in this pass:
+- Grounded-only routing with deterministic `META` replies, app-state answers, no-folders refusal, multihop refusal threshold, and retrieval telemetry/eval metrics.
+- Semantic embedding tier policy with explicit hash fallback status; follow-up query rewriting; filter pushdown; missing-date handling; normalized boosts; MMR/neighbor expansion; deterministic chunk IDs and section-aware embeddings; context budget/compaction fixes; summary trigger fix.
+- Claim-scoped hard-fact citation checks; conservative correction policy; benchmark-specific near-miss regex removal; SQL confidence lowered from fixed high.
+- Typed DuckDB columns with original header mapping and safe fallback; CSV sniffing; content-addressed extraction cache; VLM MIME detection; SQL reader-function blocking, table allowlists, timeout, and truncation reporting.
+- Connected Files inventory API + browser; source opens directly in viewer; non-blocking chat during indexing; chat-priority yielding; watchdog compatibility fixes; diagnostics retrieval status.
+
+Remaining: bundled reranker and dynamic vector-dimension profiles; broader Docling/PDF-table/figure VLM extraction; markdown/export/bbox/multi-sheet/history-metadata source UX polish; calibrated full benchmark reruns with independent judging and offline packaging validation.
 
 ## Product contract
 

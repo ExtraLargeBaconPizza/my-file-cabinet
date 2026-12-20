@@ -126,6 +126,8 @@ def test_off_topic_request_refuses_without_general_answer(tmp_path):
     events = _parse_sse(asyncio.run(_collect(svc.answer_stream(message="Write a poem about the ocean"))))
     token = next(data for name, data in events if name == "token")
     done = next(data for name, data in events if name == "done")
+    retrieval = next(data for name, data in events if name == "retrieval")
+    assert retrieval["refused"] is True
     assert retriever.calls
     assert "couldn't find reliable information" in token["text"]
     assert done["refused"] is True

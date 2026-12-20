@@ -532,6 +532,9 @@ def test_service_skips_llm_verifier_for_grounded_answer_and_trims_citations():
 
     events = _parse_sse(asyncio.run(collect()))
     names = [name for name, _ in events]
+    retrieval = next(data for name, data in events if name == "retrieval")
+    assert retrieval["refused"] is False
+    assert retrieval["chunk_ids"]
     assert "verification" in names
     assert "revision" not in names
     verification = next(data for name, data in events if name == "verification")

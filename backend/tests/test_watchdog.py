@@ -58,3 +58,49 @@ def test_watchdog_emits_spillover_alert_and_optimize(monkeypatch):
     assert fake.supervisor.stopped is True
     assert fake.supervisor.started["n_ctx"] == 16384
     assert wd.alerts() == []
+
+
+def test_watchdog_uses_actual_inference_and_gpu_shapes(monkeypatch):
+    class MinimalSupervisor:
+        def stop(self):
+            pass
+
+        def start(self, cfg=None, **kwargs):
+            return {"ok": True}
+
+    class LowercaseManager:
+        def __init__(self):
+            self.supervisor = MinimalSupervisor()
+            self._state = {
+                "tier": "tier2",
+                "n_ctx": 16384,
+                "llm_target": {"resolved_path": "C:/models/model.gguf", "n_gpu_layers": 999},
+            }
+
+        def status(self):
+            return {
+                "tier": self._state["tier"],
+                "n_ctx": self._state["n_ctx"],
+                "llm_target": self._state["llm_target"],
+                "server": {"running": True},
+            }
+
+    import backend.hardware.watchdog as wdmod
+
+    monkeypatch.setattr(wdmod, "get_inference_manager", lambda: LowercaseManager())
+    monkeypatch.setattr(
+        wdmod,
+        "detect_gpus",
+        lambda: [type("G", (), {"name": "GPU", "vram_total_gb": 8.0, "vram_free_gb": 1.0})()],
+    )
+
+    class VM:
+        percent = 50.0
+        available = 8 * 1024**3
+
+    monkeypatch.setattr(wdmod.psutil, "virtual_memory", lambda: VM())
+    sample = asyncio.run(SpilloverWatchdog().check_once())
+    assert sample["tier"] == "tier2"
+    assert sample["vram_used_pct"] == 87.5
+    assert sample["eval_tokens_per_second"] is None
+    assert sample["baseline_toks_per_second"] == 10.0

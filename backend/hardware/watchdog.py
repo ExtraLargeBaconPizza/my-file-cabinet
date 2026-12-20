@@ -36,7 +36,15 @@ class SpilloverWatchdog:
         self._stop = asyncio.Event()
         self._baseline_toks = 6.0
         self._last_action_result: dict[str, Any] | None = None
-        self._tier_baselines = {"TIER_1_FAST": 18.0, "TIER_2_BALANCED": 10.0, "TIER_3_QUALITY": 6.0}
+        self._tier_baselines = {
+            "tier1": 18.0, "low": 18.0, "low_end": 18.0, "tier_1_fast": 18.0,
+            "tier2": 10.0, "medium": 10.0, "mid": 10.0, "tier_2_balanced": 10.0,
+            "tier3": 6.0, "high": 6.0, "high_end": 6.0, "tier_3_quality": 6.0,
+        }
+
+    def _baseline_for_tier(self, tier: str) -> float:
+        normalized = str(tier or "").strip().lower()
+        return float(self._tier_baselines.get(normalized, self._baseline_toks))
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -108,9 +116,14 @@ class SpilloverWatchdog:
         vm = psutil.virtual_memory()
         inf = get_inference_manager()
         status = inf.status()
+        server = status.get("server") if isinstance(status.get("server"), dict) else {}
         tier = str(status.get("tier") or "")
-        self._baseline_toks = self._tier_baselines.get(tier, self._baseline_toks)
-        toks = inf.supervisor.last_eval_tokens_per_second
+        self._baseline_toks = self._baseline_for_tier(tier)
+        toks = getattr(inf.supervisor, "last_eval_tokens_per_second", None)
+        if toks is None and isinstance(server, dict):
+            toks = server.get("eval_tokens_per_second") or server.get("tokens_per_second")
+        if not isinstance(toks, (int, float)):
+            toks = None
         n_ctx = status.get("n_ctx") if isinstance(status.get("n_ctx"), int) else None
 
         sample: dict[str, Any] = {
@@ -124,12 +137,17 @@ class SpilloverWatchdog:
         }
         if gpus:
             g = gpus[0]
+            total = float(getattr(g, "vram_total_gb", 0.0) or 0.0)
+            free = float(getattr(g, "vram_free_gb", 0.0) or 0.0)
+            used_raw = getattr(g, "vram_used_gb", None)
+            used = float(used_raw) if isinstance(used_raw, (int, float)) else max(0.0, total - free)
+            free = free if free >= 0 else max(0.0, total - used)
             sample.update({
-                "gpu_name": g.name,
-                "vram_total_gb": g.vram_total_gb,
-                "vram_used_gb": g.vram_used_gb,
-                "vram_free_gb": g.vram_free_gb,
-                "vram_used_pct": round((g.vram_used_gb / g.vram_total_gb) * 100, 1) if g.vram_total_gb else None,
+                "gpu_name": getattr(g, "name", ""),
+                "vram_total_gb": total,
+                "vram_used_gb": used,
+                "vram_free_gb": free,
+                "vram_used_pct": round((used / total) * 100, 1) if total else None,
             })
         self._push_history(sample)
 

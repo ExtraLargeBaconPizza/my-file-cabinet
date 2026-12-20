@@ -235,6 +235,12 @@ def _build_diagnostics() -> dict[str, Any]:
         models = get_inference_manager().status()
     except Exception as e:
         models = {"error": str(e)}
+    try:
+        from backend.ingestion.embeddings import embedding_status
+
+        retrieval = {"embedding": embedding_status()}
+    except Exception as e:
+        retrieval = {"error": str(e)}
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "platform": {"system": platform.system(), "release": platform.release(), "python": platform.python_version()},
@@ -250,6 +256,7 @@ def _build_diagnostics() -> dict[str, Any]:
         "inventory": {"by_status": inventory_by_status, "by_type": inventory_by_type},
         "hardware": hardware,
         "models": models,
+        "retrieval": retrieval,
     }
 
 

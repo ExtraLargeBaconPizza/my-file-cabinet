@@ -575,6 +575,34 @@ class RAGService:
             return original
         return candidate
 
+    @staticmethod
+    def _retrieval_payload(
+        query: str,
+        hits: list[Any],
+        *,
+        refused: bool,
+        best_rerank_score: float | None,
+        threshold: float | None,
+        limit: int = 16,
+    ) -> dict[str, Any]:
+        file_paths: list[str] = []
+        chunk_ids: list[str] = []
+        for hit in hits[:limit]:
+            chunk_id = str(getattr(hit, "chunk_id", "") or "")
+            if chunk_id:
+                chunk_ids.append(chunk_id)
+            path = str(getattr(hit, "file_path", "") or "")
+            if path and path not in file_paths:
+                file_paths.append(path)
+        return {
+            "query": query,
+            "chunk_ids": chunk_ids,
+            "file_paths": file_paths,
+            "refused": bool(refused),
+            "best_rerank_score": round(float(best_rerank_score), 4) if isinstance(best_rerank_score, (int, float)) else None,
+            "threshold": round(float(threshold), 4) if isinstance(threshold, (int, float)) else None,
+        }
+
     def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
         cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
         hits: list[Any] = []
@@ -638,6 +666,13 @@ class RAGService:
         if best_rerank is None and hits:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
         rerank_threshold = result.get("threshold", getattr(preset, "refusal_threshold", 0.18))
+        yield _sse("retrieval", self._retrieval_payload(
+            retrieval_query,
+            hits,
+            refused=bool(result.get("refused") or not hits),
+            best_rerank_score=best_rerank,
+            threshold=rerank_threshold,
+        ))
         if result.get("refused") or not hits:
             answer = self._refusal_answer()
             checked_citations = trim_citations(answer, citations, hits, question=message)
@@ -777,6 +812,14 @@ class RAGService:
         best_rerank = max((float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits), default=0.0)
         rerank_threshold = getattr(preset, "refusal_threshold", 0.18)
         refused = (not hits) or best_rerank < rerank_threshold
+        yield _sse("retrieval", self._retrieval_payload(
+            retrieval_query,
+            hits,
+            refused=refused,
+            best_rerank_score=best_rerank,
+            threshold=rerank_threshold,
+            limit=12,
+        ))
         if refused:
             answer = self._refusal_answer()
             checked_citations = trim_citations(answer, citations, hits, question=message)

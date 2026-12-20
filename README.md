@@ -4,7 +4,8 @@ Private, local-first desktop RAG application (Tauri + React + FastAPI + local ll
 
 ## What it does
 - Indexes multiple local folders (documents, spreadsheets, JSON, images, emails/archives where supported).
-- Answers with grounded direct document citations and a split-pane source viewer.
+- Answers only from connected files, with grounded direct document citations and a split-pane source viewer.
+- Includes a searchable Connected Files browser for opening sources directly; chat stays available while files are processed in the background.
 - Auto-selects model/runtime settings based on hardware and monitors memory pressure.
 
 ## Prerequisites
