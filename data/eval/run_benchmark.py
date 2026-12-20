@@ -1,0 +1,1319 @@
+#!/usr/bin/env python3
+"""MyFileCabiNet benchmark runner for dev/eval cases.
+
+Runs the cases in data/eval/<domain>/test_cases.json against the local RAG
+service and records per-case results plus aggregate research metrics.
+
+Primary metrics (see reports/*_summary.md for definitions):
+  - Gold-Answer Accuracy (%)
+  - Hallucination Rate (%)
+  - Intent Routing Accuracy (%)
+  - TTFT and Total Response Time (mean/median/P90/P95)
+  - Source-document hit rate / citation precision
+  - Abstention false-answer and over-abstention rates
+  - Throughput estimate, route distribution, error rate
+  - Peak/average system RAM and GPU VRAM during the run
+
+The runner uses an isolated copy of data/state.db by default so evaluation
+sessions do not pollute the user's chat history. LanceDB and DuckDB are read
+from the normal runtime locations.
+
+Requirements:
+  - Backend virtualenv Python: backend/.venv/Scripts/python.exe (Windows)
+  - Local llama-server running at --llm-base-url (default 127.0.0.1:8081).
+    Starting the desktop app/backend warms the model server automatically.
+
+Example:
+  backend\\.venv\\Scripts\\python.exe data\\eval\\run_benchmark.py
+  backend\\.venv\\Scripts\\python.exe data\\eval\\run_benchmark.py multihop_reasoning accounting_finance --llm-judge
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import platform
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+EVAL_ROOT_DEFAULT = PROJECT_ROOT / "data" / "eval"
+DEFAULT_OUTPUT_DIR = EVAL_ROOT_DEFAULT / "reports"
+DEFAULT_DOMAINS = [
+    "explicit_abstention",
+    "multihop_reasoning",
+    "real_estate_trades",
+    "healthcare",
+    "accounting_finance",
+    "legal_compliance",
+    "general_business",
+]
+INTENTS = {"CONVERSATIONAL", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
+
+REFUSAL_PATTERNS = [
+    r"\bi don'?t know\b",
+    r"\bcannot answer\b",
+    r"\bcan'?t answer\b",
+    r"\bnot provided\b",
+    r"\bnot available\b",
+    r"\bnot enough information\b",
+    r"\binsufficient (?:information|evidence|data)\b",
+    r"\bunanswerable\b",
+    r"\bno reliable information\b",
+    r"\bcould not find\b",
+    r"\bcouldn'?t find\b",
+    r"\bnot mentioned\b",
+    r"\bno such clause\b",
+    r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include)\b",
+    r"\bunable to (?:answer|determine|find)\b",
+    r"\bno information\b",
+    r"\bno evidence\b",
+    r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned)\b",
+    r"\bcould not be found\b",
+    r"\bnot found in the (?:provided )?evidence\b",
+]
+
+GREEK_MAP = str.maketrans(
+    {
+        "α": "alpha",
+        "β": "beta",
+        "γ": "gamma",
+        "δ": "delta",
+        "ε": "epsilon",
+        "ζ": "zeta",
+        "η": "eta",
+        "θ": "theta",
+        "ι": "iota",
+        "κ": "kappa",
+        "λ": "lambda",
+        "μ": "mu",
+        "ν": "nu",
+        "ξ": "xi",
+        "ο": "omicron",
+        "π": "pi",
+        "ρ": "rho",
+        "σ": "sigma",
+        "τ": "tau",
+        "υ": "upsilon",
+        "φ": "phi",
+        "χ": "chi",
+        "ψ": "psi",
+        "ω": "omega",
+    }
+)
+
+
+def norm(text: Any) -> str:
+    s = str(text or "")
+    s = re.sub(r"\[\[cite:[^\]]+\]\]", " ", s)
+    s = unicodedata.normalize("NFKC", s).lower().translate(GREEK_MAP)
+    s = s.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    s = re.sub(r"[*_`#>]+", " ", s)
+    s = re.sub(r"\bdue to\b", "attributable to", s)
+    s = re.sub(r"\bprimarily\b", "mainly", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def numbers(text: str) -> list[float]:
+    found: list[float] = []
+    for m in re.finditer(r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?", text):
+        try:
+            found.append(float(m.group(0).replace(",", "")))
+        except Exception:
+            pass
+    return found
+
+
+def piece_matches(candidate: Any, answer: str, *, exact: bool = False) -> bool:
+    c = norm(candidate)
+    if not c:
+        return False
+    a = norm(answer)
+    if not a:
+        return False
+    # Short non-numeric labels/tokens (yes/no/maybe/M/F/labels) require word boundaries.
+    if re.fullmatch(r"[a-z0-9.%-]+", c) and len(c) <= 4 and not re.search(r"\d", c):
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])", a))
+    if exact and a == c:
+        return True
+    if c in a:
+        return True
+    if re.sub(r"[, $]", "", c) in re.sub(r"[, $]", "", a):
+        return True
+    c_alpha = re.sub(r"[^a-z0-9]+", " ", c).strip()
+    a_alpha = re.sub(r"[^a-z0-9]+", " ", a).strip()
+    if len(c_alpha) >= 4 and c_alpha in a_alpha:
+        return True
+    c_words = [
+        w
+        for w in re.findall(r"[a-z0-9]+", c)
+        if w
+        not in {
+            "a", "an", "the", "of", "to", "and", "or", "in", "on", "for", "by", "as",
+            "at", "from", "is", "are", "was", "were", "be", "been", "being", "that", "these",
+            "those", "with", "within", "via", "our", "its", "their", "his", "her",
+        }
+    ]
+    a_word_set = set(re.findall(r"[a-z0-9]+", a))
+    if len(c_words) >= 3 and all(w in a_word_set for w in c_words):
+        return True
+    c_nums = numbers(c)
+    a_nums = numbers(a)
+    if c_nums and a_nums:
+        all_found = True
+        for cn in c_nums:
+            tol = max(0.011, 0.005 * abs(cn))
+            if ("%" in c or "percent" in c) and abs(cn - round(cn)) < 1e-9:
+                tol = max(tol, 0.5)
+            if not any(abs(cn - an) <= max(tol, 0.005 * max(abs(cn), abs(an))) for an in a_nums):
+                all_found = False
+                break
+        if all_found:
+            return True
+    return False
+
+
+def is_refusal(answer: str) -> bool:
+    a = norm(answer)
+    return any(re.search(pat, a) for pat in REFUSAL_PATTERNS)
+
+
+def grade_case(case: dict[str, Any], answer: str) -> tuple[bool, str]:
+    scoring = str(case.get("scoring") or "contains").lower()
+    expected = str(case.get("expected_answer") or "")
+    acceptable = [str(x) for x in (case.get("acceptable_answers") or []) if str(x).strip()]
+    if not acceptable:
+        acceptable = [expected]
+    if scoring == "abstain":
+        if any(piece_matches(c, answer) for c in acceptable):
+            return True, "matched acceptable/refusal answer"
+        if is_refusal(answer):
+            return True, "refusal phrase"
+        return False, f"expected abstain ({expected!r})"
+    parts = [p.strip() for p in re.split(r";", expected) if p.strip()]
+    if len(parts) > 1:
+        if all(piece_matches(part, answer) for part in parts):
+            return True, "matched all list parts"
+        if any(piece_matches(part, answer) for part in parts):
+            return False, "matched only some list parts"
+        return False, f"expected list {expected!r}"
+    if any(piece_matches(c, answer, exact=(scoring == "exact")) for c in acceptable):
+        return True, "matched acceptable answer"
+    return False, f"expected {expected!r}"
+
+
+def infer_expected_intent(case: dict[str, Any]) -> str:
+    """Use explicit expected_intent when present, else documented fallback."""
+    raw = str(case.get("expected_intent") or "").strip().upper()
+    if raw in INTENTS:
+        return raw
+    domain = str(case.get("domain") or "")
+    dataset = str(case.get("source_dataset") or "")
+    if domain == "multihop_reasoning":
+        return "MULTIHOP_REASONING"
+    if domain == "real_estate_trades" and dataset in {"NYC DOB Permits", "Open Toronto Permits"}:
+        return "TABULAR_ANALYTICS"
+    if domain == "accounting_finance":
+        md = case.get("metadata") or {}
+        answer_type = str(md.get("answer_type") or "").lower()
+        if (
+            answer_type in {"arithmetic", "counting", "comparison"}
+            or str(md.get("answer_from") or "").lower() == "table"
+            or "program" in md
+            or str(case.get("scoring") or "").lower() == "numeric"
+        ):
+            return "TABULAR_ANALYTICS"
+        return "DIRECT_LOOKUP"
+    return "DIRECT_LOOKUP"
+
+
+def basename(path: Any) -> str:
+    return str(path or "").replace("\\", "/").split("/")[-1].lower()
+
+
+def pct(numerator: int | float, denominator: int | float) -> float | None:
+    if not denominator:
+        return None
+    return round(100.0 * float(numerator) / float(denominator), 2)
+
+
+def mean(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 3) if values else None
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    vals = sorted(values)
+    if len(vals) == 1:
+        return round(vals[0], 3)
+    pos = (len(vals) - 1) * q
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return round(vals[lo], 3)
+    return round(vals[lo] + (vals[hi] - vals[lo]) * (pos - lo), 3)
+
+
+def latency_stats(values: list[float]) -> dict[str, float | None]:
+    return {
+        "mean": mean(values),
+        "median": percentile(values, 0.5),
+        "p90": percentile(values, 0.9),
+        "p95": percentile(values, 0.95),
+    }
+
+
+class ResourceMonitor:
+    def __init__(self, interval: float = 2.0) -> None:
+        self.interval = max(0.5, float(interval))
+        self.samples: list[dict[str, Any]] = []
+        self.baseline: dict[str, Any] | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._nvml_ok = False
+        self._gpu_count = 0
+        self._gpu_names: list[str] = []
+        self._cpu_primed = False
+
+    def _init_nvml(self) -> None:
+        try:
+            import pynvml  # type: ignore
+
+            pynvml.nvmlInit()
+            self._gpu_count = int(pynvml.nvmlDeviceGetCount())
+            self._gpu_names = [
+                str(pynvml.nvmlDeviceGetName(pynvml.nvmlDeviceGetHandleByIndex(i)))
+                for i in range(self._gpu_count)
+            ]
+            self._nvml_ok = True
+        except Exception:
+            self._nvml_ok = False
+            self._gpu_count = 0
+
+    def _sample(self) -> None:
+        sample: dict[str, Any] = {"t": time.time()}
+        try:
+            import psutil  # type: ignore
+
+            vm = psutil.virtual_memory()
+            sample["ram_used_mb"] = round(vm.used / (1024 * 1024), 1)
+            sample["ram_total_mb"] = round(vm.total / (1024 * 1024), 1)
+            if not self._cpu_primed:
+                psutil.cpu_percent(interval=None)
+                self._cpu_primed = True
+            else:
+                sample["cpu_percent"] = round(float(psutil.cpu_percent(interval=None)), 1)
+        except Exception:
+            pass
+        if self._nvml_ok:
+            try:
+                import pynvml  # type: ignore
+
+                gpu_mem: list[dict[str, Any]] = []
+                for i in range(self._gpu_count):
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(i)
+                    mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                    gpu_mem.append(
+                        {
+                            "index": i,
+                            "name": self._gpu_names[i] if i < len(self._gpu_names) else f"gpu{i}",
+                            "used_mb": round(mem.used / (1024 * 1024), 1),
+                            "total_mb": round(mem.total / (1024 * 1024), 1),
+                        }
+                    )
+                sample["gpus"] = gpu_mem
+            except Exception:
+                pass
+        self.samples.append(sample)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self._sample()
+
+    def start(self) -> None:
+        self._init_nvml()
+        self._sample()
+        # First sample is the baseline: all reported deltas are usage above
+        # what the PC was already using before the benchmark started.
+        self.baseline = dict(self.samples[0]) if self.samples else None
+        self._thread = threading.Thread(target=self._run, daemon=True, name="eval-resource-monitor")
+        self._thread.start()
+
+    def stop(self) -> dict[str, Any]:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=max(2.0, self.interval * 2))
+        self._sample()
+        baseline = self.baseline or (self.samples[0] if self.samples else {})
+        ram = [float(s["ram_used_mb"]) for s in self.samples if "ram_used_mb" in s]
+        ram_base = float(baseline["ram_used_mb"]) if baseline.get("ram_used_mb") is not None else 0.0
+        ram_deltas = [max(0.0, v - ram_base) for v in ram]
+        ram_total = next((s["ram_total_mb"] for s in self.samples if "ram_total_mb" in s), None)
+        cpu = [float(s["cpu_percent"]) for s in self.samples if s.get("cpu_percent") is not None]
+        cpu_nonzero = [v for v in cpu if v > 0.0] or cpu
+        base_gpu: dict[int, float] = {}
+        for g in baseline.get("gpus") or []:
+            base_gpu[int(g["index"])] = float(g["used_mb"])
+        gpu_used: dict[int, list[float]] = defaultdict(list)
+        gpu_names: dict[int, str] = {}
+        gpu_total: dict[int, float] = {}
+        for s in self.samples:
+            for g in s.get("gpus") or []:
+                idx = int(g["index"])
+                gpu_used[idx].append(float(g["used_mb"]))
+                gpu_names[idx] = str(g["name"])
+                gpu_total[idx] = float(g["total_mb"])
+        try:
+            if self._nvml_ok:
+                import pynvml  # type: ignore
+
+                pynvml.nvmlShutdown()
+        except Exception:
+            pass
+        gpus: list[dict[str, Any]] = []
+        for idx, vals in sorted(gpu_used.items()):
+            base = base_gpu.get(idx, 0.0)
+            deltas = [max(0.0, v - base) for v in vals]
+            gpus.append(
+                {
+                    "index": idx,
+                    "name": gpu_names.get(idx, f"gpu{idx}"),
+                    "vram_total_mb": round(gpu_total.get(idx, 0.0), 1),
+                    "vram_baseline_mb": round(base, 1),
+                    "vram_used_peak_mb": round(max(vals), 1),
+                    "vram_used_avg_mb": round(sum(vals) / len(vals), 1),
+                    "vram_delta_peak_mb": round(max(deltas), 1),
+                    "vram_delta_avg_mb": round(sum(deltas) / len(deltas), 1),
+                }
+            )
+        baseline_gpus = [
+            {"index": int(g["index"]), "name": str(g.get("name") or ""), "vram_used_mb": float(g["used_mb"])}
+            for g in (baseline.get("gpus") or [])
+        ]
+        return {
+            "samples": len(self.samples),
+            "baseline": {
+                "ram_used_mb": round(ram_base, 1),
+                "cpu_percent": baseline.get("cpu_percent"),
+                "gpus": baseline_gpus,
+            },
+            "ram_total_mb": ram_total,
+            "ram_used_peak_mb": round(max(ram), 1) if ram else None,
+            "ram_used_avg_mb": round(sum(ram) / len(ram), 1) if ram else None,
+            "ram_delta_peak_mb": round(max(ram_deltas), 1) if ram_deltas else None,
+            "ram_delta_avg_mb": round(sum(ram_deltas) / len(ram_deltas), 1) if ram_deltas else None,
+            "cpu_percent_peak": round(max(cpu_nonzero), 1) if cpu_nonzero else None,
+            "cpu_percent_avg": round(sum(cpu_nonzero) / len(cpu_nonzero), 1) if cpu_nonzero else None,
+            "gpus": gpus,
+        }
+
+
+def collect_environment(args: argparse.Namespace) -> dict[str, Any]:
+    env: dict[str, Any] = {
+        "project_root": str(PROJECT_ROOT),
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "hostname": platform.node(),
+        "llm_base_url": args.llm_base_url,
+        "n_ctx": args.n_ctx,
+    }
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if out.returncode == 0:
+            env["git_commit"] = out.stdout.strip()
+    except Exception:
+        pass
+    try:
+        from backend.ingestion.embeddings import current_embedding_version
+        from backend.ingestion.modes import get_indexing_mode
+
+        env["embedding_version"] = current_embedding_version()
+        env["indexing_mode"] = get_indexing_mode()
+    except Exception:
+        pass
+    try:
+        import httpx
+
+        resp = httpx.get("http://127.0.0.1:8000/api/system/models/status", timeout=2.0)
+        if resp.status_code == 200:
+            status = resp.json()
+            env["model"] = status.get("loaded_model")
+            env["server_phase"] = status.get("server_phase")
+            env["selected_gpu"] = status.get("selected_gpu")
+            env["safe_vram_budget_gb"] = status.get("safe_vram_budget_gb")
+    except Exception:
+        pass
+    if not env.get("model"):
+        try:
+            import httpx
+
+            resp = httpx.get(f"{args.llm_base_url.rstrip('/')}/v1/models", timeout=2.0)
+            if resp.status_code == 200:
+                models = resp.json().get("data") or resp.json().get("models") or []
+                if models and isinstance(models[0], dict):
+                    env["model"] = models[0].get("id") or models[0].get("model")
+        except Exception:
+            pass
+    return env
+
+
+async def llm_available(base_url: str) -> bool:
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            for path in ("/health", "/v1/models"):
+                try:
+                    resp = await client.get(f"{base_url.rstrip('/')}{path}")
+                    if resp.status_code < 500:
+                        return True
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return False
+
+
+def copy_state_db(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        dst.unlink()
+    source = sqlite3.connect(str(src))
+    target = sqlite3.connect(str(dst))
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+
+
+async def judge_answer(
+    llm,
+    case: dict[str, Any],
+    answer: str,
+    *,
+    eval_root: Path | None = None,
+    semantic_mode: bool = False,
+    max_source_chars: int = 60000,
+) -> tuple[bool | None, str]:
+    source_excerpt = ""
+    if semantic_mode and eval_root is not None:
+        parts: list[str] = []
+        for rel in case.get("source_docs") or []:
+            path = eval_root / str(case.get("domain") or "") / str(rel)
+            try:
+                if path.is_file():
+                    parts.append(path.read_text(encoding="utf-8", errors="ignore"))
+            except Exception:
+                continue
+        if parts:
+            source_excerpt = "\n\n".join(parts)[:max_source_chars]
+    if semantic_mode:
+        prompt = (
+            "You are grading a QA benchmark answer. The gold reference answer is one acceptable "
+            "reference and may not mention every correct detail present in the source document. "
+            "Judge whether the model answer correctly answers the question and is supported by the "
+            "source document and/or gold reference. Do not penalize extra correct details from the source; "
+            "penalize contradictions, unsupported claims, or missing key points requested by the question. "
+            "For meeting/transcript summaries, additional accurate details from the source (including word-form "
+            "numbers paraphrased as digits, e.g. 'twenty two' -> 22) are acceptable and must not be treated as "
+            "unsupported merely because the concise gold reference omits them. "
+            'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
+            f"Question:\n{case.get('question', '')}\n\n"
+            f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
+            + (f"Source document excerpt:\n{source_excerpt}\n\n" if source_excerpt else "")
+            + f"Model answer:\n{answer[:4000]}"
+        )
+    else:
+        prompt = (
+            "You are grading a QA benchmark answer. Decide whether the model answer is "
+            "semantically correct and supported by the gold reference, even if wording differs. "
+            'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
+            f"Question:\n{case.get('question', '')}\n\n"
+            f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
+            f"Model answer:\n{answer[:4000]}"
+        )
+    try:
+        resp = await llm.chat_completion(
+            messages=[
+                {"role": "system", "content": "You grade answers objectively. Return JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.0,
+            max_tokens=120,
+            enable_thinking=False,
+        )
+    except Exception as exc:
+        return None, f"judge error: {type(exc).__name__}: {exc}"
+    content = str(getattr(resp, "content", "") or "").strip()
+    verdict = ""
+    rationale = ""
+    try:
+        obj = json.loads(content)
+        if isinstance(obj, dict):
+            verdict = str(obj.get("verdict") or "").upper()
+            rationale = str(obj.get("rationale") or "")
+    except Exception:
+        pass
+    if not verdict:
+        if re.search(r"\bINCORRECT\b", content, re.I):
+            verdict = "INCORRECT"
+        elif re.search(r"\bCORRECT\b", content, re.I):
+            verdict = "CORRECT"
+    if verdict == "CORRECT":
+        return True, rationale or content[:200]
+    if verdict == "INCORRECT":
+        return False, rationale or content[:200]
+    return None, f"unparsed judge response: {content[:200]}"
+
+
+async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm, eval_root: Path) -> dict[str, Any]:
+    answer = ""
+    thinking = ""
+    citations: list[dict[str, Any]] = []
+    route: dict[str, Any] = {}
+    statuses: list[str] = []
+    done: dict[str, Any] = {}
+    verification: dict[str, Any] = {}
+    verification_events: list[dict[str, Any]] = []
+    confidence: dict[str, Any] = {}
+    pre_revision_answer = ""
+    revision_count = 0
+    error: str | None = None
+    start = time.perf_counter()
+    first_token_at: float | None = None
+    last_token_at: float | None = None
+    verification_at: float | None = None
+    route_at: float | None = None
+    done_at: float | None = None
+    try:
+        async for chunk in service.answer_stream(message=case["question"], session_id=None, filters=None):
+            if not chunk.startswith("event: "):
+                continue
+            head, _, payload = chunk.partition("\ndata: ")
+            event = head.split("event: ", 1)[1].strip()
+            try:
+                data = json.loads(payload.strip())
+            except Exception:
+                continue
+            now = time.perf_counter()
+            if event == "route":
+                route = data
+                route_at = now
+            elif event == "status":
+                statuses.append(str(data.get("message") or ""))
+            elif event == "thinking":
+                thinking += str(data.get("text") or "")
+            elif event == "token":
+                if first_token_at is None:
+                    first_token_at = now
+                last_token_at = now
+                answer += str(data.get("text") or "")
+            elif event == "citations":
+                citations = list(data.get("citations") or [])
+            elif event == "verification":
+                verification = dict(data)
+                verification_events.append(dict(data))
+                verification_at = now
+            elif event == "confidence":
+                confidence = dict(data)
+            elif event == "revision":
+                if not pre_revision_answer:
+                    pre_revision_answer = answer
+                if data.get("text") is not None:
+                    answer = str(data.get("text") or "")
+                if isinstance(data.get("citations"), list):
+                    citations = list(data.get("citations") or [])
+                revision_count += 1
+            elif event == "done":
+                done = data
+                done_at = now
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+    end = time.perf_counter()
+    total_response_time = (done_at if done_at is not None else end) - start
+    ttft = (first_token_at - start) if first_token_at is not None else None
+    route_latency = (route_at - start) if route_at is not None else None
+
+    det_correct, reason = grade_case(case, answer)
+    if error:
+        det_correct = False
+        reason = f"error: {error}"
+    expected_intent = infer_expected_intent(case)
+    actual_intent = str(route.get("intent") or "").upper()
+    intent_correct = actual_intent == expected_intent
+    refused = is_refusal(answer)
+    scoring = str(case.get("scoring") or "contains").lower()
+    semantic_mode = scoring in {"semantic", "judge", "llm"}
+    negative_case = scoring == "abstain" or case.get("answerable") is False
+
+    expected_sources = {basename(x) for x in (case.get("source_docs") or []) if str(x).strip()}
+    cited_sources = {basename(c.get("file_path")) for c in citations if c.get("file_path")}
+    source_hit = bool(expected_sources & cited_sources)
+    source_recall = (
+        len(expected_sources & cited_sources) / len(expected_sources) if expected_sources else None
+    )
+    citation_precision = (
+        len(expected_sources & cited_sources) / len(cited_sources) if cited_sources else None
+    )
+    source_hit_answered = bool(source_hit) if (expected_sources and not refused) else None
+    source_recall_answered = source_recall if (expected_sources and not refused) else None
+    citation_precision_answered_zero = (
+        (len(expected_sources & cited_sources) / len(cited_sources)) if cited_sources else 0.0
+    ) if (expected_sources and not refused) else None
+
+    judge_correct: bool | None = None
+    judge_rationale = ""
+    expected_text = str(case.get("expected_answer") or "")
+    should_judge = (
+        bool(args.llm_judge)
+        and not negative_case
+        and not error
+        and not det_correct
+        and (semantic_mode or len(expected_text) >= args.judge_min_expected_chars)
+    )
+    if should_judge:
+        judge_correct, judge_rationale = await judge_answer(
+            llm, case, answer, eval_root=eval_root, semantic_mode=semantic_mode
+        )
+    if semantic_mode:
+        gold_correct = bool(det_correct or judge_correct)
+        if judge_correct is not None:
+            reason = f"semantic judge {'correct' if judge_correct else 'incorrect'}: {judge_rationale[:200]}"
+        elif not det_correct:
+            reason = reason + " (semantic judge unavailable)"
+    else:
+        gold_correct = det_correct
+    effective_correct = gold_correct or bool(judge_correct)
+    hallucination = (not effective_correct) and not refused and not error
+    effective_hallucination = hallucination
+
+    revised_answer = revision_count > 0
+    prevented_hallucination = False
+    false_correction = False
+    pre_correct: bool | None = None
+    pre_refused: bool | None = None
+    pre_judge_correct: bool | None = None
+    if revised_answer:
+        pre_det_correct, _ = grade_case(case, pre_revision_answer)
+        pre_refused = is_refusal(pre_revision_answer)
+        should_judge_pre = (
+            bool(args.llm_judge)
+            and not negative_case
+            and not error
+            and not pre_det_correct
+            and (semantic_mode or len(expected_text) >= args.judge_min_expected_chars)
+        )
+        if should_judge_pre:
+            pre_judge_correct, _ = await judge_answer(
+                llm, case, pre_revision_answer, eval_root=eval_root, semantic_mode=semantic_mode
+            )
+        pre_correct = bool(pre_det_correct or pre_judge_correct)
+        prevented_hallucination = bool(
+            (not pre_correct and not pre_refused) and (refused or effective_correct)
+        )
+        false_correction = bool(pre_correct and not effective_correct)
+
+    verification_added_seconds = None
+    if verification_at is not None and last_token_at is not None:
+        verification_added_seconds = max(0.0, verification_at - last_token_at)
+
+    tokens_est = max(1, math.ceil(len(answer) / 4)) if answer else 0
+    return {
+        "id": case.get("id"),
+        "domain": case.get("domain"),
+        "source_dataset": case.get("source_dataset"),
+        "question": case.get("question"),
+        "expected_answer": case.get("expected_answer"),
+        "acceptable_answers": case.get("acceptable_answers"),
+        "scoring": case.get("scoring"),
+        "answerable": case.get("answerable"),
+        "answer": answer,
+        "thinking": thinking[:4000],
+        "route": route,
+        "expected_intent": expected_intent,
+        "intent_correct": intent_correct,
+        "statuses": statuses,
+        "citations": citations,
+        "verification": verification,
+        "verification_events": verification_events,
+        "confidence": confidence,
+        "confidence_level": confidence.get("level"),
+        "confidence_score": confidence.get("score"),
+        "verifier_stage": verification.get("stage"),
+        "verifier_escalated": bool(verification.get("escalated")),
+        "verifier_deterministic_verdict": verification.get("verdict"),
+        "verifier_llm_verdict": verification.get("llm_verdict"),
+        "revised_answer": revised_answer,
+        "revision_count": revision_count,
+        "pre_revision_answer": pre_revision_answer,
+        "pre_correct": pre_correct,
+        "pre_refused": pre_refused,
+        "pre_judge_correct": pre_judge_correct,
+        "prevented_hallucination": prevented_hallucination,
+        "false_correction": false_correction,
+        "verification_added_seconds": (
+            round(verification_added_seconds, 4) if verification_added_seconds is not None else None
+        ),
+        "done": done,
+        "error": error,
+        "cancelled": bool(done.get("cancelled")),
+        "refused": refused,
+        "negative_case": negative_case,
+        "det_correct": det_correct,
+        "semantic_mode": semantic_mode,
+        "gold_correct": gold_correct,
+        "judge_correct": judge_correct,
+        "judge_rationale": judge_rationale,
+        "effective_correct": effective_correct,
+        "hallucination": hallucination,
+        "effective_hallucination": effective_hallucination,
+        "reason": reason,
+        "source_hit": source_hit,
+        "source_recall": source_recall,
+        "source_hit_answered": source_hit_answered,
+        "source_recall_answered": source_recall_answered,
+        "citation_precision": citation_precision,
+        "citation_precision_answered_zero": citation_precision_answered_zero,
+        "citation_count": len(citations),
+        "ttft_seconds": round(ttft, 4) if ttft is not None else None,
+        "route_latency_seconds": round(route_latency, 4) if route_latency is not None else None,
+        "total_response_time_seconds": round(total_response_time, 4),
+        "answer_chars": len(answer),
+        "thinking_chars": len(thinking),
+        "tokens_est": tokens_est,
+        "tokens_per_second_est": round(tokens_est / max(0.001, total_response_time), 2) if tokens_est else None,
+    }
+
+
+def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(records)
+    if n == 0:
+        return {"cases": 0}
+    gold = sum(1 for r in records if r["gold_correct"])
+    effective = sum(1 for r in records if r["effective_correct"])
+    halluc = sum(1 for r in records if r["hallucination"])
+    effective_halluc = sum(1 for r in records if r["effective_hallucination"])
+    judged = [r for r in records if r.get("judge_correct") is not None]
+    intent_cases = [r for r in records if r.get("expected_intent")]
+    intent_ok = sum(1 for r in intent_cases if r.get("intent_correct"))
+    negative = [r for r in records if r.get("negative_case")]
+    non_negative = [r for r in records if not r.get("negative_case")]
+    negative_correct = sum(1 for r in negative if r["gold_correct"])
+    negative_halluc = sum(1 for r in negative if r["hallucination"])
+    over_abstain = sum(1 for r in non_negative if r.get("refused"))
+    errors = sum(1 for r in records if r.get("error"))
+    refused = sum(1 for r in records if r.get("refused"))
+
+    source_cases = [r for r in records if r.get("source_recall") is not None]
+    source_hits = sum(1 for r in source_cases if r.get("source_hit"))
+    answered_source_cases = [r for r in records if r.get("source_hit_answered") is not None]
+    answered_source_hits = sum(1 for r in answered_source_cases if r.get("source_hit_answered"))
+    citation_precisions = [float(r["citation_precision"]) for r in records if r.get("citation_precision") is not None]
+    citation_precisions_answered_zero = [
+        float(r["citation_precision_answered_zero"])
+        for r in records
+        if r.get("citation_precision_answered_zero") is not None
+    ]
+    citations_present = sum(1 for r in records if r.get("citation_count", 0) > 0)
+    ttfts = [float(r["ttft_seconds"]) for r in records if r.get("ttft_seconds") is not None]
+    totals = [float(r["total_response_time_seconds"]) for r in records if r.get("total_response_time_seconds") is not None]
+    route_latencies = [float(r["route_latency_seconds"]) for r in records if r.get("route_latency_seconds") is not None]
+    throughputs = [float(r["tokens_per_second_est"]) for r in records if r.get("tokens_per_second_est") is not None]
+    verification_records = [r for r in records if r.get("verification")]
+    verifier_checked = [
+        r for r in verification_records if str((r.get("verification") or {}).get("stage") or "") != "skipped"
+    ]
+    verifier_triggered = [r for r in verifier_checked if r.get("verifier_escalated")]
+    verifier_llm_cases = [r for r in verifier_checked if r.get("verifier_stage") == "llm"]
+    verifier_revisions = [r for r in records if r.get("revised_answer")]
+    verifier_added_latencies = [
+        float(r["verification_added_seconds"])
+        for r in verifier_checked
+        if r.get("verification_added_seconds") is not None
+    ]
+    confidence_records = [r for r in records if r.get("confidence")]
+    confidence_distribution: dict[str, int] = {}
+    confidence_accuracy: dict[str, Any] = {}
+    for level in ("high", "medium", "low"):
+        subset = [r for r in confidence_records if str(r.get("confidence_level") or "") == level]
+        confidence_distribution[level] = len(subset)
+        confidence_accuracy[level] = {
+            "cases": len(subset),
+            "gold_answer_accuracy_pct": pct(sum(1 for r in subset if r.get("gold_correct")), len(subset)),
+            "hallucination_rate_pct": pct(sum(1 for r in subset if r.get("hallucination")), len(subset)),
+        }
+
+    confusion: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in intent_cases:
+        actual = str((r.get("route") or {}).get("intent") or "UNKNOWN")
+        confusion[str(r.get("expected_intent"))][actual] += 1
+    route_distribution = Counter(str((r.get("route") or {}).get("intent") or "UNKNOWN") for r in records)
+
+    return {
+        "cases": n,
+        "gold_answer_accuracy_pct": pct(gold, n),
+        "effective_answer_accuracy_pct": pct(effective, n),
+        "llm_judge_cases": len(judged),
+        "llm_judge_accuracy_pct": pct(sum(1 for r in judged if r.get("judge_correct")), len(judged)),
+        "hallucination_rate_pct": pct(halluc, n),
+        "effective_hallucination_rate_pct": pct(effective_halluc, n),
+        "intent_routing_accuracy_pct": pct(intent_ok, len(intent_cases)),
+        "intent_confusion_matrix": {
+            expected: dict(actuals) for expected, actuals in sorted(confusion.items())
+        },
+        "route_distribution": dict(sorted(route_distribution.items())),
+        "negative_cases": len(negative),
+        "negative_accuracy_pct": pct(negative_correct, len(negative)),
+        "abstention_false_answer_rate_pct": pct(negative_halluc, len(negative)),
+        "over_abstention_rate_pct": pct(over_abstain, len(non_negative)),
+        "refusal_rate_pct": pct(refused, n),
+        "source_doc_hit_rate_pct": pct(source_hits, len(source_cases)),
+        "source_doc_hit_rate_answered_pct": pct(answered_source_hits, len(answered_source_cases)),
+        "source_doc_recall_mean_pct": (
+            round(100.0 * sum(float(r["source_recall"]) for r in source_cases) / len(source_cases), 2)
+            if source_cases
+            else None
+        ),
+        "citation_precision_mean_pct": (
+            round(100.0 * sum(citation_precisions) / len(citation_precisions), 2)
+            if citation_precisions
+            else None
+        ),
+        "citation_precision_answered_zero_mean_pct": (
+            round(100.0 * sum(citation_precisions_answered_zero) / len(citation_precisions_answered_zero), 2)
+            if citation_precisions_answered_zero
+            else None
+        ),
+        "citation_presence_pct": pct(citations_present, n),
+        "mean_citations_per_answer": round(sum(r.get("citation_count", 0) for r in records) / n, 2),
+        "verifier_checked_cases": len(verifier_checked),
+        "verifier_triggered_cases": len(verifier_triggered),
+        "verifier_trigger_rate_pct": pct(len(verifier_triggered), len(verifier_checked)),
+        "verifier_llm_cases": len(verifier_llm_cases),
+        "verifier_revision_cases": len(verifier_revisions),
+        "prevented_hallucinations": sum(1 for r in records if r.get("prevented_hallucination")),
+        "false_corrections": sum(1 for r in records if r.get("false_correction")),
+        "verifier_added_latency_seconds": latency_stats(verifier_added_latencies),
+        "confidence_distribution": confidence_distribution,
+        "confidence_accuracy": confidence_accuracy,
+        "ttft_seconds": latency_stats(ttfts),
+        "route_latency_seconds": latency_stats(route_latencies),
+        "total_response_time_seconds": latency_stats(totals),
+        "tokens_per_second_est_mean": mean(throughputs),
+        "error_count": errors,
+        "error_rate_pct": pct(errors, n),
+        "cancelled_count": sum(1 for r in records if r.get("cancelled")),
+    }
+
+
+def aggregate(records: list[dict[str, Any]], *, resources: dict[str, Any] | None = None) -> dict[str, Any]:
+    overall = _group_summary(records)
+    by_domain: dict[str, Any] = {}
+    by_dataset: dict[str, Any] = {}
+    for domain in sorted({str(r.get("domain")) for r in records}):
+        by_domain[domain] = _group_summary([r for r in records if str(r.get("domain")) == domain])
+    for dataset in sorted({str(r.get("source_dataset")) for r in records if r.get("source_dataset")}):
+        by_dataset[dataset] = _group_summary([r for r in records if str(r.get("source_dataset")) == dataset])
+    return {
+        "overall": overall,
+        "by_domain": by_domain,
+        "by_source_dataset": by_dataset,
+        "resources": resources or {},
+    }
+
+
+def _fmt(value: Any, digits: int = 2, suffix: str = "") -> str:
+    if value is None:
+        return "n/a"
+    if isinstance(value, (int, float)):
+        if isinstance(value, int) and not isinstance(value, bool):
+            return f"{value}{suffix}"
+        return f"{value:.{digits}f}{suffix}"
+    return str(value)
+
+
+def write_markdown_report(
+    path: Path,
+    *,
+    metadata: dict[str, Any],
+    summary: dict[str, Any],
+    records: list[dict[str, Any]],
+) -> None:
+    overall = summary["overall"]
+    lines: list[str] = []
+    lines.append("# MyFileCabiNet Benchmark Report")
+    lines.append("")
+    lines.append(f"- Run: `{metadata.get('run_name')}`")
+    lines.append(f"- Started (UTC): `{metadata.get('started_at')}`")
+    lines.append(f"- Duration: `{metadata.get('duration_seconds')} s`")
+    lines.append(f"- Model: `{metadata.get('environment', {}).get('model')}`")
+    lines.append(f"- Embedding version: `{metadata.get('environment', {}).get('embedding_version')}`")
+    lines.append(f"- Indexing mode: `{metadata.get('environment', {}).get('indexing_mode')}`")
+    lines.append(f"- n_ctx: `{metadata.get('environment', {}).get('n_ctx')}`")
+    lines.append(f"- Verification mode: `{metadata.get('verification_mode')}`")
+    lines.append(f"- Commit: `{metadata.get('environment', {}).get('git_commit')}`")
+    lines.append("")
+    lines.append("## Overall Metrics")
+    lines.append("")
+    lines.append("| Metric | Value |")
+    lines.append("| :--- | ---: |")
+    lines.append(f"| Cases | {overall.get('cases')} |")
+    lines.append(f"| Gold-Answer Accuracy (%) | {_fmt(overall.get('gold_answer_accuracy_pct'))} |")
+    lines.append(f"| Effective Answer Accuracy incl. LLM judge (%) | {_fmt(overall.get('effective_answer_accuracy_pct'))} |")
+    lines.append(f"| LLM Judged Cases / Accuracy (%) | {overall.get('llm_judge_cases')} / {_fmt(overall.get('llm_judge_accuracy_pct'))} |")
+    lines.append(f"| Hallucination Rate (%) | {_fmt(overall.get('hallucination_rate_pct'))} |")
+    lines.append(f"| Intent Routing Accuracy (%) | {_fmt(overall.get('intent_routing_accuracy_pct'))} |")
+    ttft = overall.get("ttft_seconds") or {}
+    total = overall.get("total_response_time_seconds") or {}
+    lines.append(f"| TTFT mean / median / P90 / P95 (s) | {_fmt(ttft.get('mean'), 3)} / {_fmt(ttft.get('median'), 3)} / {_fmt(ttft.get('p90'), 3)} / {_fmt(ttft.get('p95'), 3)} |")
+    lines.append(f"| Total Response Time mean / median / P90 / P95 (s) | {_fmt(total.get('mean'), 3)} / {_fmt(total.get('median'), 3)} / {_fmt(total.get('p90'), 3)} / {_fmt(total.get('p95'), 3)} |")
+    lines.append(f"| Source-doc Hit Rate (%) | {_fmt(overall.get('source_doc_hit_rate_pct'))} |")
+    lines.append(f"| Source-doc Hit Rate (answered only, %) | {_fmt(overall.get('source_doc_hit_rate_answered_pct'))} |")
+    lines.append(f"| Source-doc Recall Mean (%) | {_fmt(overall.get('source_doc_recall_mean_pct'))} |")
+    lines.append(f"| Citation Precision Mean (%) | {_fmt(overall.get('citation_precision_mean_pct'))} |")
+    lines.append(f"| Citation Precision incl. zero-citation answered (%) | {_fmt(overall.get('citation_precision_answered_zero_mean_pct'))} |")
+    lines.append(
+        f"| Verifier Checked / Triggered / Trigger Rate (%) | {overall.get('verifier_checked_cases')} / "
+        f"{overall.get('verifier_triggered_cases')} / {_fmt(overall.get('verifier_trigger_rate_pct'))} |"
+    )
+    lines.append(f"| Verifier LLM Calls / Revisions | {overall.get('verifier_llm_cases')} / {overall.get('verifier_revision_cases')} |")
+    lines.append(
+        f"| Prevented Hallucinations / False Corrections | {overall.get('prevented_hallucinations')} / "
+        f"{overall.get('false_corrections')} |"
+    )
+    verifier_added = overall.get("verifier_added_latency_seconds") or {}
+    lines.append(f"| Verifier Added Latency mean / P90 (s) | {_fmt(verifier_added.get('mean'), 3)} / {_fmt(verifier_added.get('p90'), 3)} |")
+    conf_dist = overall.get("confidence_distribution") or {}
+    conf_acc = overall.get("confidence_accuracy") or {}
+    lines.append(
+        f"| Confidence High / Medium / Low cases | {conf_dist.get('high', 0)} / {conf_dist.get('medium', 0)} / {conf_dist.get('low', 0)} |"
+    )
+    lines.append(
+        "| Confidence Accuracy High / Medium / Low (%) | "
+        f"{_fmt((conf_acc.get('high') or {}).get('gold_answer_accuracy_pct'))} / "
+        f"{_fmt((conf_acc.get('medium') or {}).get('gold_answer_accuracy_pct'))} / "
+        f"{_fmt((conf_acc.get('low') or {}).get('gold_answer_accuracy_pct'))} |"
+    )
+    lines.append(f"| Negative Accuracy (%) | {_fmt(overall.get('negative_accuracy_pct'))} |")
+    lines.append(f"| Abstention False-Answer Rate (%) | {_fmt(overall.get('abstention_false_answer_rate_pct'))} |")
+    lines.append(f"| Over-Abstention Rate (%) | {_fmt(overall.get('over_abstention_rate_pct'))} |")
+    lines.append(f"| Throughput est. mean (tokens/s) | {_fmt(overall.get('tokens_per_second_est_mean'))} |")
+    lines.append(f"| Error Rate (%) | {_fmt(overall.get('error_rate_pct'))} |")
+    lines.append("")
+    lines.append("## Per-Domain Metrics")
+    lines.append("")
+    lines.append("| Domain | Cases | Gold Acc % | Halluc % | Intent Acc % | Top-1 Source Hit % | TTFT mean s | Total mean s |")
+    lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for domain, m in summary.get("by_domain", {}).items():
+        lines.append(
+            "| `{d}` | {n} | {g} | {h} | {i} | {s} | {t} | {r} |".format(
+                d=domain,
+                n=m.get("cases"),
+                g=_fmt(m.get("gold_answer_accuracy_pct")),
+                h=_fmt(m.get("hallucination_rate_pct")),
+                i=_fmt(m.get("intent_routing_accuracy_pct")),
+                s=_fmt(m.get("source_doc_hit_rate_pct")),
+                t=_fmt((m.get("ttft_seconds") or {}).get("mean"), 3),
+                r=_fmt((m.get("total_response_time_seconds") or {}).get("mean"), 3),
+            )
+        )
+    lines.append("")
+    lines.append("## Intent Confusion Matrix")
+    lines.append("")
+    lines.append("| Expected \\ Actual | CONVERSATIONAL | DIRECT_LOOKUP | MULTIHOP_REASONING | TABULAR_ANALYTICS |")
+    lines.append("| :--- | ---: | ---: | ---: | ---: |")
+    cm = overall.get("intent_confusion_matrix") or {}
+    for expected in sorted(cm):
+        row = cm[expected]
+        lines.append(
+            f"| {expected} | {row.get('CONVERSATIONAL', 0)} | {row.get('DIRECT_LOOKUP', 0)} | "
+            f"{row.get('MULTIHOP_REASONING', 0)} | {row.get('TABULAR_ANALYTICS', 0)} |"
+        )
+    lines.append("")
+    lines.append("## Per-Source-Dataset Metrics")
+    lines.append("")
+    lines.append("| Dataset | Cases | Gold Acc % | Intent Acc % | Source Hit % | TTFT mean s |")
+    lines.append("| :--- | ---: | ---: | ---: | ---: | ---: |")
+    for dataset, m in summary.get("by_source_dataset", {}).items():
+        lines.append(
+            f"| {dataset} | {m.get('cases')} | {_fmt(m.get('gold_answer_accuracy_pct'))} | "
+            f"{_fmt(m.get('intent_routing_accuracy_pct'))} | {_fmt(m.get('source_doc_hit_rate_pct'))} | "
+            f"{_fmt((m.get('ttft_seconds') or {}).get('mean'), 3)} |"
+        )
+    resources = summary.get("resources") or {}
+    lines.append("")
+    lines.append("## Resource Usage")
+    lines.append("")
+    baseline = resources.get("baseline") or {}
+    lines.append(f"- Baseline before benchmark: RAM `{_fmt(baseline.get('ram_used_mb'))}` MB; CPU `{_fmt(baseline.get('cpu_percent'))}`%")
+    for g in baseline.get("gpus") or []:
+        lines.append(f"- Baseline GPU {g.get('index')} ({g.get('name')}): VRAM `{_fmt(g.get('vram_used_mb'))}` MB")
+    lines.append(f"- Net RAM above baseline peak / avg: `{_fmt(resources.get('ram_delta_peak_mb'))}` / `{_fmt(resources.get('ram_delta_avg_mb'))}` MB (raw peak/avg `{_fmt(resources.get('ram_used_peak_mb'))}` / `{_fmt(resources.get('ram_used_avg_mb'))}` MB of `{_fmt(resources.get('ram_total_mb'))}` MB)")
+    lines.append(f"- CPU usage peak / avg: `{_fmt(resources.get('cpu_percent_peak'))}`% / `{_fmt(resources.get('cpu_percent_avg'))}`%")
+    for gpu in resources.get("gpus") or []:
+        lines.append(
+            f"- GPU {gpu.get('index')} ({gpu.get('name')}): net VRAM above baseline peak / avg `{_fmt(gpu.get('vram_delta_peak_mb'))}` / "
+            f"`{_fmt(gpu.get('vram_delta_avg_mb'))}` MB (raw peak/avg `{_fmt(gpu.get('vram_used_peak_mb'))}` / "
+            f"`{_fmt(gpu.get('vram_used_avg_mb'))}` MB of `{_fmt(gpu.get('vram_total_mb'))}` MB; baseline `{_fmt(gpu.get('vram_baseline_mb'))}` MB)"
+        )
+    lines.append("")
+    lines.append("## Metric Definitions")
+    lines.append("")
+    lines.append("- **Gold-Answer Accuracy (%)**: cases graded correct by deterministic rubric (`acceptable_answers` / `expected_answer`, scoring modes `contains`, `exact`, `numeric`, `abstain`); `semantic` cases use the LLM judge when `--llm-judge` is enabled.")
+    lines.append("- **Hallucination Rate (%)**: incorrect answers that do not abstain/refuse (after semantic judge when enabled); for negative/unanswerable cases this is the false-answer rate.")
+    lines.append("- **Intent Routing Accuracy (%)**: route intent equals `expected_intent` (case field when present; otherwise documented domain/source/scoring fallback in `run_benchmark.py`).")
+    lines.append("- **TTFT**: seconds from question submission to first emitted answer token. **Total Response Time**: seconds to final `done` event.")
+    lines.append("- **Source-doc Hit Rate**: cases whose returned citations include at least one expected source document; **answered only** excludes refused/abstained answers. **Source-doc Recall Mean**: mean fraction of expected source documents cited across all cases with expected sources. **Citation Precision**: fraction of returned citations that are expected source documents, averaged over cases with citations; the **incl. zero-citation answered** variant counts answered cases with no citations as 0 so dropping citations cannot inflate precision.")
+    lines.append("- **Effective Answer Accuracy**: deterministic accuracy plus LLM-judge overrides for judged long-form failures when `--llm-judge` is enabled.")
+    lines.append("- **Verifier Trigger Rate**: share of checked answers where the deterministic verifier returned `escalate`/`fail` and verification was triggered (LLM verifier runs only in `enforce` mode).")
+    lines.append("- **Verifier Revisions**: answers replaced via a `revision` event after verification; **Prevented Hallucinations** counts pre-revision answers that were incorrect and non-refusal and whose final answer is correct/refused; **False Corrections** counts pre-revision answers graded correct that became incorrect after revision (pre-answer uses the same semantic/LLM-judge grading when enabled; correct→correct refusals or quote-only edits are not false corrections).")
+    lines.append("- **Verifier Added Latency**: seconds from the last streamed token to the `verification` event (LLM verifier time on escalated answers).")
+    lines.append("- **Confidence**: heuristic 0–100 score emitted by the `confidence` SSE event (combining rerank score vs threshold, verifier verdict, and supporting citations; SQL path uses row result); used to check whether high/medium/low buckets are calibrated.")
+    lines.append("")
+    lines.append("## Failed Cases")
+    lines.append("")
+    failures = [r for r in records if not r.get("effective_correct")]
+    if not failures:
+        lines.append("All cases passed.")
+    else:
+        lines.append("| Case | Domain | Expected | Answer | Intent | Reason |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+        for r in failures:
+            answer = str(r.get("answer") or "").replace("|", "\\|").replace("\n", " ")[:180]
+            expected = str(r.get("expected_answer") or "").replace("|", "\\|").replace("\n", " ")[:140]
+            reason = str(r.get("reason") or "").replace("|", "\\|")[:140]
+            lines.append(
+                f"| `{r.get('id')}` | {r.get('domain')} | {expected} | {answer} | {r.get('route', {}).get('intent')} | {reason} |"
+            )
+    lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def discover_cases(eval_root: Path, selected_domains: list[str]) -> list[dict[str, Any]]:
+    manifest_path = eval_root / "manifest.json"
+    ordered: list[str] = []
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            ordered = list((manifest.get("domains") or {}).keys())
+        except Exception:
+            ordered = []
+    for d in sorted(p.parent.name for p in eval_root.glob("*/test_cases.json")):
+        if d not in ordered:
+            ordered.append(d)
+    if selected_domains:
+        continue_domains = [d for d in selected_domains if d in ordered]
+        unknown = [d for d in selected_domains if d not in ordered]
+        if unknown:
+            raise SystemExit(f"Unknown domain(s): {', '.join(unknown)}. Available: {', '.join(ordered)}")
+        ordered = continue_domains
+    cases: list[dict[str, Any]] = []
+    for domain in ordered:
+        path = eval_root / domain / "test_cases.json"
+        if not path.exists():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            continue
+        for item in data:
+            if isinstance(item, dict) and item.get("question"):
+                item = dict(item)
+                item.setdefault("domain", domain)
+                cases.append(item)
+    return cases
+
+
+async def main_async(args: argparse.Namespace) -> int:
+    from backend.rag.llm_client import LlamaCppClient
+    from backend.rag.service import RAGService
+
+    # Start monitoring before auto-starting llama-server so the baseline reflects
+    # only what the PC was already using, not the benchmark model process.
+    monitor = None if args.no_resource_monitor else ResourceMonitor()
+    if monitor is not None:
+        monitor.start()
+
+    if not await llm_available(args.llm_base_url):
+        print("Local model server not reachable; attempting to start it...", flush=True)
+        try:
+            from backend.inference.manager import get_inference_manager
+
+            await asyncio.to_thread(get_inference_manager().ensure_running)
+        except Exception as exc:
+            print(f"Could not auto-start local model server: {type(exc).__name__}: {exc}", file=sys.stderr)
+        deadline = time.monotonic() + 180.0
+        while time.monotonic() < deadline and not await llm_available(args.llm_base_url):
+            await asyncio.sleep(1.0)
+        if not await llm_available(args.llm_base_url):
+            print(
+                f"Local model server not reachable at {args.llm_base_url}. "
+                "Start the app/backend (which warms llama-server) or start llama-server first.",
+                file=sys.stderr,
+            )
+            return 2
+
+    eval_root = args.eval_root.resolve()
+    if not eval_root.exists():
+        print(f"Evaluation root does not exist: {eval_root}", file=sys.stderr)
+        return 2
+    all_cases = discover_cases(eval_root, args.domains)
+    if args.limit is not None:
+        all_cases = all_cases[: max(0, args.limit)]
+    if not all_cases:
+        print("No test cases found.", file=sys.stderr)
+        return 2
+
+    output_dir = args.output_dir.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    run_name = args.run_name or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    cases_path = output_dir / f"{run_name}_cases.jsonl"
+    summary_json = output_dir / f"{run_name}_summary.json"
+    summary_md = output_dir / f"{run_name}_summary.md"
+
+    temp_dir: Path | None = None
+    sqlite_path: Path | None = None
+    if args.isolate_state:
+        temp_dir = Path(tempfile.mkdtemp(prefix="mfc-eval-"))
+        sqlite_path = temp_dir / "state.db"
+        copy_state_db(PROJECT_ROOT / "data" / "state.db", sqlite_path)
+        if args.keep_state_copy:
+            print(f"Isolated state copy: {sqlite_path}")
+
+    llm = LlamaCppClient(base_url=args.llm_base_url, timeout=args.llm_timeout, enabled=True)
+    service = RAGService(llm=llm, sqlite_path=sqlite_path)
+    if getattr(args, "verification_mode", None):
+        service.verifier.mode = str(args.verification_mode)
+    service._n_ctx = lambda: args.n_ctx
+
+    started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    started_mono = time.perf_counter()
+    records: list[dict[str, Any]] = []
+    metadata = {
+        "run_name": run_name,
+        "started_at": started_at,
+        "domains": sorted({str(c.get("domain")) for c in all_cases}),
+        "case_count": len(all_cases),
+        "output_files": {
+            "cases_jsonl": str(cases_path),
+            "summary_json": str(summary_json),
+            "summary_md": str(summary_md),
+        },
+        "environment": collect_environment(args),
+        "llm_judge": bool(args.llm_judge),
+        "verification_mode": service.verifier.mode,
+    }
+    print(f"Running {len(all_cases)} cases from {eval_root} -> {cases_path}", flush=True)
+    try:
+        with cases_path.open("a", encoding="utf-8") as cases_fh:
+            for idx, case in enumerate(all_cases, start=1):
+                rec = await run_case(service, case, args, llm, eval_root)
+                records.append(rec)
+                cases_fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                cases_fh.flush()
+                if not args.quiet:
+                    mark = "PASS" if rec["effective_correct"] else "FAIL"
+                    print(
+                        f"[{idx:03d}/{len(all_cases)}] {mark} {rec['id']} "
+                        f"{rec['total_response_time_seconds']:.1f}s "
+                        f"intent={rec['route'].get('intent')} "
+                        f"expected_intent={rec['expected_intent']} "
+                        f"ttft={rec['ttft_seconds']}",
+                        flush=True,
+                    )
+    finally:
+        duration = round(time.perf_counter() - started_mono, 2)
+        metadata["duration_seconds"] = duration
+        resources = monitor.stop() if monitor is not None else {}
+        summary = aggregate(records, resources=resources)
+        metadata["cases_completed"] = len(records)
+        metadata["partial"] = len(records) < len(all_cases)
+        summary_path = summary_json
+        summary_path.write_text(
+            json.dumps({"metadata": metadata, **summary}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        write_markdown_report(summary_md, metadata=metadata, summary=summary, records=records)
+        if temp_dir is not None and not args.keep_state_copy:
+            try:
+                import shutil
+
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception:
+                pass
+    overall = summary.get("overall", {})
+    print(
+        f"Completed {len(records)}/{len(all_cases)} cases | "
+        f"Gold-Answer Accuracy {overall.get('gold_answer_accuracy_pct')}% | "
+        f"Effective Accuracy {overall.get('effective_answer_accuracy_pct')}% | "
+        f"Hallucination Rate {overall.get('hallucination_rate_pct')}% | "
+        f"Intent Routing Accuracy {overall.get('intent_routing_accuracy_pct')}%",
+        flush=True,
+    )
+    print(f"Reports: {summary_md} | {summary_json} | {cases_path}", flush=True)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run MyFileCabiNet dev/eval benchmark cases.")
+    parser.add_argument("domains", nargs="*", help="Optional domain names (default: all benchmark domains)")
+    parser.add_argument("--eval-root", type=Path, default=EVAL_ROOT_DEFAULT, help="Directory containing <domain>/test_cases.json")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Directory for report artifacts")
+    parser.add_argument("--run-name", default=None, help="Report stem; default UTC timestamp")
+    parser.add_argument("--limit", type=int, default=None, help="Max cases to run (after domain selection)")
+    parser.add_argument("--llm-base-url", default=os.environ.get("BRIEFCASE_LLM_BASE_URL", "http://127.0.0.1:8081"))
+    parser.add_argument("--llm-timeout", type=float, default=300.0)
+    parser.add_argument("--n-ctx", type=int, default=32768)
+    parser.add_argument("--isolate-state", action=argparse.BooleanOptionalAction, default=True,
+                        help="Use a temporary copy of data/state.db (default: true)")
+    parser.add_argument("--keep-state-copy", action="store_true", help="Keep isolated state copy for debugging")
+    parser.add_argument("--verification-mode", choices=["off", "shadow", "enforce"], default=None,
+                        help="Override configured answer verification mode (default: from app config)")
+    parser.add_argument("--llm-judge", action="store_true",
+                        help="Use local LLM judge for failed long-form/summary answers")
+    parser.add_argument("--judge-min-expected-chars", type=int, default=180)
+    parser.add_argument("--no-resource-monitor", action="store_true")
+    parser.add_argument("--quiet", action="store_true")
+    return parser
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    args = build_parser().parse_args()
+    try:
+        return asyncio.run(main_async(args))
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

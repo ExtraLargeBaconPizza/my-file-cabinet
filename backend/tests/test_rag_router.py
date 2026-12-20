@@ -17,6 +17,9 @@ def test_router_heuristics_all_paths():
         ("What folders do you have access to?", "CONVERSATIONAL", False),
         ("What can you do?", "CONVERSATIONAL", False),
         ("What is our clinic's copay policy?", "DIRECT_LOOKUP", False),
+        ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", False),
+        ("Who is the spouse of the Green performer?", "MULTIHOP_REASONING", True),
+        ("Who founded the company that distributed the film UHF?", "MULTIHOP_REASONING", True),
         ("Compare the indemnification clauses across Vendor A and Vendor B and flag discrepancies", "MULTIHOP_REASONING", True),
         ("What is the total amount by vendor in the spreadsheet?", "TABULAR_ANALYTICS", True),
     ]
@@ -32,6 +35,7 @@ def test_router_heuristic_domain_hints():
         ("hello there", "general_business"),
         ("What is our clinic's copay policy?", "healthcare"),
         ("What is the total amount by vendor in the spreadsheet?", "accounting_finance"),
+        ("in 2010 what was the net change in net revenue in millions", "accounting_finance"),
         ("Compare the indemnification clauses across Vendor A and Vendor B and flag discrepancies", "legal_compliance"),
         ("When is the property inspection for the lease?", "real_estate_trades"),
         ("Which regulation requires this agency reporting?", "government_compliance"),
@@ -85,6 +89,33 @@ def test_router_heuristic_override_keeps_llm_domain_hint():
     assert d.domain_hint == "legal_compliance"
 
 
+def test_router_heuristic_lookup_overrides_llm_conversational():
+    class ConversationalLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = '{"intent":"CONVERSATIONAL","domain":"accounting_finance","filters":{},"subqueries":[],"reason":"misclassified"}'
+            return R()
+
+    router = IntentRouter(llm_client=ConversationalLLM())
+    d = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=True))
+    assert d.intent == "DIRECT_LOOKUP"
+    assert d.thinking_enabled is False
+    assert d.domain_hint == "accounting_finance"
+
+
+def test_router_bridge_heuristic_overrides_llm_direct_lookup():
+    class DirectLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = '{"intent":"DIRECT_LOOKUP","domain":"general_business","filters":{},"subqueries":[],"reason":"test"}'
+            return R()
+
+    router = IntentRouter(llm_client=DirectLLM())
+    d = asyncio.run(router.route("Who is the spouse of the Green performer?", use_llm=True))
+    assert d.intent == "MULTIHOP_REASONING"
+    assert d.thinking_enabled is True
+
+
 def test_router_llm_classification_fallback_to_heuristic_when_bad():
     class BadLLM:
         async def chat_completion(self, messages, **kwargs):
@@ -93,6 +124,20 @@ def test_router_llm_classification_fallback_to_heuristic_when_bad():
     router = IntentRouter(llm_client=BadLLM())
     d = asyncio.run(router.route("Compare contract A and contract B for termination dates", use_llm=True))
     assert d.intent == "MULTIHOP_REASONING"
+
+
+def test_router_uses_general_quantitative_cues_for_tabular_intent():
+    router = IntentRouter(llm_client=None)
+    for q in (
+        "What percentage of revenue came from services in 2022?",
+        "What is the ratio of expenses to revenue in 2021?",
+        "What was the average invoice amount in 2023?",
+    ):
+        d = asyncio.run(router.route(q, use_llm=False))
+        assert d.intent == "TABULAR_ANALYTICS", q
+        assert d.thinking_enabled is True
+    lookup = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=False))
+    assert lookup.intent == "DIRECT_LOOKUP"
 
 
 def test_router_drops_invalid_llm_file_type_filter():
@@ -115,3 +160,20 @@ def test_router_drops_invalid_llm_file_type_filter():
     router2 = IntentRouter(llm_client=ValidFilterLLM())
     d2 = asyncio.run(router2.route("Which recipe uses more Oak Planks?", use_llm=True))
     assert d2.filters.get("file_type") == "json"
+
+
+def test_router_coerces_dict_subqueries_to_plain_strings():
+    class DictSubqueryLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = (
+                    '{"intent":"MULTIHOP_REASONING","domain":"general_business","filters":{},'
+                    '"subqueries":[{"subquery":"Who owns Ciudad Deportiva?"},{"query":"Where is it located?"}],'
+                    '"reason":"test"}'
+                )
+            return R()
+
+    router = IntentRouter(llm_client=DictSubqueryLLM())
+    d = asyncio.run(router.route("What entity is the owner of Ciudad Deportiva located in?", use_llm=True))
+    assert d.subqueries == ["Who owns Ciudad Deportiva?", "Where is it located?"]
+    assert all("{'subquery'" not in s for s in d.subqueries)

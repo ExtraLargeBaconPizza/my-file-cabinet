@@ -61,6 +61,34 @@ def test_resolve_config_env_overrides(monkeypatch):
     assert resolved["test_case_selection"] is False
 
 
+def test_resolve_config_verification_settings(monkeypatch):
+    for name in (
+        "BRIEFCASE_VERIFICATION_MODE",
+        "BRIEFCASE_VERIFICATION_TIMEOUT_S",
+        "BRIEFCASE_VERIFICATION_MAX_EVIDENCE_CHARS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    data = _config_data()
+    data["build"]["verification_mode"] = "shadow"
+    build = config_module.resolve_config(data, profile="build", os_key="windows")
+    assert build["verification_mode"] == "shadow"
+    assert build["verification_llm_timeout_s"] == 20.0
+    assert build["verification_max_evidence_chars"] == 8000
+
+    monkeypatch.setenv("BRIEFCASE_VERIFICATION_MODE", "enforce")
+    monkeypatch.setenv("BRIEFCASE_VERIFICATION_TIMEOUT_S", "12.5")
+    monkeypatch.setenv("BRIEFCASE_VERIFICATION_MAX_EVIDENCE_CHARS", "4096")
+    overridden = config_module.resolve_config(data, profile="build", os_key="windows")
+    assert overridden["verification_mode"] == "enforce"
+    assert overridden["verification_llm_timeout_s"] == 12.5
+    assert overridden["verification_max_evidence_chars"] == 4096
+
+    data["build"]["verification_mode"] = "bogus"
+    monkeypatch.delenv("BRIEFCASE_VERIFICATION_MODE", raising=False)
+    invalid = config_module.resolve_config(data, profile="build", os_key="windows")
+    assert invalid["verification_mode"] == "enforce"
+
+
 def test_normalize_profile_and_os():
     assert config_module.normalize_profile("development") == "dev"
     assert config_module.normalize_profile("release") == "build"

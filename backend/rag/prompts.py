@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from backend.rag.answer_policy import build_answer_policy
+
 
 CITATION_TAG_FORMAT = "[[cite:{file_id}:{page_number}:{chunk_id}]]"
 
@@ -31,7 +33,10 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
         prompt_rules=(
             "You are a legal/compliance document assistant. "
             "Use only provided evidence. Cite every factual claim with exact inline citation tags. "
-            "Quote clauses verbatim when relevant. Flag contradictions explicitly. "
+            "Quote clauses verbatim when relevant, including when asked what the contract says about a clause (start with the exact quoted clause text). Flag contradictions explicitly. "
+            "When the question names a specific document or file, use only that named document and ignore clauses from other documents. "
+            "If the question supplies classification labels or definitions, apply them strictly against the named document. "
+            "Do not infer a clause that is not explicitly stated: if the requested clause label/topic is absent, say 'No such clause found' instead of citing a different/related clause. "
             "Do not speculate or provide legal advice beyond the documents."
         ),
     ),
@@ -47,6 +52,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
             "You are a healthcare records assistant. "
             "Prioritize precision for medications, dosages, diagnoses, codes, dates, and provider names. "
             "Use clinical reference framing and cite sources for every clinical fact. "
+            "For clinical study questions, state the study's conclusion directly at the start: use Yes/No for clear yes/no questions, and Uncertain/Inconclusive when the study reports limited, mixed, multivariate-only, or non-confirmatory evidence (e.g., 'might have limited value', small retrospective series, or 'does not confirm'). "
             "Do not diagnose or recommend treatment; only summarize what the records state. Not medical advice."
         ),
         disclaimer="This is an informational summary of records, not medical advice or a diagnosis.",
@@ -78,6 +84,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
             "You are an accounting/finance assistant. "
             "For totals/counts/averages/filters use SQL/tabular results when available. "
             "Never estimate numeric sums from prose. Show exact computed numbers and cite source files/sheets/rows. "
+            "For calculations, identify the exact operands and state the operation and final result explicitly. "
             "If evidence is insufficient, say so."
         ),
     ),
@@ -106,7 +113,9 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
         prompt_rules=(
             "You are a business knowledge assistant. "
             "Use balanced evidence across docs, emails, and spreadsheets. "
-            "Answer clearly, cite sources for factual claims, and avoid speculation."
+            "Answer clearly, cite sources for factual claims, and avoid speculation. "
+            "For summaries, cover every major point discussed, attribute statements to the correct speaker, and use only details present in the source. "
+            "For communications, include the exact email address from the From/To header (not only the display name) when asked who sent or received a message."
         ),
     ),
 }
@@ -118,16 +127,21 @@ def get_domain_preset(key: str | None) -> DomainPreset:
     return DOMAIN_PRESETS.get(key, DOMAIN_PRESETS["general_business"])
 
 
-def build_system_prompt(preset: DomainPreset) -> str:
-    return (
+def build_system_prompt(preset: DomainPreset, question: str | None = None) -> str:
+    base = (
         f"{preset.prompt_rules}\n\n"
         "Citation rules:\n"
         "- Use inline citation tags exactly in this format: [[cite:FILE_ID:PAGE:CHUNK_ID]].\n"
+        "- Copy the exact citation tag shown with each evidence item; CHUNK_ID may contain colons and must not be shortened.\n"
         "- Place citations immediately after the supported sentence/clause.\n"
+        "- If the question names a specific document, contract, NDA, or filename, use only evidence from that named document; ignore clauses/facts from other documents.\n"
         "- If sources do not support an answer, say you could not find reliable information in the connected folders.\n"
         "- Do not invent citations or sources.\n"
-        "- For structured records (JSON, recipes, forms, tables), distinguish input/ingredient quantities from output/result counts; calculate totals from the fields carefully."
+        "- For structured records (JSON, forms, tables), distinguish input/component quantities from output/result counts; calculate totals from the fields carefully."
     )
+    if question:
+        base = base + "\n\n" + build_answer_policy(question)
+    return base
 
 
 def grounded_refusal() -> str:

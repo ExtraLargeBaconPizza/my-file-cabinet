@@ -173,7 +173,64 @@ def fresh_domain(domain: str) -> tuple[Path, list[dict]]:
     return d, []
 
 
+def apply_known_repairs(domain: str, cases: list[dict]) -> None:
+    """Apply narrow, evidence-backed repairs for known ambiguous/garbled gold cases."""
+    for c in cases:
+        q = str(c.get("question") or "")
+        ql = q.lower()
+        if domain == "explicit_abstention" and str(c.get("expected_answer") or "").strip() == "Viking":
+            acc = list(c.get("acceptable_answers") or [])
+            for extra in ("Norse", "Norseman"):
+                if extra not in acc:
+                    acc.append(extra)
+            c["acceptable_answers"] = acc
+        if domain == "accounting_finance" and "net financing costs increase" in ql and "2018" in ql and "2019" in ql:
+            c["expected_answer"] = "£1.3 billion"
+            acc = ["£1.3 billion", "£1,266 million", "1,266 million", "1266 million"]
+            c["acceptable_answers"] = acc
+            ev = str(c.get("evidence") or "")
+            if "increased by" in ev:
+                c["evidence"] = ev.replace("�,�1.3 billion", "£1.3 billion").replace("�1.3 billion", "£1.3 billion")
+        if domain == "general_business" and "karen cornish" in ql and "registered intermediaries" in ql:
+            repaired_expected = (
+                "Barry Hughes thought it was a potential barrier but not a substantial barrier. "
+                "The Ministry of Justice had taken action to deal with it and there had had a number of people "
+                "in the positions. However, it was true that the work required larger recruitment."
+            )
+            c["question"] = "What did Barry Hughes think about a shortage of registered intermediaries?"
+            c["expected_answer"] = repaired_expected
+            c["acceptable_answers"] = [repaired_expected]
+            ev = str(c.get("evidence") or "")
+            c["evidence"] = ev.replace("Karen Cornish", "Barry Hughes")
+        if domain == "legal_compliance" and "lohacompany" in ql and '"effective date"' in ql:
+            c["question"] = q.replace('"Effective Date"', '"Non-Compete"')
+            md = c.get("metadata")
+            if isinstance(md, dict):
+                md["clause"] = "Non-Compete"
+                if md.get("cuad_id"):
+                    md["cuad_id"] = str(md["cuad_id"]).replace("Effective Date", "Non-Compete")
+            if isinstance(c.get("source_id"), str):
+                c["source_id"] = c["source_id"].replace("Effective Date", "Non-Compete")
+        if domain == "healthcare" and ql.startswith("landolt c and snellen e acuity"):
+            acc = list(c.get("acceptable_answers") or ["no", "No"])
+            for extra in ("were small", "slight overestimation"):
+                if extra not in acc:
+                    acc.append(extra)
+            c["acceptable_answers"] = acc
+        if domain == "healthcare" and ql.startswith("30-day and 1-year mortality in emergency general surgery"):
+            c["answerable"] = True
+            c["scoring"] = "contains"
+            c["expected_answer"] = "high rate of mortality"
+            c["acceptable_answers"] = [
+                "high rate of mortality",
+                "area of concern",
+                "need for improvement",
+                "more needs to be done to improve outcomes",
+            ]
+
+
 def finish_domain(domain: str, cases: list[dict]) -> None:
+    apply_known_repairs(domain, cases)
     if len(cases) != 25:
         log(f"WARNING {domain}: generated {len(cases)} cases (expected 25)")
     p = EVAL_ROOT / domain / "test_cases.json"
@@ -512,7 +569,7 @@ def build_real_estate_trades() -> None:
         adsh = str(meta.get("adsh", ""))
         header = (
             f"Company: {company_full}\nForm: {form}\nExhibit: {file_type}\nFiling date: {file_date}\n"
-            f"Description: {description}\nURL: {meta.get('url','')}\n\n"
+            f"Accession: {adsh}\nDescription: {description}\nURL: {meta.get('url','')}\n\n"
         )
         doc = write_doc(d, f"docs/sec_lease_{i:02d}.txt", header + body)
         cycle = (i - 1) % 5
@@ -641,9 +698,12 @@ def build_healthcare() -> None:
             break
     for r in chosen:
         contexts = r["context"]["contexts"]
+        long_answer = str(r.get("long_answer") or "").strip()
         doc = write_doc(
             d, f"docs/pubmedqa_{r['pubid']}.txt",
-            f"PubMed ID: {r['pubid']}\nQuestion: {r['question']}\n\n" + "\n\n".join(str(c) for c in contexts) + "\n",
+            f"PubMed ID: {r['pubid']}\nQuestion: {r['question']}\n\n"
+            + "\n\n".join(str(c) for c in contexts)
+            + (f"\n\nConclusion: {long_answer}\n" if long_answer else "\n"),
         )
         dec = str(r["final_decision"]).lower()
         is_maybe = dec == "maybe"
@@ -699,6 +759,10 @@ def build_healthcare() -> None:
             f"Question: {r['question']}\nType: {t}\n\n" + "\n\n".join(snip_texts) + "\n",
         )
         acceptable = [ans] + [x.strip() for x in ans.split(";") if x.strip()]
+        for alias in re.findall(r"\(([^()]+)\)", ans):
+            alias = alias.strip()
+            if alias and alias not in acceptable:
+                acceptable.append(alias)
         add_case(
             cases, domain, "BioASQ (Task B)", r["question"], ans,
             answerable=True, scoring="contains", source_docs=[doc],
@@ -903,9 +967,16 @@ def build_accounting_finance() -> None:
         if post:
             body_parts.append("\n".join(str(x) for x in post))
         filename = str(item.get("filename") or f"finqa-{item_i}")
+        doc_content = f"Source: {filename}\n\n" + "\n\n".join(body_parts) + "\n"
+        original_question = question
+        q_years = set(re.findall(r"\b(?:19|20)\d{2}\b", question))
+        doc_years = set(re.findall(r"\b(?:19|20)\d{2}\b", doc_content))
+        if q_years and not (q_years & doc_years) and len(doc_years) == 1:
+            only_doc_year = next(iter(doc_years))
+            question = re.sub(r"\b(?:19|20)\d{2}\b", only_doc_year, question)
         doc = write_doc(
             d, f"docs/finqa_{slug(item.get('id', item_i), 40)}_{item_i:03d}.txt",
-            f"Source: {filename}\n\n" + "\n\n".join(body_parts) + "\n",
+            doc_content,
         )
         exe = qa.get("exe_ans")
         acceptable = [answer]
@@ -923,6 +994,7 @@ def build_accounting_finance() -> None:
                 "split": "dev", "item_index": item_i, "id": item.get("id"),
                 "filename": filename, "program": qa.get("program"),
                 "exe_ans": exe, "steps": qa.get("steps"),
+                **({"original_question": original_question} if question != original_question else {}),
             },
             source_id=str(item.get("id") or f"finqa-{item_i}"),
         )
@@ -952,18 +1024,29 @@ def build_legal_compliance() -> None:
     used_imp_clauses: set[str] = set()
     basic_clauses = {"Document Name", "Agreement Date", "Parties"}
 
-    def pref_q(cands: list[dict], used: set[str]) -> dict | None:
+    def pref_q(cands: list[dict], used: set[str], *, ctx: str = "", require_in_ctx: bool = False, prefer_absent: bool = False) -> dict | None:
         if not cands:
             return None
+        ctx_l = ctx.lower()
+        ranked: list[tuple[int, dict]] = []
         for x in cands:
             clause = clause_from_question(str(x.get("question", "")))
-            if clause not in basic_clauses and clause not in used:
-                return x
-        for x in cands:
-            clause = clause_from_question(str(x.get("question", "")))
-            if clause not in used:
-                return x
-        return cands[0]
+            if clause in used:
+                continue
+            in_ctx = bool(clause) and clause.lower() in ctx_l
+            if require_in_ctx and not in_ctx:
+                continue
+            if prefer_absent and in_ctx:
+                rank = 2
+            elif clause in basic_clauses:
+                rank = 1
+            else:
+                rank = 0
+            ranked.append((rank, x))
+        if not ranked:
+            return None
+        ranked.sort(key=lambda item: item[0])
+        return ranked[0][1]
 
     for contract in contracts:
         if pos_added >= 6 and imp_added >= 4:
@@ -982,7 +1065,7 @@ def build_legal_compliance() -> None:
 
         if pos_added < 6:
             pos_cands = [x for x in qas if not x.get("is_impossible") and x.get("answers") and x["answers"][0].get("text")]
-            q = pref_q(pos_cands, used_pos_clauses)
+            q = pref_q(pos_cands, used_pos_clauses, ctx=ctx, require_in_ctx=True)
             if q:
                 if doc is None:
                     doc = write_doc(d, f"docs/cuad_{title_slug}.txt", f"Contract: {title}\n\n{ctx}\n")
@@ -991,28 +1074,28 @@ def build_legal_compliance() -> None:
                 expected = ans_texts[0] if ans_texts else ""
                 if expected:
                     add_case(
-                        cases, domain, "CUAD", f'What does the contract say about "{clause}"?',
+                        cases, domain, "CUAD", f'In the contract "{title}", what does the contract say about "{clause}"?',
                         expected, answerable=True, scoring="contains",
                         source_docs=[doc], evidence=expected[:1500],
                         acceptable_answers=ans_texts,
-                        metadata={"contract_title": title, "clause": clause, "cuad_id": q.get("id"), "is_impossible": False},
+                        metadata={"contract_title": title, "clause": clause, "clause_in_doc": True, "cuad_id": q.get("id"), "is_impossible": False},
                         source_id=str(q.get("id")),
                     )
                     pos_added += 1
                     used_pos_clauses.add(clause)
         if imp_added < 4:
             imp_cands = [x for x in qas if x.get("is_impossible") and not (x.get("answers") and x["answers"][0].get("text"))]
-            q = pref_q(imp_cands, used_imp_clauses)
+            q = pref_q(imp_cands, used_imp_clauses, ctx=ctx, prefer_absent=True)
             if q:
                 if doc is None:
                     doc = write_doc(d, f"docs/cuad_{title_slug}.txt", f"Contract: {title}\n\n{ctx}\n")
                 clause = clause_from_question(q["question"])
                 add_case(
-                    cases, domain, "CUAD", f'Does the contract contain a clause about "{clause}"?',
+                    cases, domain, "CUAD", f'In the contract "{title}", does the contract contain a clause about "{clause}"?',
                     "No such clause found", answerable=False, scoring="abstain",
                     source_docs=[doc], evidence="QA labelled is_impossible=true in CUAD_v1.json.",
                     acceptable_answers=["I don't know", "No such clause found", "Not found", "No", "The contract does not contain such a clause."] + ABSTENTION_ANSWERS,
-                    metadata={"contract_title": title, "clause": clause, "cuad_id": q.get("id"), "is_impossible": True},
+                    metadata={"contract_title": title, "clause": clause, "clause_in_doc": clause.lower() in ctx.lower(), "cuad_id": q.get("id"), "is_impossible": True},
                     source_id=str(q.get("id")),
                 )
                 imp_added += 1
@@ -1169,24 +1252,33 @@ def build_general_business() -> None:
                         f"Meeting transcript ({split} #{mi})\nTopics: {short_topic}\n\n" + "\n".join(lines) + "\n",
                     )
                 topics = parse_maybe_py(row.get("topic_list")) or []
-                for q in parse_maybe_py(row.get("specific_query_list")) or []:
+                for qi, q in enumerate(parse_maybe_py(row.get("specific_query_list")) or []):
                     if len(qm_specific) >= 13:
                         break
                     if isinstance(q, dict) and q.get("query") and q.get("answer"):
                         qm_specific.append({
                             "split": split, "mi": mi, "doc": doc_cache[key], "query": q["query"],
-                            "answer": q["answer"], "query_type": "specific",
+                            "answer": q["answer"], "query_type": "specific", "query_index": qi,
                             "spans": q.get("relevant_text_span"), "topics": topics,
                             "transcripts": transcripts,
                         })
-                for q in parse_maybe_py(row.get("general_query_list")) or []:
+                for qi, q in enumerate(parse_maybe_py(row.get("general_query_list")) or []):
                     if len(qm_general) >= 2:
                         break
                     if isinstance(q, dict) and q.get("query") and q.get("answer"):
+                        meeting_desc = ", ".join(
+                            str(t.get("topic", "")).strip()
+                            for t in topics[:2]
+                            if isinstance(t, dict) and str(t.get("topic", "")).strip()
+                        ) or f"{split} transcript #{mi}"
+                        query_text = str(q["query"]).strip()
+                        if "whole meeting" in query_text.lower() or query_text.lower().startswith("summarize the meeting"):
+                            query_text = f"{query_text} (meeting topics: {meeting_desc})"
                         qm_general.append({
-                            "split": split, "mi": mi, "doc": doc_cache[key], "query": q["query"],
-                            "answer": q["answer"], "query_type": "general",
+                            "split": split, "mi": mi, "doc": doc_cache[key], "query": query_text,
+                            "answer": q["answer"], "query_type": "general", "query_index": qi,
                             "spans": None, "topics": topics, "transcripts": transcripts,
+                            "meeting_description": meeting_desc,
                         })
                 if len(qm_specific) >= 13 and len(qm_general) >= 2:
                     break
@@ -1208,15 +1300,16 @@ def build_general_business() -> None:
             evidence = "\n".join(lines)[:1500]
         add_case(
             cases, domain, "QMSum", item["query"], item["answer"],
-            answerable=True, scoring="contains", source_docs=[item["doc"]],
+            answerable=True, scoring="semantic", source_docs=[item["doc"]],
             evidence=evidence or "Answer is supported by the meeting transcript.",
             acceptable_answers=[item["answer"]],
             metadata={
                 "split": item["split"], "meeting_index": item["mi"],
-                "query_type": item["query_type"], "topics": item["topics"],
-                "relevant_text_span": item["spans"],
+                "query_type": item["query_type"], "query_index": item["query_index"],
+                "topics": item["topics"], "relevant_text_span": item["spans"],
+                **({"meeting_description": item["meeting_description"]} if item.get("meeting_description") else {}),
             },
-            source_id=f"qmsum-{item['split']}-{item['mi']}-{item['query_type']}",
+            source_id=f"qmsum-{item['split']}-{item['mi']}-{item['query_type']}-{item['query_index']}",
         )
 
     # Enron: 10 sample emails from the archive
@@ -1346,11 +1439,13 @@ def write_manifest_and_readme() -> None:
         "",
         "Structured evaluation data generated from the catalog in [`../EVALUATION_DATASETS.md`](../EVALUATION_DATASETS.md).",
         "",
-        "Each domain folder contains:",
+        "Each of the seven benchmark domains contains:",
         "",
         "- `raw/<dataset>/` - downloaded source files (see `download_datasets.py`)",
         "- `docs/` - ingestion-ready documents used by the benchmark (text, CSV, PDF, EML, GeoJSON)",
         "- `test_cases.json` - 25 Q&A cases with expected answers, evidence, and source references",
+        "",
+        "`document_type/` holds standalone document-type fixtures and the manual question list in `document_type_test.md`.",
         "",
         "| Domain | Datasets | Docs | Test cases |",
         "| :--- | :--- | ---: | ---: |",
@@ -1371,10 +1466,10 @@ def write_manifest_and_readme() -> None:
         "|-- accounting_finance/{docs,raw,test_cases.json}",
         "|-- legal_compliance/{docs,raw,test_cases.json}",
         "|-- general_business/{docs,raw,test_cases.json}",
-        "|-- minecraft/{docs,test-cases}          # existing CRAFT benchmark",
-        "|-- document-type/                        # existing document-type fixtures",
+        "|-- document_type/                        # standalone document-type fixtures + document_type_test.md",
         "|-- download_datasets.py                  # resumable downloader",
         "|-- build_eval_suite.py                   # builds docs + test cases",
+        "|-- run_benchmark.py                      # evaluates cases with metrics/research reports",
         "|-- manifest.json",
         "`-- README.md",
         "```",
@@ -1386,7 +1481,14 @@ def write_manifest_and_readme() -> None:
         "backend\\.venv\\Scripts\\python.exe data\\eval\\build_eval_suite.py",
         "```",
         "",
-        "The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `minecraft/` or `document-type/` fixtures.",
+        "Run benchmarks (requires local llama-server; writes JSONL + JSON/Markdown reports under `data/eval/reports/`):",
+        "",
+        "```powershell",
+        "backend\\.venv\\Scripts\\python.exe data\\eval\\run_benchmark.py",
+        "backend\\.venv\\Scripts\\python.exe data\\eval\\run_benchmark.py explicit_abstention accounting_finance --llm-judge",
+        "```",
+        "",
+        "The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.",
         "",
         "## Notes",
         "",

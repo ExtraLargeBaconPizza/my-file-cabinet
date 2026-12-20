@@ -91,3 +91,45 @@ def test_cross_encoder_reranker_has_offline_fallback(tmp_path: Path):
     scores = reranker.score("indemnity clause", ["Vendor indemnity clause", "Vacation policy"])
     assert len(scores) == 2
     assert scores[0] > scores[1]
+
+
+def test_retrieve_document_chunks_scopes_to_named_document(tmp_path: Path):
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    init_sqlite(sqlite_path)
+    init_lancedb(lance_dir)
+    embedder = LocalEmbedder(dim=1024)
+    texts = [
+        ("1:0", 1, "C:/docs/nda.txt", "docs", "txt", 1, "Preamble and parties.", ""),
+        ("1:1", 1, "C:/docs/nda.txt", "docs", "txt", 1, "Recipient shall not reverse engineer any objects.", ""),
+        ("2:0", 2, "C:/docs/other.txt", "docs", "txt", 1, "Customer invoice totals and payment schedule.", ""),
+    ]
+    vecs = embedder.embed_texts([t[6] for t in texts])
+    rows = []
+    for (cid, fid, path, folder, ftype, page, text, eff), vec in zip(texts, vecs):
+        rows.append({
+            "chunk_id": cid, "file_id": fid, "file_path": path, "folder_tag": folder, "file_type": ftype,
+            "page_number": page, "bbox_json": "[]", "section_header": "", "effective_date": eff,
+            "entities_json": "[]", "text": text, "vector": vec,
+        })
+    _seed_chunks(lance_dir, rows)
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    res = retriever.retrieve_document_chunks(
+        "reverse engineer restriction",
+        ["C:/docs/nda.txt"],
+        preset=get_domain_preset("legal_compliance"),
+        top_k=10,
+    )
+    assert res["refused"] is False
+    assert {c.chunk_id for c in res["chunks"]} == {"1:0", "1:1"}
+    assert all("nda.txt" in c.file_path for c in res["chunks"])
+    assert res["chunks"][0].chunk_id == "1:1"
+
+
+def test_named_document_paths_detects_quoted_filename():
+    from types import SimpleNamespace
+    from backend.rag.service import _named_document_paths
+
+    hits = [SimpleNamespace(file_path="C:/docs/nda.txt", text="Contract: LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT")]
+    query = 'In the contract "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT", does it contain a clause about "Notice Period"?'
+    assert _named_document_paths(query, hits) == {"C:/docs/nda.txt"}

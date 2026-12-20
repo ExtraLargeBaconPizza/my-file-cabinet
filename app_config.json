@@ -6,10 +6,12 @@
   },
   "dev": {
     "force_onboarding_on_launch": true,
-    "test_case_selection": true
+    "test_case_selection": true,
+    "verification_mode": "enforce"
   },
   "build": {
     "force_onboarding_on_launch": false,
-    "test_case_selection": false
+    "test_case_selection": false,
+    "verification_mode": "shadow"
   }
 }

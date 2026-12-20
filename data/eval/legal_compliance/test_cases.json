@@ -3,23 +3,23 @@
     "id": "legal_compliance-001",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Effective Date\"?",
-    "expected_answer": "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
+    "question": "In the contract \"LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT\", what does the contract say about \"Renewal Term\"?",
+    "expected_answer": "If Distributor                            complies with all of the terms of this Agreement, the                            Agreement  shall be  renewable on an annual basis for                            one (1) year terms for up to  another  ten (10) years                            on the same terms and conditions as set forth herein.",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
       "docs/cuad_LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR_AGREEMENT.txt"
     ],
-    "source_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Effective Date",
-    "evidence": "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
+    "source_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Renewal Term",
+    "evidence": "If Distributor                            complies with all of the terms of this Agreement, the                            Agreement  shall be  renewable on an annual basis for                            one (1) year terms for up to  another  ten (10) years                            on the same terms and conditions as set forth herein.",
     "acceptable_answers": [
-      "The term of this  Agreement  shall be ten (10)                            years (the \"Term\")  which shall  commence on the date                            upon which the Company  delivers to  Distributor  the                            last Sample, as defined  hereinafter.",
-      "Unless  earlier   terminated   otherwise  provided                   therein,  this  Agreement,  subject to the  commencement  date                   established  in Section 1.3,  shall be effective  immediately."
+      "If Distributor                            complies with all of the terms of this Agreement, the                            Agreement  shall be  renewable on an annual basis for                            one (1) year terms for up to  another  ten (10) years                            on the same terms and conditions as set forth herein."
     ],
     "metadata": {
       "contract_title": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT",
-      "clause": "Effective Date",
-      "cuad_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Effective Date",
+      "clause": "Renewal Term",
+      "clause_in_doc": true,
+      "cuad_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Renewal Term",
       "is_impossible": false
     }
   },
@@ -27,7 +27,7 @@
     "id": "legal_compliance-002",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "Does the contract contain a clause about \"Notice Period To Terminate Renewal\"?",
+    "question": "In the contract \"LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT\", does the contract contain a clause about \"Notice Period To Terminate Renewal\"?",
     "expected_answer": "No such clause found",
     "answerable": false,
     "scoring": "abstain",
@@ -49,6 +49,7 @@
     "metadata": {
       "contract_title": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT",
       "clause": "Notice Period To Terminate Renewal",
+      "clause_in_doc": false,
       "cuad_id": "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT__Notice Period To Terminate Renewal",
       "is_impossible": true
     }
@@ -57,23 +58,23 @@
     "id": "legal_compliance-003",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Expiration Date\"?",
-    "expected_answer": "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
+    "question": "In the contract \"WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT\", what does the contract say about \"Effective Date\"?",
+    "expected_answer": "1 August 2011",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
       "docs/cuad_WHITESMOKE_INC_11_08_2011-EX-10.26-PROMOTION_AND_DISTRIBUTION_AGREEMEN.txt"
     ],
-    "source_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Expiration Date",
-    "evidence": "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
+    "source_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Effective Date",
+    "evidence": "1 August 2011",
     "acceptable_answers": [
-      "\"Term\" means the earlier of: (a) the end of the two year period from the Effective Date to 31 July 2013; or (b) the last day of the calendar month  within which the Maximum Distribution Commitment is reached.",
-      "This Agreement shall commence on the Effective Date and, unless earlier terminated as set out in this Agreement, shall continue  for the Term."
+      "1 August 2011"
     ],
     "metadata": {
       "contract_title": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT",
-      "clause": "Expiration Date",
-      "cuad_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Expiration Date",
+      "clause": "Effective Date",
+      "clause_in_doc": true,
+      "cuad_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Effective Date",
       "is_impossible": false
     }
   },
@@ -81,7 +82,7 @@
     "id": "legal_compliance-004",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "Does the contract contain a clause about \"Renewal Term\"?",
+    "question": "In the contract \"WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT\", does the contract contain a clause about \"Renewal Term\"?",
     "expected_answer": "No such clause found",
     "answerable": false,
     "scoring": "abstain",
@@ -103,6 +104,7 @@
     "metadata": {
       "contract_title": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT",
       "clause": "Renewal Term",
+      "clause_in_doc": false,
       "cuad_id": "WHITESMOKE,INC_11_08_2011-EX-10.26-PROMOTION AND DISTRIBUTION AGREEMENT__Renewal Term",
       "is_impossible": true
     }
@@ -111,22 +113,23 @@
     "id": "legal_compliance-005",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Governing Law\"?",
-    "expected_answer": "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods.",
+    "question": "In the contract \"LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement\", what does the contract say about \"Insurance\"?",
+    "expected_answer": "To be covered by the Seller for 110% invoice value against All Risks and War Risk.",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
       "docs/cuad_LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply_Agreemen.txt"
     ],
-    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Governing Law",
-    "evidence": "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods.",
+    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Insurance",
+    "evidence": "To be covered by the Seller for 110% invoice value against All Risks and War Risk.",
     "acceptable_answers": [
-      "It will be governed by the law of the People's Republic of China ,otherwise it is governed by United Nations Convention on Contract for the International Sale of Goods."
+      "To be covered by the Seller for 110% invoice value against All Risks and War Risk."
     ],
     "metadata": {
       "contract_title": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement",
-      "clause": "Governing Law",
-      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Governing Law",
+      "clause": "Insurance",
+      "clause_in_doc": true,
+      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Insurance",
       "is_impossible": false
     }
   },
@@ -134,14 +137,14 @@
     "id": "legal_compliance-006",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "Does the contract contain a clause about \"Effective Date\"?",
+    "question": "In the contract \"LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement\", does the contract contain a clause about \"Non-Compete\"?",
     "expected_answer": "No such clause found",
     "answerable": false,
     "scoring": "abstain",
     "source_docs": [
       "docs/cuad_LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply_Agreemen.txt"
     ],
-    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Effective Date",
+    "source_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Non-Compete",
     "evidence": "QA labelled is_impossible=true in CUAD_v1.json.",
     "acceptable_answers": [
       "I don't know",
@@ -155,8 +158,9 @@
     ],
     "metadata": {
       "contract_title": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement",
-      "clause": "Effective Date",
-      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Effective Date",
+      "clause": "Non-Compete",
+      "clause_in_doc": false,
+      "cuad_id": "LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement__Non-Compete",
       "is_impossible": true
     }
   },
@@ -164,23 +168,28 @@
     "id": "legal_compliance-007",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Renewal Term\"?",
-    "expected_answer": "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
+    "question": "In the contract \"CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT\", what does the contract say about \"Parties\"?",
+    "expected_answer": "Centrack International",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
       "docs/cuad_CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB_SITE_HOSTING_AGREEMENT.txt"
     ],
-    "source_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Renewal Term",
-    "evidence": "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
+    "source_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Parties",
+    "evidence": "Centrack International",
     "acceptable_answers": [
-      "This Agreement shall automatically be renewed for one (1) or more one (1) month periods unless either the Customer or i-on gives notice to the other party of its intention not to renew the",
-      "Agreement, which notice must be given not less than fifteen (15) days before the end of the respective initial or renewal term."
+      "Centrack International",
+      "the Customer",
+      "i-on",
+      "CENTRACK INTERNATIONAL, INC.",
+      "I-ON INTERACTIVE, INC.",
+      "i-on interactive"
     ],
     "metadata": {
       "contract_title": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT",
-      "clause": "Renewal Term",
-      "cuad_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Renewal Term",
+      "clause": "Parties",
+      "clause_in_doc": true,
+      "cuad_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Parties",
       "is_impossible": false
     }
   },
@@ -188,7 +197,7 @@
     "id": "legal_compliance-008",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "Does the contract contain a clause about \"Most Favored Nation\"?",
+    "question": "In the contract \"CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT\", does the contract contain a clause about \"Most Favored Nation\"?",
     "expected_answer": "No such clause found",
     "answerable": false,
     "scoring": "abstain",
@@ -210,6 +219,7 @@
     "metadata": {
       "contract_title": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT",
       "clause": "Most Favored Nation",
+      "clause_in_doc": false,
       "cuad_id": "CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT__Most Favored Nation",
       "is_impossible": true
     }
@@ -218,22 +228,25 @@
     "id": "legal_compliance-009",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Document Name\"?",
-    "expected_answer": "JOINT FILING AGREEMENT",
+    "question": "In the contract \"ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT\", what does the contract say about \"Exclusivity\"?",
+    "expected_answer": "During the term of this Agreement, CONSULTANT shall exclusively play/use the MANDATORY PRODUCT.",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
-      "docs/cuad_NELNETINC_04_08_2020-EX-1-JOINT_FILING_AGREEMENT.txt"
+      "docs/cuad_ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT_AGREEMENT.txt"
     ],
-    "source_id": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT__Document Name",
-    "evidence": "JOINT FILING AGREEMENT",
+    "source_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Exclusivity",
+    "evidence": "During the term of this Agreement, CONSULTANT shall exclusively play/use the MANDATORY PRODUCT.",
     "acceptable_answers": [
-      "JOINT FILING AGREEMENT"
+      "During the term of this Agreement, CONSULTANT shall exclusively play/use the MANDATORY PRODUCT.",
+      "CONSULTANT hereby gives and grants to ADAMS GOLF the exclusive right and license to use CONSULTANT'S ENDORSEMENT in connection with the manufacture, sale, distribution, advertising and promotion of PRODUCT in the CONTRACT TERRITORY.",
+      "During the term of this Agreement, unless otherwise authorized at the sole discretion of ADAMS GOLF in writing, CONSULTANT shall not:   A.give the right to use or permit the use of CONSULTANT'S name, facsimile signature, nickname, voice or likeness to any other manufacturer or seller of PRODUCT;\n\nB.sponsor or endorse PRODUCT made or sold by any other manufacturer or seller; or\n\nC.serve as a CONSULTANT or advisor of any other manufacturer or seller of PRODUCT."
     ],
     "metadata": {
-      "contract_title": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT",
-      "clause": "Document Name",
-      "cuad_id": "NELNETINC_04_08_2020-EX-1-JOINT FILING AGREEMENT__Document Name",
+      "contract_title": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT",
+      "clause": "Exclusivity",
+      "clause_in_doc": true,
+      "cuad_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Exclusivity",
       "is_impossible": false
     }
   },
@@ -241,22 +254,23 @@
     "id": "legal_compliance-010",
     "domain": "legal_compliance",
     "source_dataset": "CUAD",
-    "question": "What does the contract say about \"Non-Compete\"?",
-    "expected_answer": "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product.",
+    "question": "In the contract \"VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT\", what does the contract say about \"Governing Law\"?",
+    "expected_answer": "This Amendment shall be governed by and construed in accordance with the laws of Japan.",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
-      "docs/cuad_ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT_AGREEMENT.txt"
+      "docs/cuad_VEONEER_INC_02_21_2020-EX-10.11-JOINT_VENTURE_AGREEMENT.txt"
     ],
-    "source_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Non-Compete",
-    "evidence": "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product.",
+    "source_id": "VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT__Governing Law",
+    "evidence": "This Amendment shall be governed by and construed in accordance with the laws of Japan.",
     "acceptable_answers": [
-      "When endorsing a non-competitive product, under no circumstances shall CONSULTANT wear, play, use, hold or in any way be associated with an ADAMS GOLF competitor's Product."
+      "This Amendment shall be governed by and construed in accordance with the laws of Japan."
     ],
     "metadata": {
-      "contract_title": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT",
-      "clause": "Non-Compete",
-      "cuad_id": "ADAMSGOLFINC_03_21_2005-EX-10.17-ENDORSEMENT AGREEMENT__Non-Compete",
+      "contract_title": "VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT",
+      "clause": "Governing Law",
+      "clause_in_doc": true,
+      "cuad_id": "VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT__Governing Law",
       "is_impossible": false
     }
   },

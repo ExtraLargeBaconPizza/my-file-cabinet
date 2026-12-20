@@ -112,7 +112,7 @@
     "domain": "accounting_finance",
     "source_dataset": "TAT-QA",
     "question": "How much did net financing costs increase by between 2018 and 2019?",
-    "expected_answer": "€1.3 billion",
+    "expected_answer": "£1.3 billion",
     "answerable": true,
     "scoring": "contains",
     "source_docs": [
@@ -121,7 +121,10 @@
     "source_id": "885c5298a3b8afb75757e19d9bcad1df",
     "evidence": "Net financing costs increased by €1.3 billion, primarily driven by mark-to-market losses (including hedges of the mandatory convertible bond) and adverse foreign exchange rate movements. Net financing costs before interest on settlement of tax issues includes increased interest costs as part of the financing for the Liberty Global transaction as well as adverse interest rate movements on borrowings in foreign operations. Excluding these, underlying financing costs remained stable, reflecting consistent average net debt balances and weighted average borrowing costs for both periods.",
     "acceptable_answers": [
-      "€1.3 billion"
+      "£1.3 billion",
+      "£1,266 million",
+      "1,266 million",
+      "1266 million"
     ],
     "metadata": {
       "split": "dev",
@@ -616,7 +619,7 @@
     "id": "accounting_finance-021",
     "domain": "accounting_finance",
     "source_dataset": "FinQA",
-    "question": "at the end of 2014 , the notional value of derivatives designated as hedging instruments under gaap was what percent of the fair value?",
+    "question": "at the end of 2013 , the notional value of derivatives designated as hedging instruments under gaap was what percent of the fair value?",
     "expected_answer": "3044%",
     "answerable": true,
     "scoring": "numeric",
@@ -645,7 +648,8 @@
           "arg2": "1189",
           "res": "3044%"
         }
-      ]
+      ],
+      "original_question": "at the end of 2014 , the notional value of derivatives designated as hedging instruments under gaap was what percent of the fair value?"
     }
   },
   {

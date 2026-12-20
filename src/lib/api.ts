@@ -230,11 +230,12 @@ export const pauseIngestion = () => fetch(`${BASE}/api/ingestion/pause`, { metho
 export const resumeIngestion = () => fetch(`${BASE}/api/ingestion/resume`, { method: "POST" }).then(j<IngestionProgress & { ok: boolean }>);
 export const cancelIngestion = () => fetch(`${BASE}/api/ingestion/cancel`, { method: "POST" }).then(j<IngestionProgress & { ok: boolean }>);
 export const getIngestionWarnings = () => fetch(`${BASE}/api/ingestion/warnings`).then(j<{ warnings: string[] }>);
-export const previewFile = (params: { file_id?: number; path?: string; page?: number }) => {
+export const previewFile = (params: { file_id?: number; path?: string; page?: number; chunk_id?: string }) => {
   const q = new URLSearchParams();
   if (params.file_id != null) q.set("file_id", String(params.file_id));
   if (params.path) q.set("path", params.path);
   if (params.page) q.set("page", String(params.page));
+  if (params.chunk_id) q.set("chunk_id", params.chunk_id);
   return fetch(`${BASE}/api/files/preview?${q.toString()}`).then(j<any>);
 };
 export const fileContentUrl = (params: { file_id?: number; path?: string }) => {

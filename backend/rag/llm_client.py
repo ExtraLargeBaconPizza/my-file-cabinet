@@ -169,6 +169,7 @@ class LlamaCppClient:
     async def _iter_sse_chat(self, resp, *, thinking_fallback: bool) -> AsyncIterator[dict[str, Any]]:
         in_think = False
         buf = ""
+        finish_reason = ""
         async for line in resp.aiter_lines():
             if not line:
                 continue
@@ -177,15 +178,20 @@ class LlamaCppClient:
             data_str = line[len("data:"):].strip()
             if data_str == "[DONE]":
                 if buf:
-                    yield {"type": "token", "text": buf}
+                    if in_think:
+                        yield {"type": "thinking", "text": buf}
+                    else:
+                        yield {"type": "token", "text": buf}
                     buf = ""
-                yield {"type": "done", "meta": {"thinking_fallback": thinking_fallback}}
+                yield {"type": "done", "meta": {"thinking_fallback": thinking_fallback, "finish_reason": finish_reason}}
                 return
             try:
                 evt = json.loads(data_str)
             except Exception:
                 continue
             choice = (evt.get("choices") or [{}])[0]
+            if choice.get("finish_reason"):
+                finish_reason = str(choice.get("finish_reason"))
             delta = choice.get("delta") or {}
             text = delta.get("content") or ""
             reasoning = delta.get("reasoning_content") or delta.get("thinking") or ""
@@ -231,7 +237,13 @@ class LlamaCppClient:
                             yield {"type": "thinking", "text": buf[:end]}
                         buf = buf[end + len("</think>"):]
                         in_think = False
-        yield {"type": "done", "meta": {"thinking_fallback": thinking_fallback}}
+        if buf:
+            if in_think:
+                yield {"type": "thinking", "text": buf}
+            else:
+                yield {"type": "token", "text": buf}
+            buf = ""
+        yield {"type": "done", "meta": {"thinking_fallback": thinking_fallback, "finish_reason": finish_reason}}
 
     async def stream_chat(self, *, messages: list[dict[str, str]], model: str = "local-model", temperature: float = 0.2,
                           max_tokens: int = 1024, enable_thinking: bool = False, extra: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:

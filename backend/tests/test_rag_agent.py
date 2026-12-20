@@ -61,3 +61,23 @@ def test_multihop_caps_hops_and_dedupes():
     assert len(keys) == len(set(keys))
     assert all(c["chunk_text"] and c["bbox_json"] for c in res["citations"])
     assert len(retriever.calls) <= 6  # bounded by subqueries/followups
+
+
+def test_extract_json_array_accepts_dict_query_objects():
+    from backend.rag.agent import _extract_json_array
+
+    parsed = _extract_json_array('[{"subquery": "What administrative entity owns X?"}, {"query": "Where is Y?"}]')
+    assert parsed == ["What administrative entity owns X?", "Where is Y?"]
+
+
+def test_bridge_followup_queries_anchor_to_entity_and_synonyms():
+    from types import SimpleNamespace
+    from backend.rag.agent import _bridge_followup_queries
+
+    chunks = [
+        SimpleNamespace(text="Title: Green (Steve Hillage album)\n\nGreen is the fourth studio album by Steve Hillage."),
+    ]
+    queries = _bridge_followup_queries("Who is the spouse of the Green performer?", chunks)
+    assert queries
+    assert any("Steve Hillage" in q for q in queries)
+    assert any("partner" in q.lower() for q in queries)

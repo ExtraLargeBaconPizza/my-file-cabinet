@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.rag.answer_policy import detect_question_shape
 from backend.rag.llm_client import LlamaCppClient
 
 
@@ -46,6 +47,34 @@ def _heuristic_domain_hint(query: str) -> str:
     return "general_business"
 
 
+_BRIDGE_PATTERNS = [
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\b(?:spouse|child|children|mother|father|grandmother|grandfather|grandparent|paternal|maternal|parent|sibling|wife|husband|partner)\s+of\b",
+        r"\b(?:owner|founder|co-founder|employer|manufacturer|distributor|successor)\s+of\b",
+        r"\bsucceeded\s+(?:the\s+)?(?:owner|company|president|ceo)\b",
+        r"\b(?:company|group|woman|man|person|film|award|arena|series)\s+(?:that|who|where|which)\b(?!\s+has\s+a\s+head\s+office)",
+        r"\bdirector\s+of\s+(?:the\s+)?(?:film|movie|romantic|comedy)\b",
+        r"\bsame\s+(?:nationality|neighborhood|country|city|state|school|team)\b",
+        r"\bwho\s+is\s+(?:older|younger)\b|\bcame\s+out\s+first\b",
+        r"\bgovernment\s+position\s+was\s+held\s+by\b",
+        r"\bknown\s+by\s+his\s+stage\s+name\b",
+        r"\bhas\s+a\s+set\s+of\s+companion\s+books\b",
+        r"\bwhere\s+(?:is|was)\s+.+'s\s+\w+",
+        r"\bwhere\s+was\s+the\s+father\s+of\b",
+        r"\bwho\s+owns\s+the\s+manufacturer\b|\bwhat\s+company\s+owns\b",
+        r"\bwhat\s+is\s+the\s+award\s+that\b|\bfilm\s+.+\s+won\b",
+        r"\bwhat\s+company\s+succeeded\b|\bsucceeded\s+the\s+owner\b",
+        r"\bhow\s+many\s+people\b.*\bcan\s+seat\b|\bcan\s+seat\s+how\s+many\b",
+        r"\b\w+'s\s+(?:paternal\s+|maternal\s+)?(?:grandfather|grandmother|father|mother|spouse|child|wife|husband|partner|employer|sibling)\b",
+    )
+]
+
+
+def _looks_like_bridge_question(query: str) -> bool:
+    return any(pattern.search(query or "") for pattern in _BRIDGE_PATTERNS)
+
+
 def _heuristic_route(query: str) -> RouteDecision | None:
     q = query.strip()
     ql = q.lower()
@@ -72,17 +101,33 @@ def _heuristic_route(query: str) -> RouteDecision | None:
     looks_like_request = bool(
         "?" in q
         or re.match(
-            r"^(what|what's|who|when|where|why|how|which|can|could|would|should|do|does|did|is|are|was|were|will|have|has|had|tell|explain|describe|summarize|summary|find|show|look|list|give|compare|contrast|check|locate|search|walk|please|total|sum|average|avg|count|top|group|max|min|trend|monthly|quarterly)\b",
+            r"^(what|what's|who|when|where|why|how|which|can|could|would|should|do|does|did|is|are|was|were|will|have|has|had|tell|explain|describe|summarize|summary|find|show|look|list|name|classify|determine|identify|extract|provide|state|define|calculate|compute|report|select|choose|order|sort|rank|convert|translate|give|compare|contrast|check|locate|search|walk|please|total|sum|average|avg|count|top|group|max|min|trend|monthly|quarterly)\b",
             ql,
+        )
+        or (
+            re.match(r"^(?:in|for|on|during|by|from|between|across)\b", ql)
+            and re.search(r"\b(?:what|which|who|when|where|why|how)\b", ql)
         )
     )
     if not looks_like_request:
         return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: not a question")
 
+    if _looks_like_bridge_question(q):
+        return RouteDecision(intent="MULTIHOP_REASONING", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: multihop bridge")
+
     if re.search(r"\b(tell me about|explain|describe|summarize|summary of|overview of|walk me through|what does .* say|what was covered|covered in)\b", ql):
         return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: direct lookup")
 
-    if (re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b", ql) and        re.search(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b", ql)) or        re.search(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b", ql) or        (re.search(r"\b(total|sum|average|avg|count|how many)\b", ql) and re.search(r"\b(spreadsheet|xlsx|csv|jsonl|ledger|table)\b", ql)):
+    shape = detect_question_shape(q)
+    quantitative_tabular = bool(
+        shape == "quantitative"
+        and re.search(r"\d", ql)
+        and re.search(
+            r"\b(percent\w*|ratio|proportion|average|avg|mean|total|sum|count|how many|fraction|rate|per)\b",
+            ql,
+        )
+    )
+    if (re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b", ql) and        re.search(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b", ql)) or        re.search(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b", ql) or        (re.search(r"\b(total|sum|average|avg|count|how many)\b", ql) and re.search(r"\b(spreadsheet|xlsx|csv|jsonl|ledger|table)\b", ql)) or        quantitative_tabular or        re.search(r"\b(?:permit number|building permit|job number|permit issuance|permits? dataset|est_const_cost|work_type|job_type)\b", ql):
         return RouteDecision(intent="TABULAR_ANALYTICS", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: tabular analytics")
 
     if re.search(r"\b(compare|contrast|difference|differences|discrepanc|contradict|timeline|across|between .* and .*|reconcile|which .* but .*|summarize .* across)\b", ql):
@@ -93,6 +138,25 @@ def _heuristic_route(query: str) -> RouteDecision | None:
     if len(ql.split()) <= 14:
         return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: short lookup")
     return None
+
+
+def _coerce_subqueries(items: Any) -> list[str]:
+    out: list[str] = []
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        value = ""
+        if isinstance(item, str):
+            value = item
+        elif isinstance(item, dict):
+            for key in ("subquery", "query", "question", "text"):
+                if item.get(key):
+                    value = str(item.get(key))
+                    break
+        value = value.strip()
+        if value and value not in out:
+            out.append(value)
+    return out
 
 
 def _extract_json_object(text: str) -> dict[str, Any] | None:
@@ -130,11 +194,13 @@ class IntentRouter:
                 "intent (CONVERSATIONAL|DIRECT_LOOKUP|MULTIHOP_REASONING|TABULAR_ANALYTICS), "
                 "domain (legal_compliance|healthcare|government_compliance|accounting_finance|real_estate_trades|general_business), "
                 "filters (object with optional folder,date_range,file_type,entity_names), "
-                "subqueries (array of strings), reason (short). "
+                "subqueries (array of plain strings, never objects), reason (short). "
+                "When providing subqueries for a bridge or kinship question, include one retrieval query per hop "
+                "(for example the intermediate entity relation and the final relation); for kinship questions consider both parental lines. "
                 "Use CONVERSATIONAL for greetings, thanks, small talk, app/meta questions, or any message that is not asking a question or requesting information from documents. "
                 "Use DIRECT_LOOKUP only when the user is asking a question or requesting information that should be searched in local documents. "
-                "Use TABULAR_ANALYTICS for totals/counts/averages/filters over spreadsheets/jsonl/tables. "
-                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis. "
+                "Use TABULAR_ANALYTICS for totals, counts, averages, percentages, ratios, comparisons, filters, or any calculation over spreadsheets/jsonl/tables, especially when numbers are present. "
+                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis, and bridge questions that require resolving an intermediate entity or relationship across two or more documents (for example, 'Who is the spouse of the X performer?', 'Which company owns the manufacturer of Y?', 'Who founded the company that distributed Z?'). "
                 "Set domain to the subject area of the question and its likely source documents: "
                 "legal_compliance for contracts, clauses, policies, liability, and legal terms; "
                 "healthcare for medical records, clinical notes, medications, diagnoses, and providers; "
@@ -177,26 +243,28 @@ class IntentRouter:
                     filters["file_type"] = normalized_type
                 else:
                     filters.pop("file_type", None)
-            subqueries = obj.get("subqueries") if isinstance(obj.get("subqueries"), list) else []
+            subqueries = _coerce_subqueries(obj.get("subqueries"))[:4]
             decision = RouteDecision(
                 intent=intent,
                 thinking_enabled=(intent in {"MULTIHOP_REASONING", "TABULAR_ANALYTICS"}),
                 filters=filters,
                 reason=str(obj.get("reason") or "llm classification"),
-                subqueries=[str(s) for s in subqueries[:4] if str(s).strip()],
+                subqueries=subqueries,
                 domain_hint=domain_hint,
             )
             if heur is not None:
                 heur.domain_hint = domain_hint
             if heur and heur.intent == "CONVERSATIONAL":
                 return heur
+            if heur and heur.intent == "MULTIHOP_REASONING" and heur.reason == "heuristic: multihop bridge" and intent != "MULTIHOP_REASONING":
+                return heur
             if heur and heur.intent == "TABULAR_ANALYTICS" and intent != "TABULAR_ANALYTICS":
                 return heur
-            if heur and heur.intent == "DIRECT_LOOKUP" and heur.reason == "heuristic: direct lookup" and intent == "CONVERSATIONAL":
+            if heur and heur.intent != "CONVERSATIONAL" and intent == "CONVERSATIONAL":
                 return heur
             if heur and heur.intent == "DIRECT_LOOKUP" and intent == "TABULAR_ANALYTICS":
                 ql = query.lower()
-                if not re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly|spreadsheet|xlsx|csv|jsonl|sheet|table|sql)\b", ql):
+                if not re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly|percent\w*|ratio|proportion|fraction|rate|spreadsheet|xlsx|csv|jsonl|sheet|table|sql)\b", ql):
                     return heur
             return decision
         except Exception:

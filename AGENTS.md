@@ -53,7 +53,7 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
 
 3. **llama.cpp inference supervisor**
    - Supervises llama-server.exe as Windows child process bound to a Job Object with KILL_ON_JOB_CLOSE (no orphaned VRAM hogs).
-   - Launch flags: -ngl 999 -fa on -ctk q8_0 -ctv q8_0 --parallel 1; adds --fit off when supported; adds --no-mmap when host RAM is tight vs VRAM.
+   - Launch flags: -ngl 999 -fa on -ctk q8_0 -ctv q8_0 --parallel 1; adds --fit off when supported; when fully GPU-offloaded and supported, adds --load-mode none to keep the memory-mapped GGUF from staying resident in host RAM (avoids ~8GB host working-set overhead); adds --no-mmap when host RAM is tight vs VRAM.
    - Pre-launch VRAM/context sizing: computes Weights + KV_Cache(n_ctx,q8_0) + Compute_Buffer and picks 
 _ctx from {8192,16384,32768,65536} to fit Safe_VRAM.
    - Parses startup logs to assert offloaded N/N layers.
@@ -193,7 +193,15 @@ _ctx:
 - **Tests**: `backend/tests/test_rag_router.py` covers heuristic hints, LLM `domain` parsing, invalid-domain fallback, and override hint preservation; `backend/tests/test_question_driven_tuning.py` verifies `answer_stream` resolves the preset from the route hint, reports it, threads `thinking_enabled`, and falls back to `general_business`.
 - **Plan and reasoning**: `/data/QUESTION_DRIVEN_TUNING_PLAN.md`.
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9)
+## Phase 10 Scope (implemented)
+- **Two-stage answer verification** (`/backend/rag/grounding.py`): deterministic verifier (`pass`/`escalate`/`fail`) checks answer claims against cited/retrieved evidence (unit-aware numbers/currency/percentages with scale handling from evidence unit hints, arithmetic constants/year spans, simple arithmetic derivations, dates, emails/IDs, named entities, list items, polar evidence alignment, sentence support, citation tags). Missing cited chunk IDs fall back to retrieved hits and escalate instead of discarding evidence. Refusal detection is stance-based (ignores trailing caveats; polar “Yes/No, …” and classification-label answers are substantive). Gated LLM verifier runs only on `escalate`/`fail` with `thinking=False`, `temperature=0`, JSON `supported|unsupported|uncertain`, optional validated correction (content-equivalent corrections skipped), and timeout fallback. Citation trimming keeps cited chunks plus up to 2 strongly supporting chunks (cap 4) and up to 2 checked sources on refusals. Modes: `off`, `shadow` (deterministic telemetry only, no LLM call/revision), `enforce` (default in dev; `shadow` in build config). Config keys: `verification_mode`, `verification_llm_timeout_s`, `verification_max_evidence_chars` (env overrides `BRIEFCASE_VERIFICATION_MODE`, `BRIEFCASE_VERIFICATION_TIMEOUT_S`, `BRIEFCASE_VERIFICATION_MAX_EVIDENCE_CHARS`).
+- **Inline revision streaming + confidence**: `/api/chat` emits `verification` telemetry, an optional `revision {text, citations?, reason}` when replaced, and a `confidence {level, score, abstained, signals}` event before `done`; only the final revised answer and trimmed citations are persisted. Frontend (`src/App.tsx`) applies revisions, shows a “Revised after evidence check” badge, and renders a High/Medium/Low confidence pill with the 0–100 score and signal breakdown in its tooltip.
+- **General answer-policy layer** (`/backend/rag/answer_policy.py`, `/backend/rag/prompts.py`): question-shape policies (polar, enumeration, constrained classification with runtime-parsed labels, quantitative, attribution/verbatim identifiers, summarization) and corpus-independent evidence-commitment rules; benchmark-flavored prompt rules removed.
+- **General retrieval/routing/citation improvements**: quantitative cues route to `TABULAR_ANALYTICS`; multihop adds deterministic bridge-entity follow-up queries and preserves per-hop evidence; reranker boosts exact filenames/IDs; citations are trimmed to supporting chunks.
+- **Benchmark/telemetry**: `data/eval/run_benchmark.py` applies `revision` events, records verifier telemetry, adds verifier metrics (trigger rate, LLM calls, revisions, prevented hallucinations, false corrections, added latency), and supports `--verification-mode off|shadow|enforce`.
+- **Plan and tests**: `/data/ACCURACY_HALLUCINATION_IMPROVEMENT_PLAN.md`; `backend/tests/test_grounding.py`, `backend/tests/test_answer_policy.py`, plus router/config regression tests.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).
@@ -212,7 +220,7 @@ _ctx:
 - POST /api/ingestion/pause / POST /api/ingestion/resume / POST /api/ingestion/cancel -> lifecycle controls for the active indexing batch.
 - POST /api/folders/remove body { "path": "..." } -> purge watched folder by path (same cascade as DELETE /api/folders/{id}).
 - GET /api/files/content / GET /api/files/preview -> local file content/preview for citation viewer.
-- POST /api/chat body { "message": "...", "session_id"?: number, "filters"?: {...}, "request_id"?: "..." } -> 	ext/event-stream with route/status/thinking/token/citation/sql/done events (route includes `intent`, `thinking_enabled`, `domain_hint`, `filters`, `reason`; done carries `cancelled` when stopped).
+- POST /api/chat body { "message": "...", "session_id"?: number, "filters"?: {...}, "request_id"?: "..." } -> 	ext/event-stream with route/status/thinking/token/citations/verification/revision/confidence/sql/done events (route includes `intent`, `thinking_enabled`, `domain_hint`, `filters`, `reason`; `verification` carries `mode`, `stage`, `verdict`, `escalated`, `revised`, `reasons`, `llm_verdict`; `revision` carries replacement `text`, `citations`, `reason`; `confidence` carries `level` (`high`/`medium`/`low`), `score` (0–100), `abstained`, and `signals`; done carries `cancelled` when stopped).
 - POST /api/chat/cancel body { "request_id": "..." } -> cancels an in-flight chat stream, stops upstream llama-server streaming, and skips persisting the partial turn.
 
 ## Windows Process Management Rules
@@ -254,7 +262,7 @@ npm run build
 `
 
 ## Notes
-- Runtime configuration lives in project-root `app_config.json` (`os` overrides + `dev`/`build` profiles; Tauri passes `BRIEFCASE_PROFILE` and `BRIEFCASE_CONFIG`). The legacy `dev_config.json` was removed. In dev, `test_case_selection` enables a chat picker backed by `data/eval/*/test_cases.json` so evaluation questions do not need manual copy/paste.
+- Runtime configuration lives in project-root `app_config.json` (`os` overrides + `dev`/`build` profiles; Tauri passes `BRIEFCASE_PROFILE` and `BRIEFCASE_CONFIG`). The legacy `dev_config.json` was removed. In dev, `test_case_selection` enables a chat picker backed by `data/eval/*/test_cases.json` so evaluation questions do not need manual copy/paste. Verification settings: `verification_mode` (`off`/`shadow`/`enforce`), `verification_llm_timeout_s`, `verification_max_evidence_chars`.
 - All inference/model execution is local. No cloud APIs.
 - The application is free and unlocked; do not add licensing, billing, revenue gates, or payment screens.
 - Pre-staged models may be loaded from local folder/USB (e.g. bin/llama/models or user-configured path).

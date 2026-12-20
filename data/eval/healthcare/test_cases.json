@@ -37,7 +37,9 @@
     "evidence": "Assessment of visual acuity depends on the optotypes used for measurement. The ability to recognize different optotypes differs even if their critical details appear under the same visual angle. Since optotypes are evaluated on individuals with good visual acuity and without eye disorders, differences in the lower visual acuity range cannot be excluded. In this study, visual acuity measured with the Snellen E was compared to the Landolt C acuity. 100 patients (age 8 - 90 years, median 60.5 years) with various eye disorders, among them 39 with amblyopia due to strabismus, and 13 healthy volunteers were tested. Charts with the Snellen E and the Landolt C (Precision Vision) which mimic the ETDRS charts were used to assess visual acuity. Three out of 5 optotypes per line had to be correctly identified, while wrong answers were monitored. In the group of patients, the eyes with the lower visual acuity, and the right eyes of the healthy subjects, were evaluated. Differences between Landolt C acuity (LR) and Snellen E acuity (SE) were small. The mean decimal values for LR and SE were 0.25 and 0.29 in the entire group and 0.14 and 0.16 for the eyes with strabismus amblyopia. The mean diffe",
     "acceptable_answers": [
       "no",
-      "No"
+      "No",
+      "were small",
+      "slight overestimation"
     ],
     "metadata": {
       "pubid": 16418930,
@@ -142,20 +144,19 @@
     "domain": "healthcare",
     "source_dataset": "PubMedQA",
     "question": "30-Day and 1-year mortality in emergency general surgery laparotomies: an area of concern and need for improvement?",
-    "expected_answer": "maybe",
-    "answerable": false,
-    "scoring": "abstain",
+    "expected_answer": "high rate of mortality",
+    "answerable": true,
+    "scoring": "contains",
     "source_docs": [
       "docs/pubmedqa_26037986.txt"
     ],
     "source_id": "26037986",
     "evidence": "Emergency surgery is associated with poorer outcomes and higher mortality with recent studies suggesting the 30-day mortality to be 14-15%. The aim of this study was to analyse the 30-day mortality, age-related 30-day mortality and 1-year mortality following emergency laparotomy. We hope this will encourage prospective data collection, improvement of care and initiate strategies to establish best practice in this area. This was a retrospective study of patients who underwent emergency laparotomy from June 2010 to May 2012. The primary end point of the study was 30-day mortality, age-related 30-day mortality and 1-year all-cause mortality. 477 laparotomies were performed in 446 patients. 57% were aged<70 and 43% aged>70 years. 30-day mortality was 12, 4% in those aged<70 years and 22% in those>70 years (p<0.001). 1-year mortality was 25, 15% in those aged under 70 years and 38% in those aged>70 years (p<0.001).",
     "acceptable_answers": [
-      "maybe",
-      "uncertain",
-      "inconclusive",
-      "I don't know",
-      "cannot determine"
+      "high rate of mortality",
+      "area of concern",
+      "need for improvement",
+      "more needs to be done to improve outcomes"
     ],
     "metadata": {
       "pubid": 26037986,
@@ -371,7 +372,8 @@
     "source_id": "52f8b2902059c6d71c000053",
     "evidence": "Hemizygous MCT8 mutations in males cause severe psychomotor retardation, known as the Allan-Herndon-Dudley syndrome (AHDS), and abnormal serum TH levels. AHDS thus represents a type of TH resistance caused by a defect in cellular TH transport.  One of them, caused by mutations in the TH cell-membrane transporter MCT8, produces severe psychomotor defects.  Three syndromes, in which resistance to hormone action is respectively due to mutations in the gene encoding for thyroid hormone receptor TRβ, impaired T4 and T3 transport, and impaired conversion of T4 to T3 mediated by deiodinases. One, producing severe psychomotor defects in > 100 males from 26 families, is caused by mutations in the cell-membrane transporter of TH, MCT8;",
     "acceptable_answers": [
-      "TH monocarboxylate transporter 8 (MCT8) mutation is implicated in the TH resistance syndrome"
+      "TH monocarboxylate transporter 8 (MCT8) mutation is implicated in the TH resistance syndrome",
+      "MCT8"
     ],
     "metadata": {
       "type": "factoid",

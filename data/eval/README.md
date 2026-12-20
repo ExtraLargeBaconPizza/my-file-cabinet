@@ -2,11 +2,13 @@
 
 Structured evaluation data generated from the catalog in [`../EVALUATION_DATASETS.md`](../EVALUATION_DATASETS.md).
 
-Each domain folder contains:
+Each of the seven benchmark domains contains:
 
 - `raw/<dataset>/` - downloaded source files (see `download_datasets.py`)
 - `docs/` - ingestion-ready documents used by the benchmark (text, CSV, PDF, EML, GeoJSON)
 - `test_cases.json` - 25 Q&A cases with expected answers, evidence, and source references
+
+`document_type/` holds standalone document-type fixtures and the manual question list in `document_type_test.md`.
 
 | Domain | Datasets | Docs | Test cases |
 | :--- | :--- | ---: | ---: |
@@ -29,10 +31,10 @@ data/eval/
 |-- accounting_finance/{docs,raw,test_cases.json}
 |-- legal_compliance/{docs,raw,test_cases.json}
 |-- general_business/{docs,raw,test_cases.json}
-|-- minecraft/{docs,test-cases}          # existing CRAFT benchmark
-|-- document-type/                        # existing document-type fixtures
+|-- document_type/                        # standalone document-type fixtures + document_type_test.md
 |-- download_datasets.py                  # resumable downloader
 |-- build_eval_suite.py                   # builds docs + test cases
+|-- run_benchmark.py                      # evaluates cases with metrics/research reports
 |-- manifest.json
 `-- README.md
 ```
@@ -44,7 +46,16 @@ backend\.venv\Scripts\python.exe data\eval\download_datasets.py
 backend\.venv\Scripts\python.exe data\eval\build_eval_suite.py
 ```
 
-The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `minecraft/` or `document-type/` fixtures.
+Run benchmarks (requires local llama-server; writes JSONL + JSON/Markdown reports under `data/eval/reports/`):
+
+```powershell
+backend\.venv\Scripts\python.exe data\eval\run_benchmark.py
+backend\.venv\Scripts\python.exe data\eval\run_benchmark.py explicit_abstention accounting_finance --llm-judge
+```
+
+Answer verification mode can be overridden with `--verification-mode off|shadow|enforce` (default from `app_config.json`). Reports include verifier trigger rate, LLM calls, revisions, prevented hallucinations, false corrections, verifier-added latency, confidence buckets, answered-only source-doc hit rate, source-doc recall mean, and citation precision including zero-citation answered cases.
+
+The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.
 
 ## Notes
 

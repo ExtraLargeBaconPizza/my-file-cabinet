@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -43,24 +44,64 @@ def get_file_content(file_id: int | None = None, path: str | None = Query(defaul
     return FileResponse(str(p))
 
 
+def _lookup_chunk(chunk_id: str | None) -> dict[str, Any] | None:
+    if not chunk_id or not re.fullmatch(r"[A-Za-z0-9:_.-]+", str(chunk_id)):
+        return None
+    try:
+        from backend.storage.lancedb_store import open_chunks_table
+
+        rows = open_chunks_table().search().where(f"chunk_id = '{chunk_id}'").limit(1).to_list()
+        if not rows:
+            return None
+        row = rows[0]
+        text = str(row.get("text") or "")
+        return {
+            "chunk_id": str(row.get("chunk_id") or chunk_id),
+            "chunk_text": text,
+            "snippet": text[:220],
+            "page_number": int(row.get("page_number") or 0),
+            "section_header": str(row.get("section_header") or ""),
+            "bbox_json": str(row.get("bbox_json") or "[]"),
+        }
+    except Exception:
+        return None
+
+
 @router.get("/preview")
-def preview_file(file_id: int | None = None, path: str | None = Query(default=None), page: int = 1, limit: int = 50):
+def preview_file(
+    file_id: int | None = None,
+    path: str | None = Query(default=None),
+    page: int = 1,
+    limit: int = 50,
+    chunk_id: str | None = Query(default=None),
+):
     rec = _lookup_file(file_id, path)
     p = Path(rec["path"])
     if not p.exists() or not p.is_file():
         raise HTTPException(status_code=404, detail="File missing on disk")
     suffix = p.suffix.lower().lstrip('.')
+    limit = max(1, min(int(limit or 50), 500))
     preview: dict[str, Any] = {"file_id": rec.get("file_id"), "file_path": str(p), "file_type": suffix, "page": page}
+    chunk_info = _lookup_chunk(chunk_id)
+    if chunk_info:
+        preview.update({k: v for k, v in chunk_info.items() if k not in {"page_number", "section_header"}})
+        if not preview.get("section_header"):
+            preview["section_header"] = chunk_info.get("section_header", "")
+        if not preview.get("page_number") or int(preview.get("page_number") or 0) <= 0:
+            preview["page"] = chunk_info.get("page_number") or page
 
-    if suffix in {"txt", "md", "rtf", "html", "htm", "mht", "csv", "tsv", "json", "jsonl", "ndjson", "log"}:
+    if suffix in {"txt", "md", "rtf", "html", "htm", "mht", "csv", "tsv", "json", "jsonl", "ndjson", "geojson", "log"}:
         text = p.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        start = max(0, (page - 1) * limit)
+        total_lines = len(lines)
+        total_pages = max(1, (total_lines + limit - 1) // limit)
+        page_num = max(1, min(int(page or 1), total_pages))
+        start = (page_num - 1) * limit
         chunk = lines[start:start + limit]
-        preview.update({"kind": "text", "total_lines": len(lines), "lines": chunk})
+        preview.update({"kind": "text", "page": page_num, "total_pages": total_pages, "total_lines": total_lines, "lines": chunk})
         if suffix in {"csv", "tsv"}:
             delim = "\t" if suffix == "tsv" else ","
-            rows = list(csv.reader(lines[start:start + limit], delimiter=delim))
+            rows = list(csv.reader(chunk, delimiter=delim))
             preview.update({"kind": "table", "columns": rows[0] if rows else [], "rows": rows[1:20] if len(rows) > 1 else []})
         elif suffix == "json":
             try:

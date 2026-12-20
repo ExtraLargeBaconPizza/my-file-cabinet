@@ -83,7 +83,14 @@ class ContextManager:
         overflow = False
         for i, h in enumerate(hits, start=1):
             txt = str(getattr(h, "text", "") or "")
-            header = f"[{i}] file_id={getattr(h,'file_id',None)} page={getattr(h,'page_number',None)} chunk_id={getattr(h,'chunk_id','')} path={getattr(h,'file_path','')} section={getattr(h,'section_header','')}\n"
+            fid = getattr(h, "file_id", None)
+            page = getattr(h, "page_number", None)
+            chunk_id = getattr(h, "chunk_id", "")
+            header = (
+                f"[{i}] citation=[[cite:{fid}:{page}:{chunk_id}]] "
+                f"file_id={fid} page={page} chunk_id={chunk_id} "
+                f"path={getattr(h,'file_path','')} section={getattr(h,'section_header','')}\n"
+            )
             block = header + txt.strip() + "\n"
             bt = estimate_tokens(block)
             if used + bt <= max_tokens:

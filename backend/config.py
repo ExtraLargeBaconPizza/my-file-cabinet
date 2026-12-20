@@ -30,6 +30,9 @@ CONFIG_PATH = Path(os.environ.get("BRIEFCASE_CONFIG", str(ROOT_DIR / "app_config
 _DEFAULT_SETTINGS: dict[str, Any] = {
     "force_onboarding_on_launch": False,
     "test_case_selection": False,
+    "verification_mode": "enforce",
+    "verification_llm_timeout_s": 20.0,
+    "verification_max_evidence_chars": 8000,
 }
 
 _OS_ALIASES = {
@@ -126,9 +129,28 @@ def resolve_config(
     env_test_cases = os.environ.get("BRIEFCASE_TEST_CASE_SELECTION")
     if env_test_cases is not None:
         effective["test_case_selection"] = _as_bool(env_test_cases)
+    env_verification = os.environ.get("BRIEFCASE_VERIFICATION_MODE")
+    if env_verification is not None:
+        effective["verification_mode"] = env_verification
+    env_verification_timeout = os.environ.get("BRIEFCASE_VERIFICATION_TIMEOUT_S")
+    if env_verification_timeout is not None:
+        effective["verification_llm_timeout_s"] = env_verification_timeout
+    env_verification_chars = os.environ.get("BRIEFCASE_VERIFICATION_MAX_EVIDENCE_CHARS")
+    if env_verification_chars is not None:
+        effective["verification_max_evidence_chars"] = env_verification_chars
 
     effective["force_onboarding_on_launch"] = _as_bool(effective.get("force_onboarding_on_launch", False))
     effective["test_case_selection"] = _as_bool(effective.get("test_case_selection", False))
+    verify_mode = str(effective.get("verification_mode", "enforce")).strip().lower()
+    effective["verification_mode"] = verify_mode if verify_mode in {"off", "shadow", "enforce"} else "enforce"
+    try:
+        effective["verification_llm_timeout_s"] = float(effective.get("verification_llm_timeout_s", 20.0))
+    except Exception:
+        effective["verification_llm_timeout_s"] = 20.0
+    try:
+        effective["verification_max_evidence_chars"] = int(effective.get("verification_max_evidence_chars", 8000))
+    except Exception:
+        effective["verification_max_evidence_chars"] = 8000
 
     return {"profile": prof, "os": os_name, **effective}
 
@@ -138,6 +160,7 @@ PROFILE = str(RUNTIME_CONFIG["profile"])
 OS_KEY = str(RUNTIME_CONFIG["os"])
 FORCE_ONBOARDING_ON_LAUNCH = bool(RUNTIME_CONFIG.get("force_onboarding_on_launch", False))
 TEST_CASE_SELECTION = bool(RUNTIME_CONFIG.get("test_case_selection", False))
+VERIFICATION_MODE = str(RUNTIME_CONFIG.get("verification_mode", "enforce"))
 
 
 def effective_config() -> dict[str, Any]:

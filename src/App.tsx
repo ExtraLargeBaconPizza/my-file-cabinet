@@ -15,7 +15,53 @@ import {
 import { baseName, folderLabel } from "./lib/constants";
 
 type RouteMeta = { intent?: string; domain_hint?: string; thinking_enabled?: boolean; reason?: string };
-type Msg = { id: string; role: "user" | "assistant"; text: string; citations?: Citation[]; thinking?: string; streaming?: boolean; route?: RouteMeta };
+type ConfidenceSignals = {
+  route?: string;
+  supporting_citations?: number;
+  total_citations?: number;
+  verification?: string;
+  verification_mode?: string;
+  revised?: boolean;
+  abstained?: boolean;
+  reasons?: string[];
+  rerank_score?: number;
+  rerank_threshold?: number;
+  sql_rows?: number;
+};
+type ConfidenceInfo = { level?: string; score?: number; abstained?: boolean; signals?: ConfidenceSignals };
+type Msg = { id: string; role: "user" | "assistant"; text: string; citations?: Citation[]; thinking?: string; streaming?: boolean; revised?: boolean; revisionReason?: string; confidence?: ConfidenceInfo; route?: RouteMeta };
+
+function confidenceLabel(confidence: ConfidenceInfo): string {
+  if (confidence.abstained) return "Insufficient evidence";
+  const level = String(confidence.level || "low").toLowerCase();
+  return `${level.charAt(0).toUpperCase()}${level.slice(1)} confidence`;
+}
+
+function confidenceTooltip(confidence: ConfidenceInfo): string {
+  const score = typeof confidence.score === "number" ? `${Math.round(confidence.score)}/100` : "n/a";
+  const level = confidence.abstained ? "insufficient evidence" : String(confidence.level || "low");
+  const lines = [`Confidence: ${score} (${level})`];
+  const signals = confidence.signals || {};
+  if (signals.route === "sql") {
+    if (typeof signals.sql_rows === "number") lines.push(`SQL rows: ${signals.sql_rows}`);
+  } else {
+    if (typeof signals.rerank_score === "number") {
+      const threshold = typeof signals.rerank_threshold === "number" ? ` (threshold ${signals.rerank_threshold})` : "";
+      lines.push(`Retrieval score: ${signals.rerank_score}${threshold}`);
+    }
+    if (typeof signals.supporting_citations === "number" || typeof signals.total_citations === "number") {
+      const citationLabel = confidence.abstained ? "Sources checked" : "Supporting citations";
+      lines.push(`${citationLabel}: ${signals.supporting_citations ?? 0} of ${signals.total_citations ?? 0}`);
+    }
+  }
+  if (signals.verification) {
+    const mode = signals.verification_mode ? ` (${signals.verification_mode})` : "";
+    lines.push(`Verification: ${signals.verification}${mode}`);
+  }
+  if (signals.revised) lines.push("Revised after evidence check");
+  if (Array.isArray(signals.reasons) && signals.reasons.length) lines.push(`Reasons: ${signals.reasons.join("; ")}`);
+  return lines.join("\n");
+}
 
 function friendlyStatus(message: string): string {
   const lower = message.toLowerCase();
@@ -39,21 +85,61 @@ function thoughtLine(thinking: string, fallback: string): string {
   return `Thinking: ${tail}`;
 }
 
+function resolveCitation(content: string, citations: Citation[]): Citation {
+  const value = content.trim();
+  const direct = citations.find((item) => String(item.chunk_id || "") === value);
+  if (direct) return direct;
+  const canonical = citations.find((item) => `${item.file_id}:${item.page_number ?? 0}:${item.chunk_id ?? ""}` === value);
+  if (canonical) return canonical;
+
+  const firstColon = value.indexOf(":");
+  const fileIdRaw = firstColon >= 0 ? value.slice(0, firstColon) : value;
+  const rest = firstColon >= 0 ? value.slice(firstColon + 1) : "";
+  const fileId = Number(fileIdRaw);
+  const hasFileId = Number.isFinite(fileId);
+  if (rest) {
+    const restDirect = citations.find(
+      (item) => String(item.chunk_id || "") === rest
+        || (hasFileId && Number(item.file_id) === fileId && String(item.chunk_id || "") === rest),
+    );
+    if (restDirect) return restDirect;
+
+    const secondColon = rest.indexOf(":");
+    const pageRaw = secondColon >= 0 ? rest.slice(0, secondColon) : rest;
+    const chunk = secondColon >= 0 ? rest.slice(secondColon + 1) : "";
+    const page = Number(pageRaw);
+    const hasPage = Number.isFinite(page);
+    if (chunk) {
+      const byChunk = citations.find((item) => String(item.chunk_id || "") === chunk)
+        || citations.find((item) => hasFileId && Number(item.file_id) === fileId && String(item.chunk_id || "") === chunk)
+        || citations.find((item) => hasFileId && Number(item.file_id) === fileId && hasPage && Number(item.page_number || 0) === page);
+      if (byChunk) return byChunk;
+    }
+    if (!chunk) {
+      const byPage = citations.find(
+        (item) => hasFileId && Number(item.file_id) === fileId && (!hasPage || Number(item.page_number || 0) === page),
+      );
+      if (byPage) return byPage;
+    }
+    return {
+      file_id: hasFileId ? fileId : undefined,
+      page_number: hasPage && page > 0 ? page : undefined,
+      chunk_id: chunk || rest,
+    };
+  }
+  return { chunk_id: value };
+}
+
 function CitationText({ text, citations, onOpen }: { text: string; citations: Citation[]; onOpen: (c: Citation) => void }) {
   const parts = useMemo(() => {
-    const re = /\[\[cite:([^:\]]+):([^:\]]*):([^\]]+)\]\]/g;
+    const re = /\[\[cite:([^\]]+)\]\]/g;
     const out: any[] = [];
     let last = 0;
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
       if (match.index > last) out.push({ kind: "text", value: text.slice(last, match.index) });
-      const [raw, fileIdRaw, pageRaw, chunk] = match;
-      const fileId = Number(fileIdRaw);
-      const page = Number(pageRaw);
-      const citation = citations.find((item) => String(item.chunk_id || "") === String(chunk))
-        || citations.find((item) => Number(item.file_id) === fileId && String(item.chunk_id || "") === String(chunk))
-        || citations.find((item) => Number(item.file_id) === fileId && (Number(item.page_number) === page || !pageRaw))
-        || { file_id: Number.isFinite(fileId) ? fileId : undefined, page_number: Number.isFinite(page) && page > 0 ? page : undefined, chunk_id: chunk };
+      const [raw, content] = match;
+      const citation = resolveCitation(content, citations);
       out.push({ kind: "cite", value: raw, citation });
       last = match.index + raw.length;
     }
@@ -235,13 +321,18 @@ function AppInner() {
     const load = async () => {
       if (!activeCitation) { setPreview(null); return; }
       try {
-        setPreview(await previewFile({ file_id: activeCitation.file_id, path: activeCitation.file_path, page: activeCitation.page_number || 1 }));
+        setPreview(await previewFile({
+          file_id: activeCitation.file_id,
+          path: activeCitation.file_path,
+          page: activeCitation.page_number || 1,
+          chunk_id: activeCitation.chunk_id,
+        }));
       } catch (e: any) {
         setPreview({ kind: "error", note: String(e?.message || e) });
       }
     };
     void load();
-  }, [activeCitation?.file_id, activeCitation?.file_path, activeCitation?.page_number]);
+  }, [activeCitation?.file_id, activeCitation?.file_path, activeCitation?.page_number, activeCitation?.chunk_id]);
 
   const stopChat = () => {
     const requestId = chatRequestIdRef.current;
@@ -266,6 +357,9 @@ function AppInner() {
     let thinking = "";
     let citations: Citation[] = [];
     let routeMeta: RouteMeta | undefined;
+    let revised = false;
+    let revisionReason = "";
+    let confidence: ConfidenceInfo | undefined;
     let cancelled = false;
     try {
       for await (const event of streamChat({ message: text, session_id: sessionId, request_id: requestId }, controller.signal)) {
@@ -290,6 +384,17 @@ function AppInner() {
         if (event.type === "token") { answer += event.data.text || ""; setStatusLine("Writing your answer..."); }
         if (event.type === "citations") { citations = event.data.citations || []; }
         if (event.type === "sql") { setStatusLine("Calculating exact numbers..."); }
+        if (event.type === "verification") {
+          if (event.data?.stage && event.data.stage !== "skipped") setStatusLine("Checking your answer against the sources...");
+        }
+        if (event.type === "revision") {
+          answer = String(event.data?.text ?? answer);
+          if (Array.isArray(event.data?.citations)) citations = event.data.citations;
+          revised = true;
+          revisionReason = String(event.data?.reason || "");
+          setStatusLine("Answer revised after evidence check.");
+        }
+        if (event.type === "confidence") { confidence = event.data as ConfidenceInfo; }
         if (event.type === "done") {
           if (event.data?.session_id) setSessionId(event.data.session_id);
           if (event.data?.title) setChatTitle(String(event.data.title));
@@ -297,7 +402,7 @@ function AppInner() {
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, route: routeMeta } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, revised, revisionReason, confidence, route: routeMeta } : message));
       }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -412,6 +517,7 @@ function AppInner() {
       onSelect={handleTestCaseSelect}
     />
   ) : null;
+  const evidenceText = activeCitation?.chunk_text || activeCitation?.snippet || preview?.chunk_text || preview?.snippet || "";
 
   const composer = (
     <div className="rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle">
@@ -675,6 +781,26 @@ function AppInner() {
                                   </div>
                                 ) : null}
                                 <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={setActiveCitation} />
+                                {(message.confidence || message.revised) ? (
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    {message.confidence ? (
+                                      <div
+                                        className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
+                                        title={confidenceTooltip(message.confidence)}
+                                      >
+                                        {confidenceLabel(message.confidence)}
+                                      </div>
+                                    ) : null}
+                                    {message.revised ? (
+                                      <div
+                                        className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
+                                        title={message.revisionReason || undefined}
+                                      >
+                                        Revised after evidence check
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                ) : null}
                               </div>
                             </div>
                           )}
@@ -714,7 +840,7 @@ function AppInner() {
                           const page = activeCitation.page_number && activeCitation.page_number > 0 ? activeCitation.page_number : (preview?.page && preview.page > 0 ? preview.page : 0);
                           return page > 0 ? `Page ${page}${activeCitation.page_number && activeCitation.page_number > 0 ? " (from extracted metadata)" : ""}` : "Page unknown";
                         })()}
-                        {activeCitation.section_header || preview?.section_header ? ` ? ${activeCitation.section_header || preview?.section_header}` : ""}
+                        {activeCitation.section_header || preview?.section_header ? ` \u00b7 ${activeCitation.section_header || preview?.section_header}` : ""}
                       </div>
                     </div>
                   </div>
@@ -727,10 +853,10 @@ function AppInner() {
                     <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Source</div>
                     <div className="break-all font-mono text-[11px] leading-5 text-muted">{activeCitation.file_path || preview?.file_path || "Unknown file"}</div>
                   </div>
-                  {(activeCitation.chunk_text || activeCitation.snippet) ? (
+                  {evidenceText ? (
                     <div className="mb-4 rounded-xl border border-line bg-panel p-3">
                       <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-                      <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{activeCitation.chunk_text || activeCitation.snippet}</div>
+                      <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{evidenceText}</div>
                     </div>
                   ) : null}
                   {!preview ? <div className="text-xs text-muted">Opening preview...</div> : null}

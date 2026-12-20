@@ -80,18 +80,47 @@ def parse_date_range(value: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
+_RERANK_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "to", "of", "in", "on", "for",
+    "from", "by", "with", "and", "or", "what", "which", "who", "when", "where", "why",
+    "how", "did", "does", "do", "at", "as", "it", "its", "that", "this", "has", "have",
+    "had", "will", "would", "should", "can", "could", "about", "there", "their",
+}
+
+
 class LocalReranker:
     def score(self, query: str, texts: list[str]) -> list[float]:
-        q = _tokenize(query)
-        scores = []
+        ql = query.lower()
+        q_all = set(re.findall(r"[a-z0-9]+", ql))
+        q_content = {t for t in q_all if t not in _RERANK_STOPWORDS}
+        identifiers = {t for t in q_all if any(c.isdigit() for c in t)}
+        id_phrases = {m.group(0).lower() for m in re.finditer(r"\b[A-Z]{2,}[A-Z0-9-]*\d[A-Z0-9-]*\b", query)}
+        id_phrases.update(m.group(0).lower() for m in re.finditer(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", query))
+        id_phrases.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", ql))
+        filenames = {
+            Path(m.group(0)).name.lower()
+            for m in re.finditer(
+                r"\b[\w.-]+\.(?:pdf|docx?|xlsx?|csv|tsv|jsonl?|ndjson|txt|md|eml|msg|pptx?)\b",
+                query,
+                re.IGNORECASE,
+            )
+        }
+        quoted = [p for p in re.findall(r'"([^"]+)"', query) + re.findall(r"'([^']+)'", query) if len(p.strip()) > 2]
+        long_numbers = re.findall(r"\b\d[\d-]{3,}\b", ql)
+        scores: list[float] = []
         for t in texts:
+            tl = t.lower()
             toks = _tokenize(t)
-            if not q or not toks:
+            if not q_all or not toks:
                 scores.append(0.0)
                 continue
-            overlap = len(q & toks) / max(1, len(q))
-            phrase_bonus = 0.1 if any(w in t.lower() for w in list(q)[:3]) else 0.0
-            scores.append(min(1.0, overlap + phrase_bonus))
+            overlap = len(q_content & toks) / max(1, len(q_content)) if q_content else 0.0
+            id_bonus = sum(0.35 for ident in identifiers if ident in toks)
+            exact_id_bonus = sum(0.25 for phrase in id_phrases if phrase and phrase in tl)
+            filename_bonus = sum(0.5 for name in filenames if name and name in tl)
+            quote_bonus = 0.35 if any(phrase.strip().lower() in tl for phrase in quoted) else 0.0
+            number_bonus = 0.15 if any(n in tl for n in long_numbers) else 0.0
+            scores.append(min(1.0, overlap + id_bonus + exact_id_bonus + filename_bonus + quote_bonus + number_bonus))
         return scores
 
 
@@ -249,6 +278,96 @@ class HybridRetriever:
             scored.sort(key=lambda x: x.get("_bm25", 0), reverse=True)
             return scored[:limit]
 
+    @staticmethod
+    def _rows_to_chunks(rows: list[dict[str, Any]]) -> list[RetrievedChunk]:
+        return [RetrievedChunk(
+            chunk_id=str(r.get("chunk_id")),
+            file_id=int(r.get("file_id", 0) or 0),
+            file_path=str(r.get("file_path", "")),
+            folder_tag=str(r.get("folder_tag", "")),
+            file_type=str(r.get("file_type", "")),
+            page_number=int(r.get("page_number", 0) or 0),
+            section_header=str(r.get("section_header", "")),
+            effective_date=str(r.get("effective_date", "")),
+            entities_json=str(r.get("entities_json", "[]")),
+            text=str(r.get("text", "")),
+            bbox_json=str(r.get("bbox_json", "[]")),
+            score=float(r.get("score", 0.0)),
+            vector_score=float(r.get("vector_score", 0.0)),
+            bm25_score=float(r.get("bm25_score", 0.0)),
+            rerank_score=float(r.get("rerank_score", 0.0)),
+            source=str(r.get("source", "hybrid")),
+        ) for r in rows]
+
+    def fetch_document_rows(self, file_paths: list[str], *, limit_per_path: int = 200) -> list[dict[str, Any]]:
+        table = open_chunks_table(self.lancedb_dir) if self.lancedb_dir else open_chunks_table()
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for path in file_paths:
+            if not path:
+                continue
+            escaped = str(path).replace("'", "''")
+            try:
+                found = table.search().where(f"file_path = '{escaped}'").limit(limit_per_path).to_pandas().to_dict(orient="records")
+            except Exception:
+                found = []
+            if not found:
+                try:
+                    needle = Path(str(path)).name.replace("'", "''")
+                    found = table.search().where(f"file_path LIKE '%{needle}%'").limit(limit_per_path).to_pandas().to_dict(orient="records")
+                except Exception:
+                    found = []
+            if not found:
+                try:
+                    needle = Path(str(path)).name.lower()
+                    df = table.to_arrow().to_pandas()
+                    found = df[df["file_path"].fillna("").str.lower().str.endswith(needle)].head(limit_per_path).to_dict(orient="records")
+                except Exception:
+                    found = []
+            for row in found:
+                cid = str(row.get("chunk_id") or "")
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    rows.append(row)
+        return rows
+
+    def retrieve_document_chunks(
+        self,
+        query: str,
+        file_paths: list[str],
+        *,
+        filters: dict[str, Any] | None = None,
+        preset: DomainPreset | None = None,
+        top_k: int = 16,
+    ) -> dict[str, Any]:
+        """Retrieve and rerank all chunks of specific named documents.
+
+        Used when a question quotes/named a contract or file so relevant
+        clause chunks are not dropped because they were outside the global
+        top candidate window.
+        """
+        filters = filters or {}
+        rows = [r for r in self.fetch_document_rows(file_paths) if self._passes_filters(r, filters)]
+        threshold = preset.refusal_threshold if preset else 0.18
+        if not rows:
+            return {"chunks": [], "refused": True, "reason": "named_document_not_found", "best_rerank_score": 0.0, "threshold": threshold}
+        texts = [f"{c.get('file_path', '')}\n{c.get('text', '')}" for c in rows]
+        rerank_scores = self.reranker.score(query, texts)
+        for row, score in zip(rows, rerank_scores):
+            row["rerank_score"] = float(score)
+            row.setdefault("score", float(score))
+            row["source"] = "document_scope"
+        rows.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
+        top = rows[:top_k]
+        chunks = self._rows_to_chunks(top)
+        best = float(top[0].get("rerank_score", 0.0)) if top else 0.0
+        return {
+            "chunks": chunks,
+            "refused": False,
+            "best_rerank_score": best,
+            "threshold": threshold,
+        }
+
     def retrieve(self, query: str, *, filters: dict[str, Any] | None = None, preset: DomainPreset | None = None, top_k: int = 8, candidate_k: int = 35) -> dict[str, Any]:
         filters = filters or {}
         preset_weights = (preset.vector_weight, preset.bm25_weight) if preset else (0.5, 0.5)
@@ -294,22 +413,5 @@ class HybridRetriever:
         threshold = preset.refusal_threshold if preset else 0.18
         best = top[0]["rerank_score"] if top else 0.0
         refused = best < threshold
-        chunks = [RetrievedChunk(
-            chunk_id=str(r.get("chunk_id")),
-            file_id=int(r.get("file_id", 0) or 0),
-            file_path=str(r.get("file_path", "")),
-            folder_tag=str(r.get("folder_tag", "")),
-            file_type=str(r.get("file_type", "")),
-            page_number=int(r.get("page_number", 0) or 0),
-            section_header=str(r.get("section_header", "")),
-            effective_date=str(r.get("effective_date", "")),
-            entities_json=str(r.get("entities_json", "[]")),
-            text=str(r.get("text", "")),
-            bbox_json=str(r.get("bbox_json", "[]")),
-            score=float(r.get("score", 0.0)),
-            vector_score=float(r.get("vector_score", 0.0)),
-            bm25_score=float(r.get("bm25_score", 0.0)),
-            rerank_score=float(r.get("rerank_score", 0.0)),
-            source=str(r.get("source", "hybrid")),
-        ) for r in top]
+        chunks = self._rows_to_chunks(top)
         return {"chunks": chunks, "refused": refused, "best_rerank_score": best, "threshold": threshold}

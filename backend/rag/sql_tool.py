@@ -76,7 +76,11 @@ def _schema_cards_to_prompt(schema_cards: list[dict[str, Any]]) -> str:
 
 
 class DuckDBSQLTool:
-    def __init__(self, db_path):
+    def __init__(self, db_path=None):
+        if db_path is None:
+            from backend.config import DUCKDB_PATH
+
+            db_path = DUCKDB_PATH
         self.db_path = str(db_path)
 
     def _connect_read_only(self):

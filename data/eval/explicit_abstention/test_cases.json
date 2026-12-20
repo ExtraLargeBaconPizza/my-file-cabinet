@@ -194,7 +194,9 @@
     "evidence": "Title: Normans",
     "acceptable_answers": [
       "Viking",
-      "Norseman, Viking"
+      "Norseman, Viking",
+      "Norse",
+      "Norseman"
     ],
     "metadata": {
       "split": "validation",

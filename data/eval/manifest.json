@@ -1,7 +1,7 @@
 {
   "name": "MyFileCabiNet Evaluation Suite",
   "source_catalog": "data/EVALUATION_DATASETS.md",
-  "generated_at": "2026-12-17T09:55:30Z",
+  "generated_at": "2026-12-19T04:26:46Z",
   "test_cases_per_domain": 25,
   "domains": {
     "explicit_abstention": {
@@ -92,7 +92,7 @@
       "test_cases_file": "real_estate_trades/test_cases.json",
       "test_case_count": 25,
       "doc_count": 19,
-      "docs_size_bytes": 127965817,
+      "docs_size_bytes": 127965982,
       "raw_size_bytes": 128225964,
       "datasets": [
         {
@@ -213,7 +213,7 @@
       "test_cases_file": "legal_compliance/test_cases.json",
       "test_case_count": 25,
       "doc_count": 27,
-      "docs_size_bytes": 7081468,
+      "docs_size_bytes": 7088731,
       "raw_size_bytes": 112304724,
       "datasets": [
         {

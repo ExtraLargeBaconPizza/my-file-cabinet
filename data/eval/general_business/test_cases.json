@@ -6,11 +6,11 @@
     "question": "Summarize the discussion about the efficacy of the law.",
     "expected_answer": "Barry Hughes first stated that children had fewer rights than adults and therefore the law should be enforced to defend physical assault. As such social behavior was not available now, the law should change to reflect that. The discussion then turned to talk about the legal framework and its prosecution.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-0",
     "evidence": "Lynne Neagle AM: Good afternoon, everyone. Welcome to the Children, Young People and Education Committee. We've received apologies for absence from Hefin David and Jack Sargeant. Vikki Howells is substituting for Jack Sargeant. So, Vikki, welcome; it's good to see you in the committee. Item 2 this afternoon is our eleventh evidence session on the Children (Abolition of Defence of Reasonable Punishment) (Wales) Bill. I'm very pleased to welcome Barry Hughes, who is Chief Crown Prosecutor for Wales; Kwame Biney, who is senior policy advisor, CPS; and Iwan Jenkins, who is head of the complex casework unit, Crown Prosecution Service Cymru Wales. So thank you all for attending this afternoon. We're really looking forward to hearing your views on the Bill. If you're happy, we'll go straight into questions from Members, and the first ones are from Siân Gwenllian.\nBarry Hughes: Perfectly happy.\nSian Gwenllian AM: Thank you very much. I would like to start just by looking in general at how the law currently stands, and how do you think the law as it currently stands today, and specifically in terms of reasonable punishment—how does that protect children.\nBarry Hughes: Sorry, can I just be clear? How does the law as it presently stands protect children?\nSian Gwenllian AM: Yes.\nBarry Hughes: We have a range of offences created by the criminal law, going back to the Offences Against the Person Act 1861 in the middle of the century before last, which provide for offences of assault agains",
     "acceptable_answers": [
       "Barry Hughes first stated that children had fewer rights than adults and therefore the law should be enforced to defend physical assault. As such social behavior was not available now, the law should change to reflect that. The discussion then turned to talk about the legal framework and its prosecution."
@@ -19,6 +19,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 0,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -90,11 +91,11 @@
     "question": "What did Barry Hughes think about the legal framework when talking about the efficacy of the law?",
     "expected_answer": "Barry thought that the legal framework would make things clearer for parents and professionals. But when it came to prosecuting, there was a degree of confusion and some cases were in the grey areas.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-1",
     "evidence": "Lynne Neagle AM: Good afternoon, everyone. Welcome to the Children, Young People and Education Committee. We've received apologies for absence from Hefin David and Jack Sargeant. Vikki Howells is substituting for Jack Sargeant. So, Vikki, welcome; it's good to see you in the committee. Item 2 this afternoon is our eleventh evidence session on the Children (Abolition of Defence of Reasonable Punishment) (Wales) Bill. I'm very pleased to welcome Barry Hughes, who is Chief Crown Prosecutor for Wales; Kwame Biney, who is senior policy advisor, CPS; and Iwan Jenkins, who is head of the complex casework unit, Crown Prosecution Service Cymru Wales. So thank you all for attending this afternoon. We're really looking forward to hearing your views on the Bill. If you're happy, we'll go straight into questions from Members, and the first ones are from Siân Gwenllian.\nBarry Hughes: Perfectly happy.\nSian Gwenllian AM: Thank you very much. I would like to start just by looking in general at how the law currently stands, and how do you think the law as it currently stands today, and specifically in terms of reasonable punishment—how does that protect children.\nBarry Hughes: Sorry, can I just be clear? How does the law as it presently stands protect children?\nSian Gwenllian AM: Yes.",
     "acceptable_answers": [
       "Barry thought that the legal framework would make things clearer for parents and professionals. But when it came to prosecuting, there was a degree of confusion and some cases were in the grey areas."
@@ -103,6 +104,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 1,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -174,11 +176,11 @@
     "question": "What was the two-stage test during prosecutions when discussing the efficacy of the law?",
     "expected_answer": "The first stage was to check whether there was sufficient evidence submitted by the police to provide a realistic prospect of conviction. Only if the first stage was satisfied, the second stage came to be considered, which was in the public interest.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-2",
     "evidence": "Barry Hughes: If you take an example—so, one of the examples that I've heard discussed has been a child—a young child; let's say a five-year-old child by the side of a road—who darts to go out in the path of moving traffic. The parent grabs hold of the child and pulls them back. Now, technically, taking hold of the child at that point is an assault, because it's an unwanted imposition of physical force. But no-one's going to say that's anything like an assault that should come to the criminal courts. Of course, that would be utter nonsense. There's no hostility; it's simply taking hold of a child to protect them. At that point, the parent then seeks to admonish the child, tells them off and smacks the child on the legs. Now, that would probably be seen under the present law as reasonable chastisement. Probably. But so much depends upon the circumstances, whether this is something that happens frequently with the child, the size of the child, the parent, the force of the slap, the way in which it's imposed. So, that, I would say, sits at one end of the spectrum. As we move towards the other end of the spectrum, we might have repeated smacking, shouting, maybe hitting the child over the head as well. So, there is a spectrum of offending. Towards one end of the spectrum we move much closer towards something that would be criminal in nature. There'll be a point at which it crosses the threshold from something that needs to be reported to the police, and the police would take some",
     "acceptable_answers": [
       "The first stage was to check whether there was sufficient evidence submitted by the police to provide a realistic prospect of conviction. Only if the first stage was satisfied, the second stage came to be considered, which was in the public interest."
@@ -187,6 +189,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 2,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -258,11 +261,11 @@
     "question": "Summarize the discussion about the divergence between the law in England and Wales.",
     "expected_answer": "Barry Hughes indicated that the Bill would impact England and their people, although it needed a period. Moreover, Barry thought there was no cross-border issue from the potential legislation, and the draft changing to CPS guidance would not be helpful for scrutinisers to decide on the law in Wales.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-3",
     "evidence": "Sian Gwenllian AM: Thanks.\nLynne Neagle AM: We've got some questions now on the divergence between the law in England and Wales from Dawn Bowden.\nDawn Bowden AM: Thank you, Chair. Hello. The Assembly doesn't have any legislative competence to impose duties on the CPS, as you know, in the absence of the Secretary of State's consent. What are the implications for implementing the Bill in Wales for that?\nBarry Hughes: Can I give you two examples? One of the implications is this—and it's fairly obvious but it's still worth stressing—that the removal of the defence would mean that there would be more cases that would pass the evidential stage in Wales than there would be in England, because the defence would still apply there. That, therefore, raises issues in particular in terms of awareness of criminal offending for people from England who travel to Wales, because it's fairly evident that there would be a defence available in England that is not available in Wales. One of the examples that we talked about was if you consider a family on its way from England into Wales, travelling to Barry Island for a holiday, and troublesome children in the back of the car, harsh words and a small smack on the leg delivered while they're on the M4 going past Bristol would be subject to a defence. By the time we come over to this side of the water, there would be no such defence for the same journey, for the same act. And so, there are issues there in terms of the awareness of members of the pub",
     "acceptable_answers": [
       "Barry Hughes indicated that the Bill would impact England and their people, although it needed a period. Moreover, Barry thought there was no cross-border issue from the potential legislation, and the draft changing to CPS guidance would not be helpful for scrutinisers to decide on the law in Wales."
@@ -271,6 +274,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 3,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -342,11 +346,11 @@
     "question": "What did Barry Hughes think about the implications for implementing the Bill in Wales when talking about the divergence between the law in England and Wales?",
     "expected_answer": "Barry Hughes concluded two kinds of implications. First, the Bill would raise awareness for people from England who travel to Wales. Second, people in other areas might reflect on this defense as they did to the drink driving limit in Scotland.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-4",
     "evidence": "Sian Gwenllian AM: Thanks.\nLynne Neagle AM: We've got some questions now on the divergence between the law in England and Wales from Dawn Bowden.\nDawn Bowden AM: Thank you, Chair. Hello. The Assembly doesn't have any legislative competence to impose duties on the CPS, as you know, in the absence of the Secretary of State's consent. What are the implications for implementing the Bill in Wales for that?\nBarry Hughes: Can I give you two examples? One of the implications is this—and it's fairly obvious but it's still worth stressing—that the removal of the defence would mean that there would be more cases that would pass the evidential stage in Wales than there would be in England, because the defence would still apply there. That, therefore, raises issues in particular in terms of awareness of criminal offending for people from England who travel to Wales, because it's fairly evident that there would be a defence available in England that is not available in Wales. One of the examples that we talked about was if you consider a family on its way from England into Wales, travelling to Barry Island for a holiday, and troublesome children in the back of the car, harsh words and a small smack on the leg delivered while they're on the M4 going past Bristol would be subject to a defence. By the time we come over to this side of the water, there would be no such defence for the same journey, for the same act. And so, there are issues there in terms of the awareness of members of the pub",
     "acceptable_answers": [
       "Barry Hughes concluded two kinds of implications. First, the Bill would raise awareness for people from England who travel to Wales. Second, people in other areas might reflect on this defense as they did to the drink driving limit in Scotland."
@@ -355,6 +359,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 4,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -426,11 +431,11 @@
     "question": "What did Barry Hughes think about draft changes to CPS guidance when talking about the divergence between the law in England and Wales?",
     "expected_answer": "Barry Hughes thought draft changes to CPS guidance would not necessarily be helpful to the scrutinisers, and simply wanted to take the present interest factors. Barry thought they needed to work for the principles of generality and a degree of specificity.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-5",
     "evidence": "Lynne Neagle AM: I've got a supplementary from Suzy, and then Siân.\nSuzy Davies AM: Thank you. I was going to ask this question later, but I think it fits in—. I've forgotten what I was going to ask; this is terrible. Oh no, that's right—obviously, this Act is on a particular trajectory at the moment, and it's due to be introduced before the end of this Assembly. Do you think it would be better for us as scrutinisers of this Act if we could see the draft changes to CPS guidance on the public interest test before we make our final decision?\nBarry Hughes: I honestly don't think that would necessarily be helpful. I've had some discussions with Kwame, who would have an involvement in this. What we would envisage is that we would simply want to take the present public interest factors, which are set out, in my view, very clearly in the code for Crown prosecutors, and we would provide a degree of detail around those that relates more specifically to the issues that we're discussing here. So, it would be taking principles of generality and according them a degree of specificity. And we'd need to work that up as we go along, and I think you'd run a risk of putting the cart before the horse, if I may put it like that.",
     "acceptable_answers": [
       "Barry Hughes thought draft changes to CPS guidance would not necessarily be helpful to the scrutinisers, and simply wanted to take the present interest factors. Barry thought they needed to work for the principles of generality and a degree of specificity."
@@ -439,6 +444,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 5,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -510,11 +516,11 @@
     "question": "Summarize the discussion about out-of-court disposals.",
     "expected_answer": "Barry Hughes introduced their cooperated organizations the National Police Chiefs' Council and their work on the out-of-court disposals. Then, Hughes and Vikki Howells talked about the possibility of creating a body of out-of-court disposals specific to the Bill. Lastly, there was a short discussion about the duty around awareness raising.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-6",
     "evidence": "Lynne Neagle AM: Thank you. Vikki.\nVikki Howells AM: Thank you. I've got one further series of questions around out-of-court disposals, which you've already mentioned briefly. In your written evidence, you say there's ongoing work exploring diversion rather than prosecution in respect of this Bill. Firstly, could you tell us a bit more about the work that is being done to explore this as an option?\nBarry Hughes: We've been working with the National Police Chiefs' Council. Their lead is deputy chief constable Sara Glen. She is responsible for developing the police approach to out-of-court disposals and simplifying the range of out-of-court disposals. There is quite a range, and life would be simpler and clearer to have fewer types of disposal with more clarity about what each one of them involved. I must say, this is primarily a matter for the police, because there are a great many offences or reports of crime that do not reach the CPS because they are dealt with by way of an out-of-court disposal. Any case that the police refer to us for a charging decision is going to be something—. There's a document called the director's guidance on charging, which is issued by the director of public prosecutions, which sets out offences the police may charge and offences the CPS may charge. Offences that the police refer to us for a charging decision will generally be offences where they feel that there should be a prosecution rather than an out-of-court disposal. There may be cases where",
     "acceptable_answers": [
       "Barry Hughes introduced their cooperated organizations the National Police Chiefs' Council and their work on the out-of-court disposals. Then, Hughes and Vikki Howells talked about the possibility of creating a body of out-of-court disposals specific to the Bill. Lastly, there was a short discussion about the duty around awareness raising."
@@ -523,6 +529,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 6,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -594,11 +601,11 @@
     "question": "How did the National Police Chiefs' Council help in out-of-court disposals?",
     "expected_answer": "The National Police Chiefs' Council was responsible for developing the police approach to out-of-court disposals and simplifying the range of out-of-court disposals.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-7",
     "evidence": "Lynne Neagle AM: Thank you. Vikki.\nVikki Howells AM: Thank you. I've got one further series of questions around out-of-court disposals, which you've already mentioned briefly. In your written evidence, you say there's ongoing work exploring diversion rather than prosecution in respect of this Bill. Firstly, could you tell us a bit more about the work that is being done to explore this as an option?",
     "acceptable_answers": [
       "The National Police Chiefs' Council was responsible for developing the police approach to out-of-court disposals and simplifying the range of out-of-court disposals."
@@ -607,6 +614,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 7,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -678,11 +686,11 @@
     "question": "What did Barry Hughes think about the infrastructure of out-of-court disposals?",
     "expected_answer": "Barry Hughes thought that the infrastructure can be built for a range of out-of-court disposals. It might be built by the Welsh Government, the police, and crime commissioners.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-8",
     "evidence": "Barry Hughes: We've been working with the National Police Chiefs' Council. Their lead is deputy chief constable Sara Glen. She is responsible for developing the police approach to out-of-court disposals and simplifying the range of out-of-court disposals. There is quite a range, and life would be simpler and clearer to have fewer types of disposal with more clarity about what each one of them involved. I must say, this is primarily a matter for the police, because there are a great many offences or reports of crime that do not reach the CPS because they are dealt with by way of an out-of-court disposal. Any case that the police refer to us for a charging decision is going to be something—. There's a document called the director's guidance on charging, which is issued by the director of public prosecutions, which sets out offences the police may charge and offences the CPS may charge. Offences that the police refer to us for a charging decision will generally be offences where they feel that there should be a prosecution rather than an out-of-court disposal. There may be cases where it's genuinely very difficult to assess what's the best approach, in which case we will have a conversation with them, a meaningful conversation, about what's the best way to approach that particular case. There will also be cases, and we see these not that rarely, where the police will bring a case to us for a prosecution on the basis that satisfies the evidential stage and satisfies the public in",
     "acceptable_answers": [
       "Barry Hughes thought that the infrastructure can be built for a range of out-of-court disposals. It might be built by the Welsh Government, the police, and crime commissioners."
@@ -691,6 +699,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 8,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -762,11 +771,11 @@
     "question": "Summarize the discussion about unintended consequences.",
     "expected_answer": "Barry Hughes explained a number of unintended consequences questioned. The first one was about the isolated incidences in Wales, and the second came to the targets in terms of performance measure. The following concerns included malicious reporting, the European convention on human rights, low numbers of prosecutions, and a shortage of registered intermediaries.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-9",
     "evidence": "Barry Hughes: It's straightforward: if someone comes to this country and commits an offence here—by this country, I'd say England or Wales; I'd treat them as one for these purposes—if someone comes from abroad and commits an offence that isn't an offence in their country, but is an offence here, then I'm afraid that ignorance of the law is no defence. So, raising awareness is important, and I saw, and I was pleased to see, that the media publicity surrounding this proposed legislation, which is now going through, reached as far afield as New York and had widespread media coverage across England and Wales, and I think the Government would be well placed here to take advantage of that willingness of the media to explore something, which is potentially divisive, and I think you've probably seen some of that. Anything like that is a good story, and a good story gets out there, which means you're more likely to make people aware of it.\nLynne Neagle AM: Okay, thank you. We've got some questions now on the unintended consequences from Siân Gwenllian.\nSian Gwenllian AM: Yes, we've discussed some of these already, but, for example, under the new law, or the proposed law, would one unintended consequence be that, if someone living in Wales who can't use the reasonable punishment defence—would their life prospects be different compared to those people in England, who will be able to use that defence? I think you've mentioned that in your written evidence.\nBarry Hughes: Yes. Okay. A simp",
     "acceptable_answers": [
       "Barry Hughes explained a number of unintended consequences questioned. The first one was about the isolated incidences in Wales, and the second came to the targets in terms of performance measure. The following concerns included malicious reporting, the European convention on human rights, low numbers of prosecutions, and a shortage of registered intermediaries."
@@ -775,6 +784,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 9,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -846,11 +856,11 @@
     "question": "What did Barry Hughes think about the targets regarding performance measure?",
     "expected_answer": "Barry Hughes stated that they did not have targets and only prosecuted with reasonable prospects. As for the police, there were no targets for the police anymore, except for some individuals.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-10",
     "evidence": "Barry Hughes: Yes, truly, I believe, an isolated incident. I've said before that I would be very surprised if we even had referrals that reached double figures on these cases. They're likely to be very limited. When the CPS was asked to conduct a survey across all of England and Wales—this was the review in 2007—it spanned just over a two-year period, and there were 12 cases that were brought up at that stage. Now, I have to say, I don't think that's entirely reliable, but it is indicative. We had a Freedom of Information Act request at one stage, which threw up something like three cases in a year. So, if you think about that as being all of England and Wales—and we make up about 5 per cent of the volume of criminal prosecutions nationally—you can see why I might say the numbers are likely to be small, for the reasons we've explored about getting past the evidential stage into the public interest.\nSian Gwenllian AM: Thank you for that. In terms of thinking about another kind of unintended consequence, in terms of managing performance and all of the targets that the police need to reach, are we perhaps going to see some people going through the criminal justice system in an inappropriate way and contrary to the interests of the child, because we need to reach some target in terms of performance measures?\nBarry Hughes: I have to say I think that extremely unlikely. In the CPS, we don't have targets for securing convictions or not. Clearly, we prosecute if we think that there's",
     "acceptable_answers": [
       "Barry Hughes stated that they did not have targets and only prosecuted with reasonable prospects. As for the police, there were no targets for the police anymore, except for some individuals."
@@ -859,6 +869,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 10,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -927,22 +938,23 @@
     "id": "general_business-012",
     "domain": "general_business",
     "source_dataset": "QMSum",
-    "question": "What did Karen Cornish think about a shortage of registered intermediaries?",
-    "expected_answer": "Karen Cornish thought it was a potential barrier but not a substantial barrier. The Ministry of Justice had taken action to deal with it and there had had a number of people in the positions. However, it was true that the work required larger recruitment.",
+    "question": "What did Barry Hughes think about a shortage of registered intermediaries?",
+    "expected_answer": "Barry Hughes thought it was a potential barrier but not a substantial barrier. The Ministry of Justice had taken action to deal with it and there had had a number of people in the positions. However, it was true that the work required larger recruitment.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-specific",
+    "source_id": "qmsum-test-0-specific-11",
     "evidence": "Barry Hughes: There is a huge body of legislation out there that outlaws certain offences, and I think probably about—. There are over—. From memory—please never hold me to this—but, from memory, there are something like 10,000 criminal offences; we probably prosecute 5 per cent of those in any given year. There are some offences on the statute—. I've been prosecuting for 32 years now; there are some offences that I've never come near and probably never will. But, nonetheless, the fact those offences exist sets out in terms what is acceptable and what is not acceptable. So, we have various defences to do with Acts. I remember seeing some about Antarctic stations and offences that might be committed there. Well, they're not something that we do, but it sets out what's tolerant—what's tolerable, sorry, and what isn't. So, the fact that we might not have many prosecutions is, for me, not a reason not to say that we shouldn't signify that certain behaviour is or is not acceptable. Clearly, we don't wish to criminalise everything—that would be a nonsense—or to attempt to set the boundaries by almost micromanaging what individuals do and don't do. The criminal law provides a general framework within which to operate, which most people tend to understand. So, awareness is important and it comes back to that point.\nJanet Finch-Saunders AM: Thank you. And then the explanatory memorandum says there is a shortage of registered intermediaries who assist child witnesses during police inte",
     "acceptable_answers": [
-      "Karen Cornish thought it was a potential barrier but not a substantial barrier. The Ministry of Justice had taken action to deal with it and there had had a number of people in the positions. However, it was true that the work required larger recruitment."
+      "Barry Hughes thought it was a potential barrier but not a substantial barrier. The Ministry of Justice had taken action to deal with it and there had had a number of people in the positions. However, it was true that the work required larger recruitment."
     ],
     "metadata": {
       "split": "test",
       "meeting_index": 0,
       "query_type": "specific",
+      "query_index": 11,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -1014,11 +1026,11 @@
     "question": "Summarize the discussion about evaluation criteria of remote control.",
     "expected_answer": "The group thought the remote control should be fancy, innovative, easy to use, easy to find and spongy and evaluated the prototype with these criteria. Although they had brilliant ideas and designed a best remote control within their capacity, they just designed a product of high quality but low acceptance.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_001.txt"
     ],
-    "source_id": "qmsum-test-1-specific",
+    "source_id": "qmsum-test-1-specific-0",
     "evidence": "Industrial Designer: {vocalsound}\nProject Manager: The basic {disfmarker} okay . Okay . Um you thought of some evaluation crit criteria ?\nMarketing: Yes .\nProject Manager: Okay .\nMarketing: Uh my name is not name\nProject Manager: {vocalsound} You are nameless . {vocalsound}\nIndustrial Designer: {vocalsound}\nMarketing: but {disfmarker}\nUser Interface: {vocalsound}\nMarketing: Uh well , I used the {gap} {disfmarker} the uh {gap} documents . And these uh were the most important criteria .\nIndustrial Designer: {vocalsound} Is it spongy ? {vocalsound}\nMarketing: It should be . {gap} {disfmarker} {vocalsound} yeah ,\nProject Manager: {vocalsound}\nUser Interface: {vocalsound}\nMarketing: that's uh how the fashion guys uh state it . Fancy look and feel . So {disfmarker}\nUser Interface: So just walk through it step by step . I mean , is it fancy , everything {disfmarker} I believe uh I believe it's fancy . {vocalsound}\nMarketing: Uh well appar\nIndustrial Designer: I believe it's fancy too .\nMarketing: Yeah , but apparently uh we shouldn't evaluate yet .\nProject Manager: No .\nUser Interface: Oh , sorry .\nMarketing: So {disfmarker}\nProject Manager: Okay , so\nIndustrial Designer: Okay .\nProject Manager: this {disfmarker} these are the cr uh the criteria .\nMarketing: Yeah , I think these are the most important criteria .\nProject Manager: Okay , well {disfmarker}\nMarketing: So uh\nProject Manager: the then we'll switch to my presentation . Um {disfmarker}\nProject Manager: Well {disfmarker}\nInd",
     "acceptable_answers": [
       "The group thought the remote control should be fancy, innovative, easy to use, easy to find and spongy and evaluated the prototype with these criteria. Although they had brilliant ideas and designed a best remote control within their capacity, they just designed a product of high quality but low acceptance."
@@ -1027,6 +1039,7 @@
       "split": "test",
       "meeting_index": 1,
       "query_type": "specific",
+      "query_index": 0,
       "topics": [
         {
           "topic": "Introduction of a prototype",
@@ -1089,14 +1102,14 @@
     "id": "general_business-014",
     "domain": "general_business",
     "source_dataset": "QMSum",
-    "question": "Summarize the whole meeting.",
+    "question": "Summarize the whole meeting. (meeting topics: Efficacy of the law, Divergence between the law in England and Wales)",
     "expected_answer": "This meeting was the eleventh evidence session on the Children Abolition of Defense of Reasonable Publishment Wales Bill. Barry Hughes was there to answer questions related to the Bill. Six main topics that had been discussed or explained. The first one was how the Bill protected the children in terms of prosecutions. The second part explained the divergence between regions and the Bill's implication on England. The third part explained how the law was implemented, and the fourth talked about prosecutions and potential alternatives. Barry Hughes then further explained our-of-court disposals and responded to a specific infrastructure for these cases. In the last part, the meeting turned to discuss a number of unintended consequences related to the Bill.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_000.txt"
     ],
-    "source_id": "qmsum-test-0-general",
+    "source_id": "qmsum-test-0-general-0",
     "evidence": "Answer is supported by the meeting transcript.",
     "acceptable_answers": [
       "This meeting was the eleventh evidence session on the Children Abolition of Defense of Reasonable Publishment Wales Bill. Barry Hughes was there to answer questions related to the Bill. Six main topics that had been discussed or explained. The first one was how the Bill protected the children in terms of prosecutions. The second part explained the divergence between regions and the Bill's implication on England. The third part explained how the law was implemented, and the fourth talked about prosecutions and potential alternatives. Barry Hughes then further explained our-of-court disposals and responded to a specific infrastructure for these cases. In the last part, the meeting turned to discuss a number of unintended consequences related to the Bill."
@@ -1105,6 +1118,7 @@
       "split": "test",
       "meeting_index": 0,
       "query_type": "general",
+      "query_index": 0,
       "topics": [
         {
           "topic": "Efficacy of the law",
@@ -1161,21 +1175,22 @@
           ]
         }
       ],
-      "relevant_text_span": null
+      "relevant_text_span": null,
+      "meeting_description": "Efficacy of the law, Divergence between the law in England and Wales"
     }
   },
   {
     "id": "general_business-015",
     "domain": "general_business",
     "source_dataset": "QMSum",
-    "question": "Summarize the whole meeting.",
+    "question": "Summarize the whole meeting. (meeting topics: Introduction of a prototype, Evaluation criteria of remote control)",
     "expected_answer": "This is the fourth meeting of the design group. The group firstly introduced a prototype which contained the characteristics determined at the last meeting. Then Project Manager pointed out that since the production costs were over budget, they should reduce costs by leaving out solar cells, not using voice recognition and changing the button material into plastics. Then the group went through the evaluation criteria of the product. They thought the remote control should be fancy, innovative, easy to use, easy to find and spongy and evaluated the prototype with these criteria. When evaluating the project, the group considered that it was tempered by the choice of components and the price. Eventually, the group decided to redesign the product.",
     "answerable": true,
-    "scoring": "contains",
+    "scoring": "semantic",
     "source_docs": [
       "docs/qmsum_test_001.txt"
     ],
-    "source_id": "qmsum-test-1-general",
+    "source_id": "qmsum-test-1-general-0",
     "evidence": "Answer is supported by the meeting transcript.",
     "acceptable_answers": [
       "This is the fourth meeting of the design group. The group firstly introduced a prototype which contained the characteristics determined at the last meeting. Then Project Manager pointed out that since the production costs were over budget, they should reduce costs by leaving out solar cells, not using voice recognition and changing the button material into plastics. Then the group went through the evaluation criteria of the product. They thought the remote control should be fancy, innovative, easy to use, easy to find and spongy and evaluated the prototype with these criteria. When evaluating the project, the group considered that it was tempered by the choice of components and the price. Eventually, the group decided to redesign the product."
@@ -1184,6 +1199,7 @@
       "split": "test",
       "meeting_index": 1,
       "query_type": "general",
+      "query_index": 0,
       "topics": [
         {
           "topic": "Introduction of a prototype",
@@ -1230,7 +1246,8 @@
           ]
         }
       ],
-      "relevant_text_span": null
+      "relevant_text_span": null,
+      "meeting_description": "Introduction of a prototype, Evaluation criteria of remote control"
     }
   },
   {
