@@ -56,12 +56,11 @@ class ContextManager:
 
     def _budget(self, n_ctx: int) -> ContextBudget:
         n_ctx = max(2048, int(n_ctx or 8192))
-        zone_a = int(n_ctx * 0.05)
-        zone_b = int(n_ctx * 0.15)
-        zone_c = int(n_ctx * 0.22)
-        zone_d = int(n_ctx * 0.53)
-        # reserve a small generation/headroom buffer by shrinking D a bit
-        zone_d = max(512, zone_d - int(n_ctx * 0.05))
+        # Keep the pinned system/citation rules intact even on small contexts.
+        zone_a = min(max(384, int(n_ctx * 0.06)), 1200, max(256, int(n_ctx * 0.25)))
+        zone_b = max(256, int(n_ctx * 0.15))
+        zone_c = max(384, int(n_ctx * 0.22))
+        zone_d = max(512, n_ctx - zone_a - zone_b - zone_c - int(n_ctx * 0.10))
         return ContextBudget(n_ctx=n_ctx, zone_a_tokens=zone_a, zone_b_tokens=zone_b, zone_c_tokens=zone_c, zone_d_tokens=zone_d)
 
     def _trim_to_tokens(self, text: str, max_tokens: int) -> str:
@@ -75,7 +74,7 @@ class ContextManager:
         keep = max(0, max_chars - len(suffix))
         return text[:keep].rstrip() + suffix
 
-    def _format_evidence(self, hits: list[Any], max_tokens: int) -> tuple[str, bool]:
+    def _format_evidence(self, hits: list[Any], max_tokens: int, *, query: str = "") -> tuple[str, bool]:
         if not hits:
             return "", False
         parts: list[str] = []
@@ -97,19 +96,18 @@ class ContextManager:
                 parts.append(block)
                 used += bt
                 continue
-            # Map-reduce overflow handler: keep a compact extract for remaining hits.
+            # Overflow handler: compact this hit and the remaining hits without duplicating them.
             overflow = True
             remaining = max_tokens - used
             if remaining > 120:
-                compact = self._compact_hit(h, remaining)
+                compact = self._compact_hit(h, remaining, query=query)
                 if compact:
                     parts.append(compact)
                     used += estimate_tokens(compact)
-            # Add compact summaries for rest (if room) instead of raw full chunks.
-            for j, hh in enumerate(hits[i-1:], start=i):
+            for hh in hits[i:]:
                 if used >= max_tokens - 60:
                     break
-                compact = self._compact_hit(hh, min(160, max_tokens - used))
+                compact = self._compact_hit(hh, min(160, max_tokens - used), query=query)
                 if not compact:
                     continue
                 parts.append(compact)
@@ -117,13 +115,46 @@ class ContextManager:
             break
         return "\n".join(parts).strip(), overflow
 
-    def _compact_hit(self, hit: Any, max_tokens: int) -> str:
+    @staticmethod
+    def _sentence_parts(text: str) -> list[str]:
+        return [part.strip() for part in re.split(r"(?<=[.!?])\s+|\s*;\s+", text) if part.strip()]
+
+    def _compact_hit(self, hit: Any, max_tokens: int, *, query: str = "") -> str:
         txt = re.sub(r"\s+", " ", str(getattr(hit, "text", "") or "")).strip()
-        # deterministic "map" reduction: first sentence/fragment + key metadata
-        snippet = txt[: max_tokens * 4].strip()
-        if len(txt) > len(snippet):
+        if not txt:
+            return ""
+        meta = (
+            f"[compact] file_id={getattr(hit,'file_id',None)} page={getattr(hit,'page_number',None)} "
+            f"chunk_id={getattr(hit,'chunk_id','')} section={getattr(hit,'section_header','')}"
+        )
+        text_budget_chars = max(80, (max(1, max_tokens) - 35) * 4)
+        if len(txt) <= text_budget_chars:
+            return meta + "\n" + txt
+        parts = self._sentence_parts(txt)
+        if len(parts) <= 1:
+            return meta + "\n" + txt[:text_budget_chars].rstrip() + "..."
+        q_tokens = {tok for tok in re.findall(r"[a-z0-9]+", query.lower()) if len(tok) > 2}
+        if not q_tokens:
+            q_tokens = {tok for tok in re.findall(r"[a-z0-9]+", txt.lower()) if len(tok) > 4}
+        scored: list[tuple[int, int]] = []
+        for idx, part in enumerate(parts):
+            tokens = set(re.findall(r"[a-z0-9]+", part.lower()))
+            scored.append((-len(tokens & q_tokens), idx))
+        picked: list[int] = []
+        used_chars = 0
+        for _overlap, idx in sorted(scored):
+            part_len = len(parts[idx]) + 1
+            if picked and used_chars + part_len > text_budget_chars:
+                continue
+            picked.append(idx)
+            used_chars += part_len
+            if used_chars >= text_budget_chars:
+                break
+        snippet = " ".join(parts[idx] for idx in sorted(picked))
+        if len(snippet) > text_budget_chars:
+            snippet = snippet[:text_budget_chars].rstrip()
+        if len(picked) < len(parts):
             snippet = snippet.rstrip() + "..."
-        meta = f"[compact] file_id={getattr(hit,'file_id',None)} page={getattr(hit,'page_number',None)} chunk_id={getattr(hit,'chunk_id','')} section={getattr(hit,'section_header','')}"
         return meta + "\n" + snippet
 
     def ensure_session(self, session_id: int | None, *, domain_profile: str) -> int:
@@ -135,12 +166,10 @@ class ContextManager:
             conn.close()
 
     async def maybe_update_summary(self, conn, *, session_id: int, messages: list[dict[str, Any]], force: bool = False) -> tuple[str, bool]:
-        # Trigger when history exceeds 6 turns or 30% of context (approximated by message count/tokens here).
-        total_turns = len([m for m in messages if m.get("role") in ("user", "assistant")])
-        total_tokens = sum(estimate_tokens(_msg_text(m)) for m in messages)
-        threshold_turns = total_turns > 6
-        threshold_tokens = total_tokens > 0 and (total_tokens >= 600)  # conservative local trigger; exact n_ctx checked in build()
-        if not (force or threshold_turns or threshold_tokens):
+        # Trigger after more than 6 user/assistant turns (12 messages) or when build() flags 30% context pressure.
+        message_count = len([m for m in messages if m.get("role") in ("user", "assistant")])
+        threshold_turns = message_count > 12
+        if not (force or threshold_turns):
             existing = get_chat_session_summary(conn, session_id)
             return (existing.get("summary_text", "") if existing else ""), False
 
@@ -255,7 +284,7 @@ class ContextManager:
             pruned = max(0, len(history) - len(kept))
 
             # Zone D (ephemeral evidence for active turn only)
-            evidence_text, overflow = self._format_evidence(evidence_hits or [], budget.zone_d_tokens)
+            evidence_text, overflow = self._format_evidence(evidence_hits or [], budget.zone_d_tokens, query=user_message)
             zone_d = evidence_text
 
             messages: list[dict[str, str]] = [{"role": "system", "content": zone_a}]

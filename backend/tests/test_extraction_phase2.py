@@ -169,8 +169,8 @@ def test_embedding_provider_defaults_to_hash_and_falls_back_when_model_missing(t
     from backend.ingestion import embeddings
     from backend.ingestion.indexer import LocalEmbedder
 
-    monkeypatch.delenv("BRIEFCASE_EMBEDDING_BACKEND", raising=False)
     monkeypatch.delenv("BRIEFCASE_EMBEDDING_MODEL", raising=False)
+    monkeypatch.setenv("BRIEFCASE_EMBEDDING_BACKEND", "hash")
     assert embeddings.current_embedding_version() == "hash:v3"
     assert isinstance(embeddings.resolve_embedder(), LocalEmbedder)
 

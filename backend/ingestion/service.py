@@ -369,6 +369,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             blocks=blocks,
             embedder=effective_embedder,
             embed=chunk_batcher is None,
+            effective_date=modified_at[:10],
         )
         if chunk_batcher is not None:
             chunk_batcher.stage_drafts(drafts)

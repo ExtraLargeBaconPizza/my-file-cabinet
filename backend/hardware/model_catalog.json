@@ -1,7 +1,7 @@
 ﻿{
   "models": {
     "tier1": {
-      "embedding_backend": "hash",
+      "embedding_backend": "llama",
       "llm": [{"name":"Qwen3-4B-Q4_K_M","filename":"Qwen3-4B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-4B-GGUF","size_bytes":2500000000,"quant":"Q4_K_M","ctx_default":8192}],
       "embedding": [{"name":"Qwen3-Embedding-0.6B","filename":"Qwen3-Embedding-0.6B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-0.6B-GGUF","size_bytes":650000000,"quant":"Q8_0","cpu_only":true}],
       "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L-6-v2.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":90000000,"cpu_only":true}]

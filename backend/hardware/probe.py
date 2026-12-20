@@ -311,18 +311,14 @@ def _resolve_local_model_path(filename: str, extra_dirs: list[Path] | None = Non
 
 
 def embedding_backend_for_tier(tier: str | None) -> str:
-    """Tie the quality embedding pipeline to the hardware evaluation tier.
+    """Use the bundled local semantic embedder for every known hardware tier.
 
-    Low-end devices keep the zero-download CPU hashed embedder. Medium devices
-    use Qwen3-Embedding-0.6B and high-end devices use Qwen3-Embedding-4B (both
-    resolved from the tier catalog).
+    Tier 1 runs Qwen3-Embedding-0.6B on CPU; higher tiers follow the catalog
+    placement. The hashed embedder is only an explicit fast-mode/degraded
+    fallback, not the default for balanced indexing.
     """
     value = str(tier or "").strip().lower()
-    if value in {"tier1", "low", "low_end"}:
-        return "hash"
-    if value in {"tier2", "medium", "mid"}:
-        return "llama"
-    if value in {"tier3", "high", "high_end"}:
+    if value in {"tier1", "low", "low_end", "tier2", "medium", "mid", "tier3", "high", "high_end"}:
         return "llama"
     return "hash"
 

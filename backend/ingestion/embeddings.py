@@ -62,6 +62,7 @@ class GpuEmbeddingService:
         if explicit_llama:
             return "Qwen3-Embedding-0.6B-Q8_0.gguf"
         return {
+            "tier1": "Qwen3-Embedding-0.6B-Q8_0.gguf",
             "tier2": "Qwen3-Embedding-0.6B-Q8_0.gguf",
             "tier3": "Qwen3-Embedding-4B-Q8_0.gguf",
         }.get(tier)
@@ -277,10 +278,17 @@ def embedding_status() -> dict[str, Any]:
             expected_model = str((selection.get("embedding") or {}).get("filename") or "") or None
     except Exception:
         pass
+    degraded = selected == "llama" and not available
     return {
         "selected_backend": selected,
         "available": available,
         "effective_backend": "llama" if available else "hash",
+        "degraded": degraded,
+        "warning": (
+            "Semantic embeddings are selected but the local embedding model is unavailable; using the hash fallback."
+            if degraded
+            else None
+        ),
         "version": current_embedding_version(),
         "model": str(model) if model else None,
         "model_name": model.name if model else None,

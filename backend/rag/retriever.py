@@ -224,18 +224,52 @@ class HybridRetriever:
             if needle not in ftags and needle not in fpath:
                 return False
         start, end = parse_date_range(filters.get("date_range"))
-        eff = str(row.get("effective_date") or "")
-        if start and eff and eff < start:
-            return False
-        if end and eff and eff > end:
-            return False
+        if start or end:
+            eff = str(row.get("effective_date") or "")
+            if not eff:
+                return False
+            if start and eff < start:
+                return False
+            if end and eff > end:
+                return False
         return True
 
-    def _vector_search(self, query: str, limit: int) -> list[dict[str, Any]]:
+    @staticmethod
+    def _sql_literal(value: str) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    def _filter_where(self, filters: dict[str, Any] | None) -> str:
+        """Build a best-effort LanceDB predicate so filters run before top-k."""
+        if not filters:
+            return ""
+        clauses: list[str] = []
+        ft = filters.get("file_type")
+        if ft:
+            normalized = str(ft).strip().lower().lstrip(".")
+            if normalized:
+                clauses.append(f"file_type = {self._sql_literal(normalized)}")
+        folder = filters.get("folder")
+        if folder:
+            needle = self._sql_literal(f"%{str(folder).strip().lower()}%")
+            clauses.append(f"(lower(folder_tag) LIKE {needle} OR lower(file_path) LIKE {needle})")
+        start, end = parse_date_range(filters.get("date_range"))
+        if start or end:
+            date_clauses = ["effective_date IS NOT NULL", "effective_date <> ''"]
+            if start:
+                date_clauses.append(f"effective_date >= {self._sql_literal(start)}")
+            if end:
+                date_clauses.append(f"effective_date <= {self._sql_literal(end)}")
+            clauses.append("(" + " AND ".join(date_clauses) + ")")
+        return " AND ".join(clauses)
+
+    def _vector_search(self, query: str, limit: int, where: str = "") -> list[dict[str, Any]]:
         table = open_chunks_table(self.lancedb_dir) if self.lancedb_dir else open_chunks_table()
         qvec = self.embedder.embed_texts([query])[0]
         try:
-            rows = table.search(qvec).limit(limit).to_list()
+            search = table.search(qvec)
+            if where:
+                search = search.where(where)
+            rows = search.limit(limit).to_list()
             return rows
         except Exception:
             # Fallback: manual cosine over all rows (small local datasets/tests)
@@ -255,10 +289,13 @@ class HybridRetriever:
             scored.sort(key=lambda x: x.get("_distance", 999))
             return scored[:limit]
 
-    def _fts_search(self, query: str, limit: int) -> list[dict[str, Any]]:
+    def _fts_search(self, query: str, limit: int, where: str = "") -> list[dict[str, Any]]:
         table = open_chunks_table(self.lancedb_dir) if self.lancedb_dir else open_chunks_table()
         try:
-            rows = table.search(query, query_type="fts").limit(limit).to_list()
+            search = table.search(query, query_type="fts")
+            if where:
+                search = search.where(where)
+            rows = search.limit(limit).to_list()
             return rows
         except Exception:
             # fallback lexical scoring
@@ -368,11 +405,100 @@ class HybridRetriever:
             "threshold": threshold,
         }
 
+    @staticmethod
+    def _mmr_select(candidates: list[dict[str, Any]], top_k: int, *, lambda_: float = 0.85) -> list[dict[str, Any]]:
+        if len(candidates) <= top_k:
+            return list(candidates)
+        max_rel = max((float(c.get("rerank_score", 0.0) or 0.0) for c in candidates), default=0.0) or 1.0
+        remaining = list(candidates)
+        selected: list[dict[str, Any]] = []
+        selected_tokens: list[set[str]] = []
+        while remaining and len(selected) < top_k:
+            best_idx = 0
+            best_value = -1e9
+            for idx, cand in enumerate(remaining):
+                rel = float(cand.get("rerank_score", 0.0) or 0.0) / max_rel
+                if selected_tokens:
+                    toks = _tokenize(str(cand.get("text", ""))[:2000])
+                    similarity = max((len(toks & prev) / max(1, len(toks | prev)) for prev in selected_tokens), default=0.0)
+                else:
+                    similarity = 0.0
+                value = lambda_ * rel - (1.0 - lambda_) * similarity
+                if value > best_value:
+                    best_value = value
+                    best_idx = idx
+            picked = remaining.pop(best_idx)
+            selected.append(picked)
+            selected_tokens.append(_tokenize(str(picked.get("text", ""))[:2000]))
+        return selected
+
+    @staticmethod
+    def _chunk_ordinal(row: dict[str, Any]) -> int | None:
+        parts = str(row.get("chunk_id") or "").split(":")
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1])
+        return None
+
+    def _expand_neighbors(self, top: list[dict[str, Any]], *, extra_limit: int = 4) -> list[dict[str, Any]]:
+        """Append adjacent chunks for the top few files so context survives splits."""
+        if not top or extra_limit <= 0:
+            return top
+        seed_paths: list[str] = []
+        for row in top[:4]:
+            path = str(row.get("file_path") or "")
+            if path and path not in seed_paths:
+                seed_paths.append(path)
+        if not seed_paths:
+            return top
+        try:
+            rows = self.fetch_document_rows(seed_paths, limit_per_path=500)
+        except Exception:
+            return top
+        by_path: dict[str, dict[int, dict[str, Any]]] = {}
+        for row in rows:
+            ordinal = self._chunk_ordinal(row)
+            if ordinal is None:
+                continue
+            by_path.setdefault(str(row.get("file_path") or ""), {})[ordinal] = row
+        seen_ids = {str(c.get("chunk_id") or "") for c in top}
+        expanded = list(top)
+        added = 0
+        for row in top:
+            if added >= extra_limit:
+                break
+            ordinal = self._chunk_ordinal(row)
+            if ordinal is None:
+                continue
+            siblings = by_path.get(str(row.get("file_path") or ""), {})
+            for neighbor_ordinal in (ordinal - 1, ordinal + 1):
+                if added >= extra_limit:
+                    break
+                neighbor = siblings.get(neighbor_ordinal)
+                if not neighbor:
+                    continue
+                cid = str(neighbor.get("chunk_id") or "")
+                if not cid or cid in seen_ids:
+                    continue
+                seen_ids.add(cid)
+                base_score = float(row.get("rerank_score", 0.0) or 0.0)
+                neighbor = {
+                    **neighbor,
+                    "rerank_score": base_score * (0.65 if neighbor_ordinal < ordinal else 0.6),
+                    "score": float(neighbor.get("score", 0.0) or 0.0),
+                    "vector_score": 0.0,
+                    "bm25_score": 0.0,
+                    "source": "neighbor",
+                }
+                expanded.append(neighbor)
+                added += 1
+        return expanded
+
     def retrieve(self, query: str, *, filters: dict[str, Any] | None = None, preset: DomainPreset | None = None, top_k: int = 8, candidate_k: int = 35) -> dict[str, Any]:
         filters = filters or {}
         preset_weights = (preset.vector_weight, preset.bm25_weight) if preset else (0.5, 0.5)
-        v_rows = self._vector_search(query, candidate_k)
-        b_rows = self._fts_search(query, candidate_k)
+        where = self._filter_where(filters)
+        v_rows = self._vector_search(query, candidate_k, where=where)
+        b_rows = self._fts_search(query, candidate_k, where=where)
         # normalize/filter and RRF fuse
         fused: dict[str, dict[str, Any]] = {}
         def add_rows(rows: list[dict[str, Any]], kind: str):
@@ -392,10 +518,12 @@ class HybridRetriever:
         add_rows(b_rows, "bm25")
 
         boosts = self._entity_boost_ids(query)
+        max_base_score = max((float(entry.get("score", 0.0) or 0.0) for entry in fused.values()), default=0.0)
         for cid, entry in fused.items():
             if cid in boosts:
-                entry["score"] += boosts[cid]
-                entry["entity_boost"] = boosts[cid]
+                delta = max_base_score * min(0.25, 0.05 * float(boosts[cid]))
+                entry["score"] = float(entry.get("score", 0.0) or 0.0) + delta
+                entry["entity_boost"] = delta
 
         candidates = list(fused.values())
         candidates.sort(key=lambda x: x.get("score", 0.0), reverse=True)
@@ -409,9 +537,11 @@ class HybridRetriever:
         for c, s in zip(candidates, rerank_scores):
             c["rerank_score"] = float(s)
         candidates.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
-        top = candidates[:top_k]
         threshold = preset.refusal_threshold if preset else 0.18
-        best = top[0]["rerank_score"] if top else 0.0
+        best = float(candidates[0]["rerank_score"]) if candidates else 0.0
         refused = best < threshold
+        top = self._mmr_select(candidates, max(1, top_k))
+        if not refused:
+            top = self._expand_neighbors(top, extra_limit=4)
         chunks = self._rows_to_chunks(top)
-        return {"chunks": chunks, "refused": refused, "best_rerank_score": best, "threshold": threshold}
+        return {"chunks": chunks, "refused": refused, "best_rerank_score": best, "threshold": threshold, "filter_pushdown": bool(where)}

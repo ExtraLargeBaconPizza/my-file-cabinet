@@ -65,3 +65,23 @@ def test_context_manager_prunes_old_history_and_keeps_recent(tmp_path):
         assert "c2" in (last["citations_json"] or "")
     finally:
         conn.close()
+
+
+def test_evidence_compaction_does_not_duplicate_overflow_chunk():
+    cm = ContextManager(llm=None)
+    hits = [
+        _Hit(
+            file_id=1,
+            page_number=1,
+            chunk_id=f"c{i}",
+            file_path="C:/docs/a.pdf",
+            section_header="Sec",
+            text=("Term " + str(i) + " applies to the agreement. " * 40),
+        )
+        for i in range(5)
+    ]
+    text, overflow = cm._format_evidence(hits, 260, query="term 1 agreement")
+    assert overflow is True
+    for i in range(5):
+        assert text.count(f"chunk_id=c{i}") <= 1
+    assert "c0" in text

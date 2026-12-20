@@ -507,6 +507,55 @@ class RAGService:
         self.context_manager.persist_turn(session_id=sid, user_message=message, assistant_message=answer, citations=[])
         yield _sse("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
 
+    async def _rewrite_followup_query(self, message: str, session_id: int | None, cancel_check: Callable[[], bool]) -> str:
+        """Resolve conversational follow-ups into a standalone retrieval query."""
+        original = str(message or "").strip()
+        if not original or session_id is None or not getattr(self.llm, "enabled", False):
+            return original
+        try:
+            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+            try:
+                rows = list_chat_messages(conn, int(session_id), limit=8)
+            finally:
+                conn.close()
+        except Exception:
+            return original
+        if not rows:
+            return original
+        history_lines = []
+        for row in rows[-6:]:
+            role = str(row.get("role") or "user")
+            content = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()[:700]
+            if content:
+                history_lines.append(f"{role}: {content}")
+        if not history_lines:
+            return original
+        transcript = "\n".join(history_lines)
+        system = (
+            "Rewrite the latest user question into one standalone search query for retrieving evidence from local documents. "
+            "Resolve pronouns and references using the conversation history. Preserve names, dates, numbers, identifiers, and quoted text. "
+            "If the question is already standalone, return it unchanged. Return only the query text—no quotes, bullets, or explanation."
+        )
+        user = f"Conversation:\n{transcript}\n\nLatest user question:\n{original}\n\nStandalone retrieval query:"
+        try:
+            if cancel_check():
+                return original
+            resp = await self.llm.chat_completion(
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                temperature=0.0,
+                max_tokens=90,
+                enable_thinking=False,
+            )
+        except Exception:
+            return original
+        candidate = str(getattr(resp, "content", "") or "").strip()
+        candidate = candidate.splitlines()[0].strip() if candidate else ""
+        candidate = re.sub(r"^(?:standalone\s+)?(?:retrieval\s+)?query\s*:\s*", "", candidate, flags=re.IGNORECASE)
+        candidate = candidate.strip(" \"'`“”‘’")
+        if not candidate or len(candidate) > 320:
+            return original
+        return candidate
+
     def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
         cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
         hits: list[Any] = []
@@ -533,16 +582,17 @@ class RAGService:
 
     async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Searching local documents..."})
-        result = await asyncio.to_thread(self.retriever.retrieve, message, filters=filters, preset=preset, top_k=16, candidate_k=45)
+        retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
+        result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=16, candidate_k=45)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         hits = result.get("chunks", [])
-        named_paths = _named_document_paths(message, hits)
+        named_paths = _named_document_paths(retrieval_query, hits) | _named_document_paths(message, hits)
         if named_paths:
             scoped_result = await asyncio.to_thread(
                 self.retriever.retrieve_document_chunks,
-                message,
+                retrieval_query,
                 sorted(named_paths),
                 filters=filters,
                 preset=preset,
@@ -552,9 +602,9 @@ class RAGService:
                 result = scoped_result
                 hits = scoped_result["chunks"]
         hits = _scope_hits_to_named_document(message, hits)
-        ql = message.lower()
+        ql = retrieval_query.lower()
         if any(k in ql for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular")):
-            schema_hits = self._tabular_schema_hits(message, limit=6)
+            schema_hits = self._tabular_schema_hits(retrieval_query, limit=6)
             seen = {str(getattr(h, "chunk_id", "")) for h in hits}
             for sh in schema_hits:
                 if str(sh.chunk_id) not in seen:
@@ -696,7 +746,8 @@ class RAGService:
         yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
         if subqueries:
             yield _sse("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
-        result = await self.agent.run(query=message, filters=filters, preset=preset, seed_subqueries=subqueries)
+        retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
+        result = await self.agent.run(query=retrieval_query, filters=filters, preset=preset, seed_subqueries=subqueries)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return

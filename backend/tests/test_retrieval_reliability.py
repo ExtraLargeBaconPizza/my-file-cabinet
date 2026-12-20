@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+from backend.hardware import probe as probe_module
+from backend.ingestion.indexer import LocalEmbedder, chunk_parse_blocks
+from backend.rag.prompts import get_domain_preset
+from backend.rag.retriever import HybridRetriever, LocalReranker
+from backend.rag.service import RAGService
+from backend.storage.lancedb_store import init_lancedb
+from backend.storage.sqlite_store import add_chat_message, get_connection, init_sqlite
+
+
+def _row(cid: str, fid: int, path: str, text: str, vector: list[float], *, file_type: str = "pdf", effective_date: str = "") -> dict:
+    return {
+        "chunk_id": cid,
+        "file_id": fid,
+        "file_path": path,
+        "folder_tag": "docs",
+        "file_type": file_type,
+        "page_number": 1,
+        "bbox_json": "[]",
+        "section_header": "Section",
+        "effective_date": effective_date,
+        "entities_json": "[]",
+        "text": text,
+        "vector": vector,
+    }
+
+
+def _seed(lance_dir: Path, sqlite_path: Path, rows: list[dict]) -> None:
+    init_sqlite(sqlite_path)
+    db = init_lancedb(lance_dir)
+    table = db.open_table("chunks")
+    table.add(rows)
+
+
+def test_metadata_filter_is_pushed_before_top_k(tmp_path: Path):
+    embedder = LocalEmbedder(dim=1024)
+    text = "Unlawful detainer indemnity clause requires written notice."
+    query_vec = embedder.embed_texts([text])[0]
+    rows = []
+    for i in range(1, 9):
+        rows.append(_row(f"{i}:0:txt", i, f"C:/docs/note{i}.txt", text, query_vec, file_type="txt"))
+    rows.append(_row("99:0:pdf", 99, "C:/docs/contract.pdf", text, query_vec, file_type="pdf"))
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    _seed(lance_dir, sqlite_path, rows)
+    retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+        reranker=LocalReranker(),
+    )
+    res = retriever.retrieve(
+        "indemnity clause written notice",
+        filters={"file_type": "pdf"},
+        preset=get_domain_preset("legal_compliance"),
+        top_k=1,
+        candidate_k=1,
+    )
+    assert res["filter_pushdown"] is True
+    assert [c.chunk_id for c in res["chunks"]][:1] == ["99:0:pdf"]
+
+
+def test_missing_effective_date_does_not_match_date_filter(tmp_path: Path):
+    embedder = LocalEmbedder(dim=1024)
+    vec = embedder.embed_texts(["quarterly report"])[0]
+    rows = [_row("1:0:dated", 1, "C:/docs/dated.txt", "quarterly report dated", vec, file_type="txt", effective_date="2020-05-01")]
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    _seed(lance_dir, sqlite_path, rows)
+    retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+        reranker=LocalReranker(),
+    )
+    res = retriever.retrieve(
+        "quarterly report",
+        filters={"date_range": {"start": "2019-01-01", "end": "2019-12-31"}},
+        preset=get_domain_preset("accounting_finance"),
+        top_k=3,
+        candidate_k=3,
+    )
+    assert res["refused"] is True
+    assert res["chunks"] == []
+
+
+def test_neighbor_expansion_adds_adjacent_chunks(tmp_path: Path):
+    embedder = LocalEmbedder(dim=1024)
+    texts = [
+        "Preamble and parties.",
+        "The special indemnity clause requires written notice before any claim.",
+        "Signature page for the parties.",
+    ]
+    vecs = embedder.embed_texts(texts)
+    rows = [
+        _row("1:0:aaa", 1, "C:/docs/contract.txt", texts[0], vecs[0], file_type="txt"),
+        _row("1:1:bbb", 1, "C:/docs/contract.txt", texts[1], vecs[1], file_type="txt"),
+        _row("1:2:ccc", 1, "C:/docs/contract.txt", texts[2], vecs[2], file_type="txt"),
+    ]
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    _seed(lance_dir, sqlite_path, rows)
+    retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+        reranker=LocalReranker(),
+    )
+    res = retriever.retrieve(
+        "special indemnity clause requires written notice",
+        preset=get_domain_preset("legal_compliance"),
+        top_k=1,
+        candidate_k=5,
+    )
+    ids = [c.chunk_id for c in res["chunks"]]
+    assert ids[0] == "1:1:bbb"
+    assert "1:0:aaa" in ids and "1:2:ccc" in ids
+
+
+def test_chunk_ids_are_stable_and_embeddings_include_section_context():
+    class CapturingEmbedder:
+        def __init__(self):
+            self.inputs: list[list[str]] = []
+
+        def embed_texts(self, texts):
+            self.inputs.append(list(texts))
+            return [[0.0] * 4 for _ in texts]
+
+    blocks = [
+        SimpleNamespace(text="Payment is due within 30 days.", page_number=2, bbox_json="[]", section_header="Payment Terms"),
+        SimpleNamespace(text="Either party may terminate with notice.", page_number=3, bbox_json="[]", section_header="Termination"),
+    ]
+    embedder = CapturingEmbedder()
+    first, _ = chunk_parse_blocks(
+        file_id=7,
+        file_path="C:/docs/contract.pdf",
+        folder_tag="docs",
+        file_type="pdf",
+        blocks=blocks,
+        embedder=embedder,
+        effective_date="2024-03-15",
+    )
+    second, _ = chunk_parse_blocks(
+        file_id=7,
+        file_path="C:/docs/contract.pdf",
+        folder_tag="docs",
+        file_type="pdf",
+        blocks=blocks,
+        embedder=embedder,
+        effective_date="2024-03-15",
+    )
+    assert [c.chunk_id for c in first] == [c.chunk_id for c in second]
+    assert all(c.effective_date == "2024-03-15" for c in first)
+    assert all("contract.pdf > " in text for text in embedder.inputs[-1])
+    assert all(c.text in embedder.inputs[-1][i] for i, c in enumerate(first))
+
+
+class _RewriteLLM:
+    enabled = True
+
+    def __init__(self, rewritten: str = "What are the payment terms for Vendor B?"):
+        self.rewritten = rewritten
+        self.calls = 0
+
+    async def chat_completion(self, **kwargs):
+        self.calls += 1
+
+        class R:
+            content = self.rewritten
+
+        return R()
+
+
+def test_followup_query_rewrite_uses_recent_history(tmp_path: Path):
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    llm = _RewriteLLM()
+    svc = RAGService(llm=llm, sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None, domain_profile="legal_compliance")
+    conn = get_connection(db)
+    try:
+        add_chat_message(conn, session_id=sid, role="user", content="Compare Vendor A and Vendor B payment terms.")
+        add_chat_message(conn, session_id=sid, role="assistant", content="Vendor A pays in 30 days. [[cite:1:1:c1]]")
+    finally:
+        conn.close()
+    rewritten = asyncio.run(svc._rewrite_followup_query("What about the second one?", sid, lambda: False))
+    assert rewritten == llm.rewritten
+    assert llm.calls == 1
+
+
+def test_followup_query_rewrite_falls_back_when_llm_fails(tmp_path: Path):
+    class FailingLLM:
+        enabled = True
+
+        async def chat_completion(self, **kwargs):
+            raise RuntimeError("offline")
+
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    svc = RAGService(llm=FailingLLM(), sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None, domain_profile="general_business")
+    conn = get_connection(db)
+    try:
+        add_chat_message(conn, session_id=sid, role="user", content="Earlier question")
+    finally:
+        conn.close()
+    assert asyncio.run(svc._rewrite_followup_query("What about it?", sid, lambda: False)) == "What about it?"
+
+
+def test_embedding_status_reports_degraded_hash_fallback(tmp_path: Path, monkeypatch):
+    from backend.ingestion import embeddings
+
+    embeddings.shutdown_gpu_embedding_service()
+    monkeypatch.setenv("BRIEFCASE_EMBEDDING_BACKEND", "llama")
+    monkeypatch.setenv("BRIEFCASE_EMBEDDING_MODEL", str(tmp_path / "missing.gguf"))
+    monkeypatch.setattr(
+        probe_module,
+        "cached_model_selection",
+        lambda: {"tier": "tier1", "embedding_backend": "llama", "embedding": {"filename": "missing-embed.gguf"}},
+    )
+    status = embeddings.embedding_status()
+    assert status["selected_backend"] == "llama"
+    assert status["effective_backend"] == "hash"
+    assert status["degraded"] is True
+    assert "unavailable" in (status["warning"] or "")

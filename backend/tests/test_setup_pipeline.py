@@ -24,7 +24,7 @@ def _selection(tier: str, backend: str, embedding_filename: str) -> dict:
 
 
 def test_embedding_backend_policy_matches_hardware_tier():
-    assert embedding_backend_for_tier("tier1") == "hash"
+    assert embedding_backend_for_tier("tier1") == "llama"
     assert embedding_backend_for_tier("tier2") == "llama"
     assert embedding_backend_for_tier("tier3") == "llama"
 
@@ -39,13 +39,18 @@ def test_quality_mode_follows_hardware_tier(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(modes, "get_connection", lambda: sqlite_store.get_connection(db))
     modes.reset_indexing_mode_cache()
     try:
+        modes.set_indexing_mode("balanced")
+        monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier1"})
+        assert modes.mode_embedding_backend() == "llama"
         modes.set_indexing_mode("quality")
         monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier1"})
-        assert modes.mode_embedding_backend() == "hash"
+        assert modes.mode_embedding_backend() == "llama"
         monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier2"})
         assert modes.mode_embedding_backend() == "llama"
         monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier3"})
         assert modes.mode_embedding_backend() == "llama"
+        modes.set_indexing_mode("fast")
+        assert modes.mode_embedding_backend() == "hash"
     finally:
         modes.reset_indexing_mode_cache()
 
@@ -53,8 +58,8 @@ def test_quality_mode_follows_hardware_tier(tmp_path: Path, monkeypatch):
 def test_setup_plan_includes_tier_appropriate_models_and_vlm_everywhere():
     from backend.setup_components import build_setup_items
 
-    low = build_setup_items(_selection("tier1", "hash", "Qwen3-Embedding-0.6B-Q8_0.gguf"))
-    assert [item["role"] for item in low] == ["llm", "vlm", "vlm_mmproj"]
+    low = build_setup_items(_selection("tier1", "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf"))
+    assert [item["role"] for item in low] == ["llm", "embedding", "vlm", "vlm_mmproj"]
     assert all(item["filename"] != "llm.gguf" or item["role"] == "llm" for item in low)
 
     medium = build_setup_items(_selection("tier2", "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf"))

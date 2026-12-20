@@ -5,7 +5,6 @@ import json
 import re
 import threading
 import time
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -143,7 +142,19 @@ class LocalEmbedder:
         return vecs
 
 
-def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_type: str, blocks: list[Any], embedder: LocalEmbedder | None = None, embed: bool = True) -> tuple[list[ChunkDraft], list[dict[str, Any]]]:
+def chunk_embedding_text(*, file_path: str, section_header: str, text: str) -> str:
+    """Embed filename/section context with the chunk without changing citation text."""
+    name = Path(str(file_path or "")).name
+    header = str(section_header or "").strip()
+    prefix = " > ".join(part for part in (name, header) if part)
+    return f"{prefix}\n{text}" if prefix else str(text or "")
+
+
+def _embedding_text_for_draft(draft: ChunkDraft) -> str:
+    return chunk_embedding_text(file_path=draft.file_path, section_header=draft.section_header, text=draft.text)
+
+
+def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_type: str, blocks: list[Any], embedder: LocalEmbedder | None = None, embed: bool = True, effective_date: str = "") -> tuple[list[ChunkDraft], list[dict[str, Any]]]:
     embedder = embedder or LocalEmbedder()
     drafts: list[ChunkDraft] = []
     entities: list[dict[str, Any]] = []
@@ -151,7 +162,8 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
     for block in blocks:
         pieces = split_text_blocks(block.text)
         for piece in pieces:
-            chunk_id = f"{file_id}:{chunk_index}:{uuid.uuid4().hex[:8]}"
+            digest = hashlib.sha1(f"{chunk_index}\0{piece}".encode("utf-8")).hexdigest()[:10]
+            chunk_id = f"{file_id}:{chunk_index}:{digest}"
             chunk_index += 1
             block_entities = extract_entities(piece)
             for e in block_entities:
@@ -166,14 +178,14 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
                     page_number=int(getattr(block, "page_number", 0) or 0),
                     bbox_json=str(getattr(block, "bbox_json", "[]") or "[]"),
                     section_header=str(getattr(block, "section_header", "") or ""),
-                    effective_date="",
+                    effective_date=str(effective_date or ""),
                     entities_json=json.dumps(block_entities, ensure_ascii=False),
                     text=piece,
                     vector=[],
                 )
             )
     if embed and drafts:
-        vectors = embedder.embed_texts([d.text for d in drafts])
+        vectors = embedder.embed_texts([_embedding_text_for_draft(d) for d in drafts])
         for d, v in zip(drafts, vectors):
             d.vector = v
     return drafts, entities
@@ -243,7 +255,7 @@ class ChunkWriteBatcher:
                     from backend.ingestion.embeddings import resolve_embedder
 
                     self.embedder = resolve_embedder()
-                vectors = self.embedder.embed_texts([d.text for d in missing])
+                vectors = self.embedder.embed_texts([_embedding_text_for_draft(d) for d in missing])
                 for draft, vector in zip(missing, vectors):
                     draft.vector = vector
             deleted = delete_chunks_for_files(delete_ids, self.lancedb_dir) if delete_ids else 0

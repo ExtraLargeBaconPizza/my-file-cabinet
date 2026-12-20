@@ -17,6 +17,7 @@ def test_indexing_mode_persists_and_env_overrides(tmp_path: Path, monkeypatch):
     modes.reset_indexing_mode_cache()
     try:
         assert modes.get_indexing_mode() == "balanced"
+        assert modes.mode_embedding_backend() == "llama"
         assert modes.set_indexing_mode("quality") == "quality"
         assert modes.mode_embedding_backend() == "llama"
         assert modes.mode_allows_vlm() is True
