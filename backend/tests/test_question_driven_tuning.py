@@ -55,14 +55,14 @@ def test_answer_stream_defaults_to_general_preset_when_hint_unknown():
     captured: dict = {}
 
     async def fake_route(query, *, use_llm=True):
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters={}, reason="test", domain_hint="unknown_domain")
+        return RouteDecision(intent="META", thinking_enabled=False, filters={}, reason="test", domain_hint="unknown_domain", meta_kind="greeting")
 
-    async def fake_conversational(message, preset, *, session_id, cancel_check, enable_thinking=False):
+    async def fake_meta(message, preset, *, session_id, meta_kind="", cancel_check=lambda: False):
         captured["preset"] = preset
         yield "event: done\ndata: {\"ok\": true}\n\n"
 
     svc.router.route = fake_route
-    svc._stream_conversational = fake_conversational
+    svc._stream_meta = fake_meta
 
     async def collect():
         return [chunk async for chunk in svc.answer_stream(message="hello")]

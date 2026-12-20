@@ -340,20 +340,52 @@ class RAGService:
             pass
         return 8192
 
-    def _connected_folders_context(self) -> str:
-        paths: list[str] = []
+    def _connected_folder_paths(self) -> list[str]:
         try:
             conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
             try:
                 rows = conn.execute("SELECT path FROM watched_folders WHERE enabled=1 ORDER BY path").fetchall()
-                paths = [str(row["path"]) for row in rows]
+                return [str(row["path"]) for row in rows]
             finally:
                 conn.close()
         except Exception:
-            paths = []
-        if not paths:
-            return "\n\nThe user has no folders connected on this PC yet."
-        return "\n\nConnected folders on this PC:\n" + "\n".join(f"- {path}" for path in paths)
+            return []
+
+    def _refusal_answer(self) -> str:
+        if not self._connected_folder_paths():
+            return "No folders are connected yet. Add a folder in Settings, then ask a question about your files."
+        return grounded_refusal()
+
+    def _meta_answer(self, meta_kind: str) -> str:
+        paths = self._connected_folder_paths()
+        if meta_kind == "greeting":
+            return "Hello. Ask a question about your connected files, and I'll answer from those files with citations."
+        if meta_kind == "thanks":
+            return "You're welcome. Ask another question about your connected files whenever you're ready."
+        if meta_kind == "farewell":
+            return "Goodbye. Your files stay local on this device."
+        if meta_kind == "ack":
+            return "Okay. Ask another question about your connected files whenever you're ready."
+        if meta_kind == "connected_sources":
+            if not paths:
+                return "No folders are connected yet. Add a folder in Settings to start asking questions about your files."
+            return (
+                "Connected folders on this PC:\n"
+                + "\n".join(f"- {path}" for path in paths)
+                + "\n\nAsk a question about the files in these folders. I answer from those files only and cite the sources I use."
+            )
+        if meta_kind == "social":
+            return "I'm here. Ask a question about your connected files and I'll answer from those files with citations."
+        help_text = (
+            "I answer questions using only the files in your connected folders. "
+            "I search indexed content, cite the sources I use, and tell you when the files do not contain enough reliable evidence. "
+            "This app runs locally on your PC."
+        )
+        if paths:
+            help_text += "\n\nConnected folders:\n" + "\n".join(f"- {path}" for path in paths)
+        else:
+            help_text += "\n\nNo folders are connected yet. Add a folder in Settings to get started."
+        return help_text
 
     async def ensure_chat_title(self, session_id: int, user_message: str) -> str | None:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
@@ -422,10 +454,10 @@ class RAGService:
             if filters:
                 route.filters = {**route.filters, **filters}
             route.filters = _sanitize_route_filters(route.filters, sqlite_path=self.sqlite_path, query=message)
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": route.filters, "reason": route.reason})
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": route.filters, "reason": route.reason, "meta_kind": route.meta_kind})
 
-            if route.intent == "CONVERSATIONAL":
-                async for ev in self._stream_conversational(message, preset, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
+            if route.intent == "META":
+                async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):
                     yield ev
                 return
             if route.intent == "TABULAR_ANALYTICS":
@@ -445,44 +477,35 @@ class RAGService:
             yield _sse("token", {"text": "I hit a temporary local error while answering. Please try again."})
             yield _sse("done", {"ok": False, "error": str(e), "citations": [], "session_id": session_id})
 
-    async def _stream_conversational(self, message: str, preset, *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
-        sys = build_system_prompt(preset) + "\nFor casual conversation, respond briefly and clearly."
-        if re.search(r"\b(folders?|files?|documents?|sources?|access|connected|indexed|watched|searchable)\b", message.lower()):
-            sys += self._connected_folders_context()
-        ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+    async def _stream_meta(
+        self,
+        message: str,
+        preset,
+        *,
+        session_id: int | None,
+        meta_kind: str = "",
+        cancel_check: Callable[[], bool] = lambda: False,
+    ) -> AsyncIterator[str]:
+        """Answer only social/app-state turns without invoking the LLM."""
+        if hasattr(self.context_manager, "ensure_session"):
+            sid = self.context_manager.ensure_session(session_id, domain_profile=preset.key)
+        else:
+            ctx = await self.context_manager.build_prompt_messages(
+                system_prompt="",
+                user_message=message,
+                session_id=session_id,
+                domain_profile=preset.key,
+                n_ctx=self._n_ctx(),
+                evidence_hits=[],
+            )
+            sid = ctx.session_id
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": ctx.session_id})
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": sid, "meta": True})
             return
-        if ctx.summary_updated:
-            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
-        if not self.llm.enabled:
-            answer = "Local model server is not configured. I can still answer basic questions, but RAG/LLM responses are limited."
-            yield _sse("token", {"text": answer})
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
-            yield _sse("done", {"ok": True, "citations": [], "session_id": ctx.session_id})
-            return
-        answer_parts: list[str] = []
-        was_cancelled = False
-        try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=min(0.5, preset.temperature + 0.1), max_tokens=400, enable_thinking=enable_thinking):
-                if cancel_check():
-                    was_cancelled = True
-                    break
-                if ev["type"] == "token":
-                    answer_parts.append(ev["text"])
-                    yield _sse("token", {"text": ev["text"]})
-        except Exception as e:
-            answer = f"Local model is not responding right now ({e.__class__.__name__}). Please make sure the local model server is running."
-            yield _sse("token", {"text": answer})
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
-            yield _sse("done", {"ok": False, "citations": [], "session_id": ctx.session_id, "error": str(e)})
-            return
-        if was_cancelled:
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": ctx.session_id})
-            return
-        answer = "".join(answer_parts).strip()
-        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=[])
-        yield _sse("done", {"ok": True, "citations": [], "session_id": ctx.session_id})
+        answer = self._meta_answer(meta_kind)
+        yield _sse("token", {"text": answer})
+        self.context_manager.persist_turn(session_id=sid, user_message=message, assistant_message=answer, citations=[])
+        yield _sse("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
 
     def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
         cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
@@ -547,7 +570,7 @@ class RAGService:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
         rerank_threshold = result.get("threshold", getattr(preset, "refusal_threshold", 0.18))
         if result.get("refused") or not hits:
-            answer = grounded_refusal()
+            answer = self._refusal_answer()
             checked_citations = trim_citations(answer, citations, hits, question=message)
             yield _sse("token", {"text": answer})
             yield _sse("citations", {"citations": checked_citations})
@@ -683,9 +706,9 @@ class RAGService:
             citations.append({"file_id": h.file_id, "file_path": h.file_path, "page_number": h.page_number, "chunk_id": h.chunk_id, "section_header": h.section_header, "snippet": h.text[:220], "chunk_text": h.text, "bbox_json": getattr(h, "bbox_json", "[]"), "score": h.rerank_score})
         best_rerank = max((float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits), default=0.0)
         rerank_threshold = getattr(preset, "refusal_threshold", 0.18)
-        refused = not hits
+        refused = (not hits) or best_rerank < rerank_threshold
         if refused:
-            answer = grounded_refusal()
+            answer = self._refusal_answer()
             checked_citations = trim_citations(answer, citations, hits, question=message)
             yield _sse("token", {"text": answer})
             yield _sse("citations", {"citations": checked_citations})

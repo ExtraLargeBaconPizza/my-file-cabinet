@@ -126,6 +126,14 @@ class ContextManager:
         meta = f"[compact] file_id={getattr(hit,'file_id',None)} page={getattr(hit,'page_number',None)} chunk_id={getattr(hit,'chunk_id','')} section={getattr(hit,'section_header','')}"
         return meta + "\n" + snippet
 
+    def ensure_session(self, session_id: int | None, *, domain_profile: str) -> int:
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
+            return int(session["id"])
+        finally:
+            conn.close()
+
     async def maybe_update_summary(self, conn, *, session_id: int, messages: list[dict[str, Any]], force: bool = False) -> tuple[str, bool]:
         # Trigger when history exceeds 6 turns or 30% of context (approximated by message count/tokens here).
         total_turns = len([m for m in messages if m.get("role") in ("user", "assistant")])

@@ -8,14 +8,19 @@ from backend.rag.router import IntentRouter
 def test_router_heuristics_all_paths():
     router = IntentRouter(llm_client=None)
     cases = [
-        ("hello there", "CONVERSATIONAL", False),
-        ("thank you", "CONVERSATIONAL", False),
-        ("test", "CONVERSATIONAL", False),
-        ("how are you?", "CONVERSATIONAL", False),
-        ("this is just a statement", "CONVERSATIONAL", False),
-        ("ts", "CONVERSATIONAL", False),
-        ("What folders do you have access to?", "CONVERSATIONAL", False),
-        ("What can you do?", "CONVERSATIONAL", False),
+        ("hello there", "META", False),
+        ("thank you", "META", False),
+        ("test", "META", False),
+        ("how are you?", "META", False),
+        ("this is just a statement", "DIRECT_LOOKUP", False),
+        ("ts", "DIRECT_LOOKUP", False),
+        ("What folders do you have access to?", "META", False),
+        ("What can you do?", "META", False),
+        ("How do citations work?", "META", False),
+        ("hello, what is our clinic's copay policy?", "DIRECT_LOOKUP", False),
+        ("write a poem about our company", "DIRECT_LOOKUP", False),
+        ("summarize that", "DIRECT_LOOKUP", False),
+        ("What files mention the copayment policy?", "DIRECT_LOOKUP", False),
         ("What is our clinic's copay policy?", "DIRECT_LOOKUP", False),
         ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", False),
         ("Who is the spouse of the Green performer?", "MULTIHOP_REASONING", True),
@@ -89,18 +94,30 @@ def test_router_heuristic_override_keeps_llm_domain_hint():
     assert d.domain_hint == "legal_compliance"
 
 
-def test_router_heuristic_lookup_overrides_llm_conversational():
-    class ConversationalLLM:
+def test_router_heuristic_lookup_overrides_llm_meta():
+    class MetaLLM:
         async def chat_completion(self, messages, **kwargs):
             class R:
-                content = '{"intent":"CONVERSATIONAL","domain":"accounting_finance","filters":{},"subqueries":[],"reason":"misclassified"}'
+                content = '{"intent":"META","domain":"accounting_finance","filters":{},"subqueries":[],"reason":"misclassified"}'
             return R()
 
-    router = IntentRouter(llm_client=ConversationalLLM())
+    router = IntentRouter(llm_client=MetaLLM())
     d = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=True))
     assert d.intent == "DIRECT_LOOKUP"
     assert d.thinking_enabled is False
     assert d.domain_hint == "accounting_finance"
+
+
+def test_router_legacy_conversational_label_never_opens_meta_path():
+    class LegacyConversationalLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = '{"intent":"CONVERSATIONAL","domain":"general_business","filters":{},"subqueries":[],"reason":"legacy"}'
+            return R()
+
+    router = IntentRouter(llm_client=LegacyConversationalLLM())
+    d = asyncio.run(router.route("What is the notice period in the vendor agreement?", use_llm=True))
+    assert d.intent == "DIRECT_LOOKUP"
 
 
 def test_router_bridge_heuristic_overrides_llm_direct_lookup():

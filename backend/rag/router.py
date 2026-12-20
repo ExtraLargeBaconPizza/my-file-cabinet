@@ -17,9 +17,52 @@ class RouteDecision:
     reason: str = ""
     subqueries: list[str] = field(default_factory=list)
     domain_hint: str = "general_business"
+    meta_kind: str = ""
 
 
-INTENTS = {"CONVERSATIONAL", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
+INTENTS = {"META", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
+
+_SOCIAL_ONLY_RE = re.compile(
+    r"^(?:(?:hi|hello|hey|yo|good morning|good afternoon|good evening|good night)(?: there)?|"
+    r"(?:thanks|thank you)(?: (?:so much|a lot|very much))?|"
+    r"(?:ok|okay|cool|great|nice|perfect|awesome|got it|makes sense|understood|bye|goodbye)|"
+    r"test|testing|ping|you there|are you there|how are you(?: doing)?|how's it going|what's up)"
+    r"[\s!.,?]*$",
+    re.IGNORECASE,
+)
+_META_APP_RE = re.compile(
+    r"\b(?:what can you do|what do you do|who are you|what are you|how do you work|your capabilities|"
+    r"how (?:do|does) (?:the )?citations? work|how (?:do|does) this (?:app|assistant) work|"
+    r"where are my files (?:stored|kept)|are you offline|do you use the internet)\b"
+    r"|\b(?:what|which|list|show)\b[^?]{0,80}\b(?:folders?|files?|documents?|sources?)\b[^?]{0,80}\b"
+    r"(?:connected|indexed|watched|you have access to|do you have access to)\b"
+    r"|\b(?:connected|indexed|watched)\s+(?:folders?|files?|documents?|sources?)\b"
+    r"|\b(?:what|which)\s+(?:folders?|files?|documents?|sources?)\s+"
+    r"(?:do you have|are connected|are indexed|are watched)\s*\??$",
+    re.IGNORECASE,
+)
+
+
+def _meta_kind(query: str) -> str | None:
+    q = (query or "").strip()
+    ql = q.lower()
+    if _SOCIAL_ONLY_RE.fullmatch(ql):
+        if re.match(r"^(?:hi|hello|hey|yo|good (?:morning|afternoon|evening|night))", ql):
+            return "greeting"
+        if re.match(r"^(?:thanks|thank you)", ql):
+            return "thanks"
+        if re.match(r"^(?:bye|goodbye)", ql):
+            return "farewell"
+        if re.match(r"^(?:ok|okay|cool|great|nice|perfect|awesome|got it|makes sense|understood)", ql):
+            return "ack"
+        return "social"
+    if _META_APP_RE.search(ql):
+        if re.search(r"\b(?:connected|indexed|watched)\b", ql) or re.search(
+            r"\b(?:what|which|list|show)\b.*\b(?:folders?|files?|documents?|sources?)\b", ql
+        ):
+            return "connected_sources"
+        return "app_help"
+    return None
 
 DOMAIN_HINTS = {
     "legal_compliance",
@@ -92,11 +135,16 @@ def _heuristic_route(query: str) -> RouteDecision | None:
         y = int(myear.group(1))
         filters["date_range"] = {"start": f"{y}-01-01", "end": f"{y}-12-31"}
 
-    if re.match(r"^(hi|hello|hey|thanks|thank you|ok|okay|cool|great|ping|yo)\b", ql) or                re.fullmatch(r"(hi|hello|hey|thanks|thank you|ok|okay|cool|great|test|testing|ping|yo|you there|are you there|how are you( doing)?|how's it going|what's up|good morning|good afternoon|good evening|good night|nice|perfect|awesome|got it|makes sense|understood|bye|goodbye)[\s!.,?]*", ql) or                (re.search(r"\b(summarize that|rewrite that|make it shorter|bullet points)\b", ql) and len(ql.split()) < 10):
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: conversational")
-
-    if re.search(r"\b(folders?|files?|documents?|sources?)\b.*\b(access|have|connected|indexed|watched|available|searching|searchable)\b", ql) or                re.search(r"\b(what can you do|who are you|what are you|how do you work|what folders|what files|what documents|connected folders|watched folders|your capabilities)\b", ql):
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters={}, domain_hint=domain_hint, reason="heuristic: app/meta question")
+    meta_kind = _meta_kind(q)
+    if meta_kind:
+        return RouteDecision(
+            intent="META",
+            thinking_enabled=False,
+            filters={},
+            domain_hint=domain_hint,
+            reason=f"heuristic: meta ({meta_kind})",
+            meta_kind=meta_kind,
+        )
 
     looks_like_request = bool(
         "?" in q
@@ -110,7 +158,13 @@ def _heuristic_route(query: str) -> RouteDecision | None:
         )
     )
     if not looks_like_request:
-        return RouteDecision(intent="CONVERSATIONAL", thinking_enabled=False, filters=filters, domain_hint=domain_hint, reason="heuristic: not a question")
+        return RouteDecision(
+            intent="DIRECT_LOOKUP",
+            thinking_enabled=False,
+            filters=filters,
+            domain_hint=domain_hint,
+            reason="heuristic: non-question request (grounded lookup)",
+        )
 
     if _looks_like_bridge_question(q):
         return RouteDecision(intent="MULTIHOP_REASONING", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: multihop bridge")
@@ -182,7 +236,7 @@ class IntentRouter:
 
     async def route(self, query: str, *, use_llm: bool = True) -> RouteDecision:
         heur = _heuristic_route(query)
-        if heur and (not use_llm or self.llm is None):
+        if heur and (heur.intent == "META" or not use_llm or self.llm is None):
             return heur
         if not use_llm or self.llm is None:
             return heur or RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback")
@@ -190,15 +244,17 @@ class IntentRouter:
         prompt = {
             "role": "system",
             "content": (
-                "Classify the user query for a local RAG system. Return JSON only with keys: "
-                "intent (CONVERSATIONAL|DIRECT_LOOKUP|MULTIHOP_REASONING|TABULAR_ANALYTICS), "
+                "Classify the user query for a local source-grounded document assistant. Return JSON only with keys: "
+                "intent (META|DIRECT_LOOKUP|MULTIHOP_REASONING|TABULAR_ANALYTICS), "
                 "domain (legal_compliance|healthcare|government_compliance|accounting_finance|real_estate_trades|general_business), "
                 "filters (object with optional folder,date_range,file_type,entity_names), "
                 "subqueries (array of plain strings, never objects), reason (short). "
                 "When providing subqueries for a bridge or kinship question, include one retrieval query per hop "
                 "(for example the intermediate entity relation and the final relation); for kinship questions consider both parental lines. "
-                "Use CONVERSATIONAL for greetings, thanks, small talk, app/meta questions, or any message that is not asking a question or requesting information from documents. "
-                "Use DIRECT_LOOKUP only when the user is asking a question or requesting information that should be searched in local documents. "
+                "Use META only for pure greetings, thanks, acknowledgements, or explicit questions about the app itself or which folders are connected. "
+                "Never use META for a request about document content, facts, drafting, summarizing, analysis, or anything that should be answered from documents. "
+                "Every non-META request must be answered only from local document evidence or refused; there is no general-knowledge answer path. "
+                "Use DIRECT_LOOKUP for questions or requests that should be searched in the connected files, including drafting or summarizing requests that need source evidence. "
                 "Use TABULAR_ANALYTICS for totals, counts, averages, percentages, ratios, comparisons, filters, or any calculation over spreadsheets/jsonl/tables, especially when numbers are present. "
                 "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis, and bridge questions that require resolving an intermediate entity or relationship across two or more documents (for example, 'Who is the spouse of the X performer?', 'Which company owns the manufacturer of Y?', 'Who founded the company that distributed Z?'). "
                 "Set domain to the subject area of the question and its likely source documents: "
@@ -214,7 +270,11 @@ class IntentRouter:
         try:
             resp = await self.llm.chat_completion(messages=[prompt, user], temperature=0.0, max_tokens=260, enable_thinking=False)
             obj = _extract_json_object(resp.content) or {}
-            intent = str(obj.get("intent", "")).upper().strip()
+            raw_intent = str(obj.get("intent", "")).upper().strip()
+            # Legacy labels must never re-open a general-answer path.
+            if raw_intent == "CONVERSATIONAL":
+                raw_intent = "DIRECT_LOOKUP"
+            intent = raw_intent
             if intent not in INTENTS:
                 raise ValueError("bad intent")
             raw_domain = str(obj.get("domain") or "").strip().lower()
@@ -251,16 +311,17 @@ class IntentRouter:
                 reason=str(obj.get("reason") or "llm classification"),
                 subqueries=subqueries,
                 domain_hint=domain_hint,
+                meta_kind=(heur.meta_kind if heur and intent == "META" else ""),
             )
             if heur is not None:
                 heur.domain_hint = domain_hint
-            if heur and heur.intent == "CONVERSATIONAL":
+            if heur and heur.intent == "META":
                 return heur
             if heur and heur.intent == "MULTIHOP_REASONING" and heur.reason == "heuristic: multihop bridge" and intent != "MULTIHOP_REASONING":
                 return heur
             if heur and heur.intent == "TABULAR_ANALYTICS" and intent != "TABULAR_ANALYTICS":
                 return heur
-            if heur and heur.intent != "CONVERSATIONAL" and intent == "CONVERSATIONAL":
+            if heur and heur.intent != "META" and intent == "META":
                 return heur
             if heur and heur.intent == "DIRECT_LOOKUP" and intent == "TABULAR_ANALYTICS":
                 ql = query.lower()

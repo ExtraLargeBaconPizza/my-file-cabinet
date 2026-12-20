@@ -63,7 +63,7 @@ DEFAULT_DOMAINS = [
     "legal_compliance",
     "general_business",
 ]
-INTENTS = {"CONVERSATIONAL", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
+INTENTS = {"META", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
 
 REFUSAL_PATTERNS = [
     r"\bi don'?t know\b",
@@ -1045,13 +1045,13 @@ def write_markdown_report(
     lines.append("")
     lines.append("## Intent Confusion Matrix")
     lines.append("")
-    lines.append("| Expected \\ Actual | CONVERSATIONAL | DIRECT_LOOKUP | MULTIHOP_REASONING | TABULAR_ANALYTICS |")
+    lines.append("| Expected \\ Actual | META | DIRECT_LOOKUP | MULTIHOP_REASONING | TABULAR_ANALYTICS |")
     lines.append("| :--- | ---: | ---: | ---: | ---: |")
     cm = overall.get("intent_confusion_matrix") or {}
     for expected in sorted(cm):
         row = cm[expected]
         lines.append(
-            f"| {expected} | {row.get('CONVERSATIONAL', 0)} | {row.get('DIRECT_LOOKUP', 0)} | "
+            f"| {expected} | {row.get('META', 0)} | {row.get('DIRECT_LOOKUP', 0)} | "
             f"{row.get('MULTIHOP_REASONING', 0)} | {row.get('TABULAR_ANALYTICS', 0)} |"
         )
     lines.append("")
