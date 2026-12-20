@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import lancedb
 from lancedb.pydantic import LanceModel, Vector
@@ -11,6 +12,23 @@ from backend.config import LANCEDB_DIR
 
 
 EMBED_DIM = 1024  # supports up to 4B-class embedding models; smaller models pad/fit at runtime adapter layer
+
+
+def table_to_arrow(table, columns: list[str] | None = None):
+    """Export a full LanceDB table without the library's small default query limit."""
+    try:
+        lance_table = table.to_lance()
+        return lance_table.to_table(columns=columns) if columns else lance_table.to_table()
+    except Exception:
+        return table.to_arrow()
+
+
+def table_to_rows(table, columns: list[str] | None = None) -> list[dict[str, Any]]:
+    return table_to_arrow(table, columns=columns).to_pylist()
+
+
+def table_to_pandas(table, columns: list[str] | None = None):
+    return table_to_arrow(table, columns=columns).to_pandas()
 
 
 class ChunkRecord(LanceModel):
@@ -56,7 +74,17 @@ def _create_indexes(table) -> None:
     _ensure_vector_index(table)
 
 
-def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vector: bool = True):
+def _fts_index_healthy(table) -> bool:
+    try:
+        if int(table.count_rows()) == 0:
+            return True
+        table.search("the", query_type="fts").limit(1).to_list()
+        return True
+    except Exception:
+        return False
+
+
+def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vector: bool = True, rebuild_fts: bool = False):
     if table is None:
         table = open_chunks_table(db_dir) if db_dir else open_chunks_table()
     try:
@@ -71,7 +99,7 @@ def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vecto
             text_indexed = True
         if "vector_idx" in text or "Ivf" in text or "vector" in text.lower():
             vector_indexed = True
-    if not text_indexed:
+    if rebuild_fts or not text_indexed or not _fts_index_healthy(table):
         _ensure_fts_index(table)
     if build_vector and not vector_indexed:
         _ensure_vector_index(table)
@@ -158,11 +186,10 @@ def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
                     _create_indexes(table)
                     return False
             else:
-                id_column = table.to_lance().to_table(columns=["file_id"])
+                id_column = table_to_arrow(table, columns=["file_id"])
                 table_ids = {int(fid) for fid in id_column.column("file_id").to_pylist()}
                 if table_ids - valid_ids:
-                    arrow = table.to_lance().to_table()
-                    df = arrow.to_pandas()
+                    df = table_to_pandas(table)
                     df = df[df["file_id"].isin(valid_ids)]
                     db.drop_table("chunks")
                     table = db.create_table("chunks", data=df, schema=ChunkRecord, mode="overwrite")

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
@@ -14,7 +15,7 @@ from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded
 from backend.rag.retriever import HybridRetriever
 from backend.rag.router import IntentRouter
 from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
-from backend.storage.lancedb_store import open_chunks_table
+from backend.storage.lancedb_store import open_chunks_table, table_to_rows
 from backend.storage.sqlite_store import get_chat_session, get_connection, list_chat_messages, update_chat_session_title
 
 
@@ -34,12 +35,12 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
         pass
     if not rows or wants_tabular:
         try:
-            rows = rows + table.to_arrow().to_pylist()
+            rows = rows + table_to_rows(
+                table,
+                columns=["file_id", "file_path", "file_type", "section_header", "text"],
+            )
         except Exception:
-            try:
-                rows = rows + table.to_pandas().to_dict(orient="records")
-            except Exception:
-                pass
+            pass
     seen: set[tuple[Any, str]] = set()
     for r in rows:
         header = str(r.get("section_header", "") or "")
@@ -284,6 +285,31 @@ def _sanitize_route_filters(filters: dict[str, Any] | None, *, sqlite_path=None,
         synonyms = _FILE_TYPE_SYNONYMS.get(normalized, (normalized,))
         if normalized and not any(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", ql_plain) for term in synonyms):
             out.pop("file_type", None)
+    if out.get("date_range"):
+        from backend.rag.retriever import parse_date_range
+
+        start, end = parse_date_range(out.get("date_range"))
+        file_date_cue = re.search(
+            r"\b(?:modified|updated|added|created|ingested|indexed|dated|file\s+date|effective\s+date|date\s+(?:of|on)\s+(?:the\s+)?files?)\b",
+            ql,
+        )
+
+        def _valid_iso_date(value: str | None) -> bool:
+            if not value:
+                return True
+            text = str(value).strip()
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+                return False
+            try:
+                date.fromisoformat(text)
+                return True
+            except ValueError:
+                return False
+
+        if file_date_cue and (start or end) and _valid_iso_date(start) and _valid_iso_date(end):
+            out["date_range"] = {k: v for k, v in (("start", start), ("end", end)) if v}
+        else:
+            out.pop("date_range", None)
     return out
 
 

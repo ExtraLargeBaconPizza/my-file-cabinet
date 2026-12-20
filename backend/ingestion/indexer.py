@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.storage.lancedb_store import connect_lancedb, open_chunks_table
+from backend.storage.lancedb_store import connect_lancedb, open_chunks_table, table_to_pandas
 
 
 @dataclass
@@ -319,7 +319,7 @@ def _delete_chunks_for_files_unlocked(
         except Exception:
             pass
     try:
-        df = table.to_pandas()
+        df = table_to_pandas(table)
     except Exception:
         # empty/missing readable table; nothing to delete
         return 0

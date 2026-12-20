@@ -90,6 +90,32 @@ def test_deterministic_verifier_fails_fabricated_number_and_date():
     assert any("unsupported_date" in r for r in bad_date.reasons)
 
 
+def test_deterministic_verifier_accepts_varied_date_spacing_and_order():
+    spaced = [_chunk("c1", "( in thousands ) | december 31 , 2017 | december 31 , 2016\nshares | 339235 | 338240")]
+    res = verify_deterministic(
+        "What were the amounts?",
+        "On December 31, 2017 and 31 December 2016 the amounts were 339235 and 338240. [[cite:1:1:c1]]",
+        spaced,
+    )
+    assert not any("unsupported_date" in reason for reason in res.reasons)
+
+
+def test_deterministic_verifier_accepts_multi_item_totals_shown_in_answer():
+    chunks = [
+        _chunk(
+            "c1",
+            "(in millions) | 2019 | 2018 | 2017\n"
+            "operating income | 300 | 200 | 100",
+        )
+    ]
+    answer = (
+        "The values are 300, 200, and 100 million; "
+        "the total is 300 + 200 + 100 = 600 million. [[cite:1:1:c1]]"
+    )
+    res = verify_deterministic("What is the total?", answer, chunks)
+    assert not any("unsupported_number" in reason for reason in res.reasons)
+
+
 def test_deterministic_verifier_handles_table_scale_units_and_derived_ratios():
     chunks = [
         _chunk(

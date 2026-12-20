@@ -13,8 +13,14 @@ from backend.config import BIN_DIR, MODELS_DIR
 from backend.ingestion.embeddings import resolve_embedder
 from backend.ingestion.indexer import LocalEmbedder
 from backend.rag.prompts import DomainPreset
-from backend.storage.lancedb_store import open_chunks_table
+from backend.storage.lancedb_store import open_chunks_table, table_to_pandas
 from backend.storage.sqlite_store import get_connection
+
+
+_CHUNK_METADATA_COLUMNS = [
+    "chunk_id", "file_id", "file_path", "folder_tag", "file_type", "page_number",
+    "bbox_json", "section_header", "effective_date", "entities_json", "text",
+]
 
 
 @dataclass
@@ -274,12 +280,17 @@ class HybridRetriever:
         except Exception:
             # Fallback: manual cosine over all rows (small local datasets/tests)
             try:
-                df = table.to_pandas()
+                df = table_to_pandas(table)
                 rows = df.to_dict(orient="records")
             except Exception:
                 return []
-            def cos(a,b):
-                return sum(x*y for x,y in zip(a,b))
+
+            def cos(a, b):
+                dot = sum(x * y for x, y in zip(a, b))
+                norm_a = sum(x * x for x in a) ** 0.5
+                norm_b = sum(x * x for x in b) ** 0.5
+                return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+
             scored = []
             for r in rows:
                 v = r.get("vector") or []
@@ -298,16 +309,19 @@ class HybridRetriever:
             rows = search.limit(limit).to_list()
             return rows
         except Exception:
-            # fallback lexical scoring
+            # fallback lexical scoring over the full table, ignoring common stopwords
             try:
-                df = table.to_pandas()
+                df = table_to_pandas(table, columns=_CHUNK_METADATA_COLUMNS)
                 rows = df.to_dict(orient="records")
             except Exception:
                 return []
-            q = _tokenize(query)
+            q = _tokenize(query) - _RERANK_STOPWORDS
+            if not q:
+                q = _tokenize(query)
             scored = []
             for r in rows:
-                toks = _tokenize(str(r.get("text", "")))
+                searchable = f"{r.get('file_path', '')} {r.get('section_header', '')} {r.get('text', '')}"
+                toks = _tokenize(searchable) - _RERANK_STOPWORDS
                 overlap = len(q & toks)
                 if overlap > 0:
                     r["_bm25"] = float(overlap)
@@ -357,7 +371,7 @@ class HybridRetriever:
             if not found:
                 try:
                     needle = Path(str(path)).name.lower()
-                    df = table.to_arrow().to_pandas()
+                    df = table_to_pandas(table, columns=_CHUNK_METADATA_COLUMNS)
                     found = df[df["file_path"].fillna("").str.lower().str.endswith(needle)].head(limit_per_path).to_dict(orient="records")
                 except Exception:
                     found = []

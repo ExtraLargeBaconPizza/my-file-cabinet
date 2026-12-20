@@ -80,7 +80,13 @@ _SLASH_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b")
 _MONTH_DATE_RE = re.compile(
     r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
     r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
-    r"(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b",
+    r"(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4})\b",
+    re.IGNORECASE,
+)
+_DAY_MONTH_DATE_RE = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+"
+    r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*(\d{4})\b",
     re.IGNORECASE,
 )
 _MONTHS = {
@@ -345,6 +351,31 @@ def _num_close(a: float, b: float) -> bool:
     return math.isclose(float(a), float(b), rel_tol=1e-3, abs_tol=1e-6)
 
 
+def _is_year_like(value: float) -> bool:
+    return abs(value - round(value)) < 1e-9 and 1900 <= round(value) <= 2100
+
+
+def _overlapping_values(evidence_values: list[float], operands: list[float]) -> list[float]:
+    pool: list[float] = []
+    for operand in operands:
+        if _is_year_like(operand):
+            continue
+        if not any(_num_close(operand, value) for value in evidence_values):
+            continue
+        if not any(_num_close(operand, existing) for existing in pool):
+            pool.append(float(operand))
+    return pool
+
+
+def _subset_sums(values: list[float], *, max_operands: int = 14) -> list[float]:
+    if len(values) < 2:
+        return []
+    totals = [0.0]
+    for value in values[:max_operands]:
+        totals += [total + value for total in list(totals)]
+    return totals[1:]
+
+
 def _num_supported(value: float, allowed: list[float]) -> bool:
     return any(_num_close(value, candidate) for candidate in allowed)
 
@@ -385,6 +416,13 @@ def _extract_dates(text: str) -> list[tuple[int, int, int]]:
         if month:
             try:
                 found.append((int(m.group(3)), month, int(m.group(2))))
+            except Exception:
+                pass
+    for m in _DAY_MONTH_DATE_RE.finditer(text):
+        month = _MONTHS.get(m.group(2).lower().rstrip("."))
+        if month:
+            try:
+                found.append((int(m.group(3)), month, int(m.group(1))))
             except Exception:
                 pass
     uniq: list[tuple[int, int, int]] = []
@@ -512,7 +550,9 @@ def _segment_citation_failures(
             re.IGNORECASE,
         )
     )
+    seg_answer_bases = [m.base for m in _extract_number_mentions(clean_segment)]
     allowed_base = seg_numbers + _derived_numbers(seg_numbers) + _year_span_numbers(seg_numbers + question_bases)
+    allowed_base.extend(_subset_sums(_overlapping_values(seg_numbers, seg_answer_bases)))
     if arithmetic:
         allowed_base.extend([0.0, 1.0, 2.0, 100.0])
     for mention in _extract_number_mentions(clean_segment):
@@ -679,6 +719,8 @@ def verify_deterministic(question: str, answer: str, chunks: list[Any]) -> Verif
 
     derived_numbers = _derived_numbers(evidence_numbers)
     derived_numbers.extend(_year_span_numbers(evidence_numbers + question_bases))
+    answer_bases = [mention.base for mention in _extract_number_mentions(clean_answer)]
+    derived_numbers.extend(_subset_sums(_overlapping_values(evidence_numbers, answer_bases)))
     arithmetic_context = shape == "quantitative" or bool(
         re.search(
             r"\b(times|multipl\w*|divid\w*|percent\w*|ratio|average|mean|sum|total|add\w*|subtract\w*|minus|plus|difference)\b",

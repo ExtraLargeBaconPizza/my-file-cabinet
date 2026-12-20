@@ -505,7 +505,7 @@ class FolderWatcherService:
         try:
             from backend.storage.lancedb_store import ensure_chunks_indexes
 
-            ensure_chunks_indexes(db_dir=self.lancedb_dir)
+            ensure_chunks_indexes(db_dir=self.lancedb_dir, rebuild_fts=True)
         except Exception:
             pass
 

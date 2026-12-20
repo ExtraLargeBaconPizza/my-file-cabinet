@@ -157,6 +157,35 @@ def test_router_llm_classification_fallback_to_heuristic_when_bad():
     assert d.intent == "MULTIHOP_REASONING"
 
 
+def test_router_does_not_turn_document_years_into_file_date_filters():
+    router = IntentRouter(llm_client=None)
+    d = asyncio.run(router.route("How much was the average operating income from 2015 to 2019?", use_llm=False))
+    assert d.intent == "TABULAR_ANALYTICS"
+    assert "date_range" not in d.filters
+
+
+def test_sanitize_route_filters_drops_content_period_dates_but_keeps_file_date_filters():
+    from backend.rag.service import _sanitize_route_filters
+
+    content_period = _sanitize_route_filters(
+        {"date_range": {"start": "2015-01-01", "end": "2015-12-31"}},
+        query="How much was the average operating income from 2015 to 2019?",
+    )
+    assert "date_range" not in content_period
+
+    file_dates = _sanitize_route_filters(
+        {"date_range": {"start": "2019-01-01", "end": "2019-12-31"}},
+        query="Show documents modified in 2019",
+    )
+    assert file_dates["date_range"] == {"start": "2019-01-01", "end": "2019-12-31"}
+
+    invalid = _sanitize_route_filters(
+        {"date_range": {"start": "2019-13-40", "end": "not-a-date"}},
+        query="Files updated in 2019",
+    )
+    assert "date_range" not in invalid
+
+
 def test_router_uses_general_quantitative_cues_for_tabular_intent():
     router = IntentRouter(llm_client=None)
     for q in (

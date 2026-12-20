@@ -9,7 +9,7 @@ from backend.ingestion.indexer import LocalEmbedder, chunk_parse_blocks
 from backend.rag.prompts import get_domain_preset
 from backend.rag.retriever import HybridRetriever, LocalReranker
 from backend.rag.service import RAGService
-from backend.storage.lancedb_store import init_lancedb
+from backend.storage.lancedb_store import init_lancedb, open_chunks_table
 from backend.storage.sqlite_store import add_chat_message, get_connection, init_sqlite
 
 
@@ -87,6 +87,82 @@ def test_missing_effective_date_does_not_match_date_filter(tmp_path: Path):
     )
     assert res["refused"] is True
     assert res["chunks"] == []
+
+
+def test_fts_fallback_scans_full_table_and_ignores_stopword_noise(tmp_path: Path, monkeypatch):
+    import backend.rag.retriever as retriever_module
+
+    embedder = LocalEmbedder(dim=1024)
+    vec = embedder.embed_texts(["objective instruments"])[0]
+    rows = [
+        _row(f"{i}:0:noise", i, f"C:/docs/noise{i}.txt", "the of was in on to and", vec, file_type="txt")
+        for i in range(1, 13)
+    ]
+    rows.append(
+        _row(
+            "99:0:target",
+            99,
+            "C:/docs/target.txt",
+            "The objective of these instruments is to reduce variability in forecasted payments.",
+            vec,
+            file_type="txt",
+        )
+    )
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    _seed(lance_dir, sqlite_path, rows)
+    real_table = open_chunks_table(lance_dir)
+
+    class BrokenFtsTable:
+        def __init__(self, table):
+            self._table = table
+
+        def search(self, *args, **kwargs):
+            if kwargs.get("query_type") == "fts":
+                raise RuntimeError("stale fts index")
+            return self._table.search(*args, **kwargs)
+
+        def to_lance(self):
+            return self._table.to_lance()
+
+        def to_arrow(self):
+            return self._table.to_arrow()
+
+    monkeypatch.setattr(retriever_module, "open_chunks_table", lambda *args, **kwargs: BrokenFtsTable(real_table))
+    retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+        reranker=LocalReranker(),
+    )
+
+    hits = retriever._fts_search("What was the objective of the instruments?", 5)
+
+    assert hits
+    assert hits[0]["chunk_id"] == "99:0:target"
+
+
+def test_chunk_delete_fallback_preserves_all_unrelated_rows(tmp_path: Path):
+    from backend.ingestion.indexer import delete_chunks_for_files
+
+    embedder = LocalEmbedder(dim=1024)
+    vec = embedder.embed_texts(["chunk"])[0]
+    rows = [_row("1:0:drop", 1, "C:/docs/drop/a.txt", "drop me", vec, file_type="txt")]
+    rows.extend(
+        _row(f"{i}:0:keep", i, f"C:/docs/keep/file{i}.txt", f"keep {i}", vec, file_type="txt")
+        for i in range(2, 17)
+    )
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    _seed(lance_dir, sqlite_path, rows)
+
+    removed = delete_chunks_for_files([1], lance_dir, file_path_prefix="C:/docs/drop")
+
+    table = open_chunks_table(lance_dir)
+    remaining = table.to_lance().to_table(columns=["file_id"]).column("file_id").to_pylist()
+    assert removed >= 1
+    assert len(remaining) == 15
+    assert all(int(fid) != 1 for fid in remaining)
 
 
 def test_neighbor_expansion_adds_adjacent_chunks(tmp_path: Path):

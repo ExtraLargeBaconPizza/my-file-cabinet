@@ -128,10 +128,6 @@ def _heuristic_route(query: str) -> RouteDecision | None:
     mfolder = re.search(r"\b(?:in|from)\s+([A-Za-z0-9_\-\\/: ]{3,60})\s+folder\b", q)
     if mfolder:
         filters["folder"] = mfolder.group(1).strip().strip('"\'')
-    myear = re.search(r"\b(20\d{2})\b", ql)
-    if myear:
-        y = int(myear.group(1))
-        filters["date_range"] = {"start": f"{y}-01-01", "end": f"{y}-12-31"}
 
     meta_kind = _meta_kind(q)
     if meta_kind:
@@ -252,6 +248,7 @@ class IntentRouter:
                 "domain (legal_compliance|healthcare|government_compliance|accounting_finance|real_estate_trades|general_business), "
                 "filters (object with optional folder,date_range,file_type,entity_names), "
                 "subqueries (array of plain strings, never objects), reason (short). "
+                "Use date_range only when the user explicitly asks to filter files by file metadata date (such as modified or updated in a year); do not create date_range for years mentioned inside document content. "
                 "When providing subqueries for a bridge or kinship question, include one retrieval query per hop "
                 "(for example the intermediate entity relation and the final relation); for kinship questions consider both parental lines. "
                 "Use META only for pure greetings, thanks, acknowledgements, or explicit questions about the app itself or which folders are connected. "
