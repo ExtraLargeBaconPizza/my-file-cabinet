@@ -210,6 +210,10 @@ _ctx:
 - **Tests**: `test_grounded_contract.py`, `test_retrieval_reliability.py`, `test_tabular_fidelity.py`, `test_chat_priority.py`, plus updated router, grounding, context, ingestion, files-preview, setup, and SQL tests.
 - **Remaining from the reliability plan**: bundled reranker/dynamic vector-dimension profiles, broader visual/document extraction (Docling/PDF-table/figure VLM) work, full source-viewer polish (markdown/export/bbox overlays/multi-sheet/history metadata), calibrated benchmark reruns/independent judging, and offline packaging validation.
 
+## Phase 12 Scope (implemented)
+- **App shell decomposition** (`/src/App.tsx`, `/src/hooks/`, `/src/components/chat/`, `/src/lib/chat.ts`): `App.tsx` is a slim composition root; backend/ingestion polling and SSE live in `useBackendOverview`, chat/session/streaming state in `useChatController`, citation/confidence/status helpers in `lib/chat.ts`, and the workspace UI is split into `ChatSidebar`, `ChatHeader`, `ChatMessageList`, `ChatComposer`, `ChatNotices`, `CitationText`, and `SourceViewer`.
+- **Corpus-general RAG tuning** (`/backend/rag/`): removed eval/data-specific bridge regexes, schema-name tabular hacks, named prompt examples, credential/example-specific answer rules, and benchmark phrase rules; replaced them with general relationship, classification, quantitative, document, and communication rules. Tests assert prompts avoid corpus-specific terms and general bridge questions route to multihop.
+
 ## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.

@@ -1,0 +1,101 @@
+import type { Alert, ChatSession } from "../../lib/api";
+import { AlertIcon, Button, FileTextIcon, IconButton, MyFileCabiNetMark, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
+
+type Props = {
+  sessions: ChatSession[];
+  activeSessionId: number | null;
+  alerts: Alert[];
+  onNewChat: () => void;
+  onOpenFiles: () => void;
+  onOpenSession: (id: number) => void | Promise<void>;
+  onDeleteSession: (id: number) => void;
+  onOpenSettings: () => void;
+  onOptimizeMemory: () => void | Promise<void>;
+};
+
+export function ChatSidebar({
+  sessions,
+  activeSessionId,
+  alerts,
+  onNewChat,
+  onOpenFiles,
+  onOpenSession,
+  onDeleteSession,
+  onOpenSettings,
+  onOptimizeMemory,
+}: Props) {
+  return (
+    <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel">
+      <div className="px-3 py-4">
+        <div className="flex items-center gap-2.5 px-2 pb-4">
+          <MyFileCabiNetMark className="h-5 w-5" />
+          <span className="text-sm font-medium tracking-[-0.01em] text-ink">MyFileCabiNet</span>
+        </div>
+        <Button className="w-full" onClick={onNewChat}>
+          <PlusIcon />
+          New chat
+        </Button>
+        <Button variant="secondary" className="mt-2 w-full" onClick={onOpenFiles}>
+          <FileTextIcon />
+          Connected files
+        </Button>
+      </div>
+
+      <div className="scrollbar-thin flex-1 overflow-auto px-3">
+        <div className="space-y-0.5">
+          {sessions.map((session) => (
+            <div
+              key={session.id}
+              className={cx(
+                "group flex w-full items-center rounded-lg transition-colors",
+                activeSessionId === session.id ? "bg-raised text-ink" : "text-muted hover:bg-hover hover:text-ink"
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => void onOpenSession(session.id)}
+                title={session.title}
+                className="min-w-0 flex-1 px-2.5 py-2 text-left text-xs"
+              >
+                <span className="block truncate">{session.title || "New chat"}</span>
+              </button>
+              <IconButton
+                size="sm"
+                onClick={() => onDeleteSession(session.id)}
+                aria-label={`Delete ${session.title || "conversation"}`}
+                title="Delete conversation"
+                className="mr-1 h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
+          ))}
+          {sessions.length === 0 ? <div className="px-2.5 py-2 text-xs text-muted">No chats yet</div> : null}
+        </div>
+
+        {alerts.length > 0 ? (
+          <div className="mt-3 rounded-xl border border-line bg-surface p-3">
+            <div className="flex items-start gap-2 text-xs text-ink">
+              <AlertIcon className="mt-0.5 h-3.5 w-3.5 text-muted" />
+              <span className="leading-5">Your computer is busy. Responses may be slower.</span>
+            </div>
+            <Button variant="secondary" size="sm" className="mt-2.5 w-full" onClick={() => void onOptimizeMemory()}>
+              Free up memory
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="border-t border-line p-2">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-ink"
+        >
+          <SettingsIcon />
+          Settings
+        </button>
+      </div>
+    </aside>
+  );
+}
