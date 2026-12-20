@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 
 from backend.ingestion.reconciler import ReconcileAborted, Reconciler
@@ -139,6 +140,78 @@ def test_full_scan_uses_controller_progress(monkeypatch, tmp_path: Path):
         assert final["processed_files"] == 4
         assert final["total_files"] == 4
         assert service.jobs.stats() == {}
+    finally:
+        service._debouncer.stop()
+
+
+def test_scan_pass_aggregates_progress_across_folders(monkeypatch, tmp_path: Path):
+    import backend.ingestion.watcher as watcher_module
+    from backend.ingestion.watcher import FolderWatcherService
+
+    monkeypatch.setenv("BRIEFCASE_INGESTION_WORKERS", "1")
+
+    first = tmp_path / "folder_a"
+    second = tmp_path / "folder_b"
+    first.mkdir()
+    second.mkdir()
+    for i in range(2):
+        (first / f"a_{i}.md").write_text(f"# A {i}\ncontent {i}", encoding="utf-8")
+    for i in range(3):
+        (second / f"b_{i}.md").write_text(f"# B {i}\ncontent {i}", encoding="utf-8")
+    db = tmp_path / "state.db"
+    sqlite_store.init_sqlite(db)
+    conn = sqlite_store.get_connection(db)
+    try:
+        sqlite_store.add_watched_folder(conn, str(first.resolve()))
+        sqlite_store.add_watched_folder(conn, str(second.resolve()))
+    finally:
+        conn.close()
+
+    def fake_ingest(path, **kwargs):
+        time.sleep(0.03)
+        return {"status": "indexed", "path": path}
+
+    monkeypatch.setattr(watcher_module, "ingest_file", fake_ingest)
+    service = FolderWatcherService(sqlite_path=db, lancedb_dir=tmp_path / "ldb", duckdb_path=tmp_path / "ddb")
+    snapshots: list[dict] = []
+    done = threading.Event()
+
+    def monitor() -> None:
+        while not done.is_set():
+            snapshots.append(service.controller.status())
+            time.sleep(0.005)
+
+    try:
+        watcher = threading.Thread(target=service._scan_pass, args=(threading.Event(),), daemon=True)
+        watcher.start()
+        monitor_thread = threading.Thread(target=monitor, daemon=True)
+        monitor_thread.start()
+        watcher.join(timeout=5)
+        assert not watcher.is_alive()
+        done.set()
+        monitor_thread.join(timeout=2)
+        active = [snap for snap in snapshots if snap["status"] == "indexing"]
+        assert active
+        scan_snaps = [snap for snap in active if snap["phase"] in ("discovering", "scanning")]
+        process_snaps = [snap for snap in active if snap["phase"] == "processing"]
+        assert scan_snaps and process_snaps
+        assert {snap["total_files"] for snap in scan_snaps} == {5}
+        scan_processed = [snap["processed_files"] for snap in scan_snaps]
+        assert scan_processed == sorted(scan_processed), [
+            (snap["phase"], snap["active_folder"], snap["processed_files"], snap["percent"]) for snap in scan_snaps
+        ]
+        assert {snap["total_files"] for snap in process_snaps} == {5}
+        process_processed = [snap["processed_files"] for snap in process_snaps]
+        assert process_processed == sorted(process_processed), [
+            (snap["phase"], snap["active_folder"], snap["processed_files"], snap["percent"]) for snap in process_snaps
+        ]
+        assert any("folder_a" in str(snap["active_folder"]) for snap in process_snaps)
+        assert any("folder_b" in str(snap["active_folder"]) for snap in process_snaps)
+        final = service.controller.status()
+        assert final["status"] == "idle"
+        assert final["total_files"] == 5
+        assert final["processed_files"] == 5
+        assert final["percent"] == 100.0
     finally:
         service._debouncer.stop()
 

@@ -7,11 +7,11 @@ from typing import Any
 import pandas as pd
 
 from .base import BaseParser, ParseBlock, ParseResult
-from .tabular_parser import sanitize_identifier
+from .tabular_parser import infer_datetime_range, sanitize_identifier
 
 
 class JsonParser(BaseParser):
-    extensions = (".json", ".jsonl", ".ndjson")
+    extensions = (".json", ".jsonl", ".ndjson", ".geojson")
 
     def parse(self, path: str, *, virtual_path: str | None = None) -> ParseResult:
         p = Path(path)
@@ -32,12 +32,35 @@ class JsonParser(BaseParser):
         if isinstance(data, list):
             return self._tabular_or_nested(data, name=p.stem)
         if isinstance(data, dict):
+            if str(data.get("type", "")).lower() == "featurecollection" and isinstance(data.get("features"), list):
+                return self._geojson_features(data, name=p.stem)
             # uniform array in a common key?
             for k, v in data.items():
                 if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
                     return self._tabular_or_nested(v, name=f"{p.stem}_{k}")
             return self._nested_json(data, name=p.stem)
         return ParseResult(blocks=[ParseBlock(text=str(data), section_header=p.stem)])
+
+    def _geojson_features(self, data: dict[str, Any], name: str) -> ParseResult:
+        features = [f for f in (data.get("features") or []) if isinstance(f, dict)]
+        lines: list[str] = []
+        for idx, feature in enumerate(features):
+            props = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
+            parts = [f"{k}={props.get(k)}" for k in sorted(props.keys()) if str(props.get(k, "")).strip()]
+            if parts:
+                lines.append(f"Feature {idx}: " + ", ".join(parts))
+        blocks: list[ParseBlock] = []
+        for start in range(0, len(lines), 25):
+            blocks.append(
+                ParseBlock(
+                    text="\n".join(lines[start:start + 25]),
+                    section_header=f"GeoJSON features: {name}",
+                    metadata={"kind": "geojson_features"},
+                )
+            )
+        if not blocks:
+            blocks.append(ParseBlock(text=f"{name}: GeoJSON with {len(features)} features", section_header=name))
+        return ParseResult(blocks=blocks)
 
     def _tabular_or_nested(self, records: list[Any], name: str) -> ParseResult:
         if records and all(isinstance(r, dict) for r in records):
@@ -73,12 +96,9 @@ class JsonParser(BaseParser):
                 if pd.api.types.is_numeric_dtype(s):
                     table["ranges"][c] = {"min": float(s.min()), "max": float(s.max())}
                 else:
-                    try:
-                        dt = pd.to_datetime(s, errors="coerce").dropna()
-                        if not dt.empty:
-                            table["ranges"][c] = {"min": dt.min().isoformat(), "max": dt.max().isoformat()}
-                    except Exception:
-                        pass
+                    dt_range = infer_datetime_range(s)
+                    if dt_range is not None:
+                        table["ranges"][c] = dt_range
             lines = [f"Table: {name}", f"Rows: {table['row_count']}", "Columns:"]
             for c in cols:
                 rng = table['ranges'].get(c)

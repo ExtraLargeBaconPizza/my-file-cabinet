@@ -21,7 +21,7 @@ EMAIL_ARCHIVE_EXTENSIONS = {
 IMAGE_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".tiff", ".tif", ".webp", ".bmp",
 }
-JSON_EXTENSIONS = {".json", ".jsonl"}
+JSON_EXTENSIONS = {".json", ".jsonl", ".ndjson", ".geojson"}
 
 ALLOWED_EXTENSIONS = (
     DOCUMENT_EXTENSIONS

@@ -106,10 +106,10 @@ class GpuEmbeddingService:
 
     def version(self) -> str:
         if _selected_backend() != "llama":
-            return "hash:v2"
+            return "hash:v3"
         model = self._resolve_model()
         if model is None:
-            return "hash:v2"
+            return "hash:v3"
         try:
             stamp = f"{model.stat().st_size}:{int(model.stat().st_mtime)}"
         except Exception:
@@ -244,7 +244,7 @@ def current_embedding_version() -> str:
         service = get_gpu_embedding_service()
         if service.is_available():
             return service.version()
-    return "hash:v2"
+    return "hash:v3"
 
 
 def embedding_version_for(embedder: Any = None) -> str:

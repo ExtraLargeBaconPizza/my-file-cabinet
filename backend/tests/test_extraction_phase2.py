@@ -171,11 +171,11 @@ def test_embedding_provider_defaults_to_hash_and_falls_back_when_model_missing(t
 
     monkeypatch.delenv("BRIEFCASE_EMBEDDING_BACKEND", raising=False)
     monkeypatch.delenv("BRIEFCASE_EMBEDDING_MODEL", raising=False)
-    assert embeddings.current_embedding_version() == "hash:v2"
+    assert embeddings.current_embedding_version() == "hash:v3"
     assert isinstance(embeddings.resolve_embedder(), LocalEmbedder)
 
     monkeypatch.setenv("BRIEFCASE_EMBEDDING_BACKEND", "llama")
     monkeypatch.setenv("BRIEFCASE_EMBEDDING_MODEL", str(tmp_path / "missing.gguf"))
     service = embeddings.GpuEmbeddingService(models_dir=tmp_path, port=8098)
     assert service.is_available() is False
-    assert service.version() == "hash:v2"
+    assert service.version() == "hash:v3"

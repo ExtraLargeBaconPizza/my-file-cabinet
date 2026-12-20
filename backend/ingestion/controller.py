@@ -56,6 +56,12 @@ class IngestionController:
         self._paused_at: float | None = None
         self._paused_total = 0.0
         self._finalizer: Callable[[], Any] | None = None
+        self._pass_active = False
+        self._pass_total = 0
+        self._pass_processed_offset = 0
+        self._pass_started_at: float | None = None
+        self._pass_paused_at: float | None = None
+        self._pass_paused_total = 0.0
 
     def set_max_workers(self, count: int) -> None:
         with self._lock:
@@ -89,14 +95,80 @@ class IngestionController:
             elapsed -= now - self._paused_at
         return max(0.0, elapsed)
 
+    def _pass_elapsed_locked(self) -> float:
+        if self._pass_started_at is None:
+            return 0.0
+        now = time.monotonic()
+        elapsed = now - self._pass_started_at - self._pass_paused_total
+        if self._pass_paused_at is not None:
+            elapsed -= now - self._pass_paused_at
+        return max(0.0, elapsed)
+
+    def _clear_pass_locked(self) -> None:
+        self._pass_active = False
+        self._pass_total = 0
+        self._pass_processed_offset = 0
+        self._pass_started_at = None
+        self._pass_paused_at = None
+        self._pass_paused_total = 0.0
+
+    def begin_progress_pass(self, total_files: int = 0) -> None:
+        with self._cond:
+            self._pass_active = True
+            self._pass_total = max(0, int(total_files))
+            self._pass_processed_offset = 0
+            self._pass_started_at = time.monotonic()
+            self._pass_paused_at = None
+            self._pass_paused_total = 0.0
+
+    def update_progress_pass(
+        self,
+        *,
+        total_files: int | None = None,
+        processed_offset: int | None = None,
+        emit: bool = True,
+    ) -> dict[str, Any]:
+        with self._cond:
+            if not self._pass_active:
+                return self._snapshot_locked()
+            changed = False
+            if total_files is not None and int(total_files) != self._pass_total:
+                self._pass_total = max(0, int(total_files))
+                changed = True
+            if processed_offset is not None and int(processed_offset) != self._pass_processed_offset:
+                self._pass_processed_offset = max(0, int(processed_offset))
+                changed = True
+            snapshot = self._snapshot_locked()
+            if changed and emit:
+                self._emit_locked("progress")
+            return snapshot
+
+    def end_progress_pass(self) -> None:
+        with self._cond:
+            if self._pass_active and self._state == STATE_IDLE:
+                self._total = self._pass_total
+                self._processed = self._pass_total
+            self._clear_pass_locked()
+
     def _snapshot_locked(self) -> dict[str, Any]:
         total = int(self._total)
         processed = int(self._processed)
-        percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
-        eta_seconds = 0
-        if self._state == STATE_INDEXING and processed > 0 and total > processed:
-            elapsed = self._elapsed_locked()
-            eta_seconds = int(round((elapsed / processed) * (total - processed)))
+        if self._pass_active:
+            total = max(0, int(self._pass_total))
+            processed = max(0, int(self._pass_processed_offset) + int(self._processed))
+            if total > 0:
+                processed = min(processed, total)
+            percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
+            eta_seconds = 0
+            if self._state == STATE_INDEXING and processed > 0 and total > processed:
+                elapsed = self._pass_elapsed_locked()
+                eta_seconds = int(round((elapsed / processed) * (total - processed)))
+        else:
+            percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
+            eta_seconds = 0
+            if self._state == STATE_INDEXING and processed > 0 and total > processed:
+                elapsed = self._elapsed_locked()
+                eta_seconds = int(round((elapsed / processed) * (total - processed)))
         return {
             "status": self._state,
             "phase": self._phase,
@@ -199,7 +271,7 @@ class IngestionController:
             self.wait()
         return snapshot
 
-    def begin_scan(self, folder: str = "") -> int:
+    def begin_scan(self, folder: str = "", *, progress_offset: int | None = None) -> int:
         with self._cond:
             self._batch_id += 1
             scan_id = self._batch_id
@@ -215,6 +287,8 @@ class IngestionController:
             self._started_at = time.monotonic()
             self._paused_at = None
             self._paused_total = 0.0
+            if self._pass_active and progress_offset is not None:
+                self._pass_processed_offset = max(0, int(progress_offset))
             self._emit_locked("progress")
             self._cond.notify_all()
             return scan_id
@@ -262,6 +336,7 @@ class IngestionController:
         active_folder: str = "",
         processor: Callable[..., Any] | None = None,
         finalizer: Callable[[], Any] | None = None,
+        progress_offset: int | None = None,
     ) -> dict[str, Any]:
         resolved = self._resolve_items(items, action, active_folder)
         with self._cond:
@@ -279,6 +354,8 @@ class IngestionController:
                 self._started_at = None
                 self._paused_at = None
                 self._paused_total = 0.0
+                if self._pass_active and progress_offset is not None:
+                    self._pass_processed_offset = max(0, int(progress_offset))
                 self._emit_locked("progress")
                 self._cond.notify_all()
                 return self._snapshot_locked()
@@ -290,6 +367,8 @@ class IngestionController:
             self._phase = "processing"
             self._state = STATE_PAUSED if paused else STATE_INDEXING
             self._finalizer = finalizer
+            if self._pass_active and progress_offset is not None:
+                self._pass_processed_offset = max(0, int(progress_offset))
             workers = self._spawn_workers_locked(scan_id, processor or self._processor, self._cancel_event, finalizer)
             snapshot = self._snapshot_locked()
             self._emit_locked("progress")
@@ -299,7 +378,7 @@ class IngestionController:
             thread.start()
         return snapshot
 
-    def abort_scan(self, scan_id: int) -> dict[str, Any]:
+    def abort_scan(self, scan_id: int, *, progress_offset: int | None = None, emit: bool = True) -> dict[str, Any]:
         with self._cond:
             if self._batch_id != scan_id or self._phase != "scanning":
                 return self._snapshot_locked()
@@ -313,7 +392,10 @@ class IngestionController:
             self._started_at = None
             self._paused_at = None
             self._paused_total = 0.0
-            self._emit_locked("progress")
+            if self._pass_active and progress_offset is not None:
+                self._pass_processed_offset = max(0, int(progress_offset))
+            if emit:
+                self._emit_locked("progress")
             self._cond.notify_all()
             return self._snapshot_locked()
 
@@ -482,8 +564,11 @@ class IngestionController:
     def pause(self) -> dict[str, Any]:
         with self._cond:
             if self._state == STATE_INDEXING:
+                now = time.monotonic()
                 self._state = STATE_PAUSED
-                self._paused_at = time.monotonic()
+                self._paused_at = now
+                if self._pass_active and self._pass_paused_at is None:
+                    self._pass_paused_at = now
                 self._emit_locked("progress")
                 self._cond.notify_all()
             return self._snapshot_locked()
@@ -491,9 +576,13 @@ class IngestionController:
     def resume(self) -> dict[str, Any]:
         with self._cond:
             if self._state == STATE_PAUSED:
+                now = time.monotonic()
                 if self._paused_at is not None:
-                    self._paused_total += time.monotonic() - self._paused_at
+                    self._paused_total += now - self._paused_at
                     self._paused_at = None
+                if self._pass_active and self._pass_paused_at is not None:
+                    self._pass_paused_total += now - self._pass_paused_at
+                    self._pass_paused_at = None
                 self._state = STATE_INDEXING
                 self._emit_locked("progress")
                 self._cond.notify_all()
@@ -514,6 +603,7 @@ class IngestionController:
             self._started_at = None
             self._paused_at = None
             self._paused_total = 0.0
+            self._clear_pass_locked()
             self._emit_locked("progress")
             self._cond.notify_all()
             return self._snapshot_locked()

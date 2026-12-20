@@ -1,12 +1,45 @@
 ﻿from __future__ import annotations
 
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from .base import BaseParser, ParseBlock, ParseResult
+
+
+_DATE_LIKE_RE = re.compile(
+    r"^\s*(?:"
+    r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?(?:[T\s].*)?"
+    r"|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}(?:[T\s].*)?"
+    r"|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}(?:[T\s].*)?"
+    r")\s*$"
+)
+
+
+def infer_datetime_range(series: pd.Series) -> dict[str, str] | None:
+    values = series.dropna()
+    if values.empty:
+        return None
+    sample = [str(v) for v in values.head(25).tolist()]
+    date_like = sum(1 for v in sample if _DATE_LIKE_RE.match(v))
+    if date_like < max(1, len(sample) // 2):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            try:
+                dt = pd.to_datetime(values, errors="coerce", format="mixed")
+            except (TypeError, ValueError):
+                dt = pd.to_datetime(values, errors="coerce")
+        dt = dt.dropna()
+        if dt.empty:
+            return None
+        return {"min": dt.min().isoformat(), "max": dt.max().isoformat()}
+    except Exception:
+        return None
 
 
 def sanitize_identifier(name: str) -> str:
@@ -76,13 +109,9 @@ class TabularParser(BaseParser):
             if pd.api.types.is_numeric_dtype(series):
                 ranges[c] = {"min": float(series.min()), "max": float(series.max())}
             else:
-                # try datetime
-                try:
-                    dt = pd.to_datetime(series, errors="coerce").dropna()
-                    if not dt.empty:
-                        ranges[c] = {"min": dt.min().isoformat(), "max": dt.max().isoformat()}
-                except Exception:
-                    pass
+                dt_range = infer_datetime_range(series)
+                if dt_range is not None:
+                    ranges[c] = dt_range
         return {
             "sheet_name": sheet_name,
             "columns": safe_cols,

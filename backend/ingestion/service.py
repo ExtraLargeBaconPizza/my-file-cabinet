@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
 from backend.storage.duckdb_store import get_duckdb_connection
 from backend.storage.sqlite_store import (
     _utc_now,
@@ -154,6 +156,15 @@ def _cleanup_file_tables(conn, file_id: int) -> None:
         pass
 
 
+def _insert_dataframe(conn, table_name: str, frame: pd.DataFrame) -> None:
+    view = "_mfc_ingest_df"
+    conn.register(view, frame)
+    try:
+        conn.execute(f'INSERT INTO "{table_name}" SELECT * FROM {view}')
+    finally:
+        conn.unregister(view)
+
+
 def _store_tabular_in_duckdb(*, duckdb_path: Path | None, file_id: int, file_path: str, tables: list[dict[str, Any]]) -> None:
     if not tables:
         return
@@ -166,18 +177,29 @@ def _store_tabular_in_duckdb(*, duckdb_path: Path | None, file_id: int, file_pat
             if cols:
                 col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
                 conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
-                placeholders = ", ".join(["?"] * len(cols))
-                bind_rows = [[_duckdb_bind_value(row.get(c)) for c in cols] for row in rows]
+                bind_rows = [
+                    [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
+                    for row in rows
+                ]
                 if bind_rows:
-                    conn.executemany(f'INSERT INTO "{tname}" VALUES ({placeholders})', bind_rows)
+                    frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
+                    _insert_dataframe(conn, tname, frame)
             else:
                 conn.execute(f'CREATE OR REPLACE TABLE "{tname}" (value VARCHAR)')
             conn.execute("DELETE FROM tabular_files WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
             conn.execute("INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count) VALUES (?,?,?,?)", (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows)))))
             conn.execute("DELETE FROM tabular_rows WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-            row_bindings = [(file_id, table["sheet_name"], i, json_dumps(row)) for i, row in enumerate(rows)]
-            if row_bindings:
-                conn.executemany("INSERT INTO tabular_rows(file_id, sheet_name, row_index, row_json) VALUES (?,?,?,?)", row_bindings)
+            if rows:
+                row_frame = pd.DataFrame(
+                    [(file_id, table["sheet_name"], i, json_dumps(row)) for i, row in enumerate(rows)],
+                    columns=["file_id", "sheet_name", "row_index", "row_json"],
+                )
+                view = "_mfc_ingest_rows_df"
+                conn.register(view, row_frame)
+                try:
+                    conn.execute(f"INSERT INTO tabular_rows SELECT * FROM {view}")
+                finally:
+                    conn.unregister(view)
     except Exception:
         _cleanup_file_tables(conn, file_id)
         raise

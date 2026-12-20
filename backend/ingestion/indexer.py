@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -123,7 +124,7 @@ class LocalEmbedder:
         self.dim = dim
 
     def version(self) -> str:
-        return "hash:v2"
+        return "hash:v3"
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         vecs: list[list[float]] = []
@@ -134,8 +135,8 @@ class LocalEmbedder:
                 vecs.append(v)
                 continue
             for tok in tokens[:2000]:
-                h = hash(tok)
-                idx = h % self.dim
+                digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=4).digest()
+                idx = int.from_bytes(digest, "big") % self.dim
                 v[idx] += 1.0
             norm = sum(x*x for x in v) ** 0.5 or 1.0
             vecs.append([x / norm for x in v])

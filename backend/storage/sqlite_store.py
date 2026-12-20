@@ -173,6 +173,10 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)")
+        conn.execute(
+            "DELETE FROM files WHERE NOT EXISTS "
+            "(SELECT 1 FROM file_inventory i WHERE i.file_id = files.file_id)"
+        )
         conn.commit()
 
         now = _utc_now()
@@ -202,6 +206,10 @@ def _sync_files_row(conn: sqlite3.Connection, file_id: int) -> None:
         return
     d = dict(row)
     status = d.get("status") or ("synced" if d.get("ingestion_status") in ("indexed", "warning") else d.get("ingestion_status") or "synced")
+    conn.execute(
+        "DELETE FROM files WHERE file_path=? AND file_id<>?",
+        (d.get("path"), int(d["file_id"])),
+    )
     conn.execute(
         """
         INSERT INTO files(file_id, folder_id, file_path, file_name, file_type, file_size_bytes, mtime_epoch, sha256, chunk_count, status, last_scanned_at)

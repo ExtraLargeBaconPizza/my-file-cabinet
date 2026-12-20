@@ -99,6 +99,13 @@ def test_purge_folder_cascades_sqlite_lancedb_and_duckdb(tmp_path: Path):
         assert links == 0
         remains = conn.execute("SELECT file_id FROM file_inventory").fetchall()
         assert [int(r["file_id"]) for r in remains] == [file_id_b]
+        files_gone = conn.execute(
+            f"SELECT COUNT(*) FROM files WHERE file_id IN ({','.join('?' for _ in ids_a)})",
+            ids_a,
+        ).fetchone()[0]
+        assert files_gone == 0
+        files_remains = conn.execute("SELECT file_id FROM files").fetchall()
+        assert [int(r["file_id"]) for r in files_remains] == [file_id_b]
     finally:
         conn.close()
 
@@ -126,6 +133,49 @@ def test_purge_folder_cascades_sqlite_lancedb_and_duckdb(tmp_path: Path):
     assert all("clients" not in str(c.file_path).lower() for c in res_a["chunks"])
     res_b = retriever.retrieve("UniqueBetaToken vacation policy employees", top_k=5)
     assert any("policy.md" in str(c.file_path).lower() for c in res_b["chunks"])
+
+
+def test_reingesting_same_path_after_purge_succeeds(tmp_path: Path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    note = folder / "note.md"
+    note.write_text("# Note\nReingest token", encoding="utf-8")
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    lance_dir = tmp_path / "lancedb"
+    init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    init_lancedb(lance_dir)
+
+    first = ingest_file(note, sqlite_path=sqlite_path, lancedb_dir=lance_dir, duckdb_path=duck_path, watched_roots=[str(folder)])
+    assert first["status"] in {"indexed", "warning"}
+
+    conn = get_connection(sqlite_path)
+    try:
+        row = add_watched_folder(conn, str(folder))
+    finally:
+        conn.close()
+
+    result = purge_folder(int(row["id"]), sqlite_path=sqlite_path, lancedb_dir=lance_dir, duckdb_path=duck_path)
+    assert result["status"] == "deleted"
+
+    conn = get_connection(sqlite_path)
+    try:
+        add_watched_folder(conn, str(folder))
+    finally:
+        conn.close()
+
+    second = ingest_file(note, sqlite_path=sqlite_path, lancedb_dir=lance_dir, duckdb_path=duck_path, watched_roots=[str(folder)])
+    assert second["status"] in {"indexed", "warning"}, second
+    assert int(second["file_id"]) != int(first["file_id"])
+
+    conn = get_connection(sqlite_path)
+    try:
+        files_rows = conn.execute("SELECT file_id, file_path FROM files").fetchall()
+        assert [(int(r["file_id"]), r["file_path"]) for r in files_rows] == [(int(second["file_id"]), str(note.resolve()))]
+    finally:
+        conn.close()
 
 
 def test_purge_folder_failure_rolls_back_sqlite(tmp_path: Path, monkeypatch):

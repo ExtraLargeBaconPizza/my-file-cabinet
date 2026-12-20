@@ -113,6 +113,37 @@ def test_progress_snapshot_has_required_fields_and_eta():
     assert final["percent"] == 100.0
 
 
+def test_progress_pass_aggregates_totals_across_folders():
+    controller = IngestionController(processor=lambda path: {"status": "indexed"})
+    controller.begin_progress_pass(10)
+
+    first_scan = controller.begin_scan("C:/docs/a", progress_offset=0)
+    controller.update_scan_progress(first_scan, phase="scanning", total_files=4, processed_files=2)
+    snap = controller.status()
+    assert snap["status"] == "indexing"
+    assert snap["total_files"] == 10
+    assert snap["processed_files"] == 2
+    assert snap["percent"] == 20.0
+    assert snap["active_folder"] == "C:/docs/a"
+
+    controller.abort_scan(first_scan, progress_offset=4, emit=False)
+    second_scan = controller.begin_scan("C:/docs/b", progress_offset=4)
+    controller.update_scan_progress(second_scan, phase="scanning", total_files=6, processed_files=1)
+    snap2 = controller.status()
+    assert snap2["total_files"] == 10
+    assert snap2["processed_files"] == 5
+    assert snap2["percent"] == 50.0
+    assert snap2["active_folder"] == "C:/docs/b"
+
+    controller.abort_scan(second_scan, progress_offset=10)
+    controller.end_progress_pass()
+    final = controller.status()
+    assert final["status"] == "idle"
+    assert final["total_files"] == 10
+    assert final["processed_files"] == 10
+    assert final["percent"] == 100.0
+
+
 def test_controller_runs_finalizer_when_batch_finishes():
     from backend.ingestion.controller import IngestionController
 
