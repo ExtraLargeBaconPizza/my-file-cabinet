@@ -1,4 +1,4 @@
-﻿import type { ButtonHTMLAttributes, ReactNode, SVGProps } from "react";
+import type { ButtonHTMLAttributes, ReactNode, SVGProps } from "react";
 import logoUrl from "../assets/logo.png";
 
 export function cx(...values: Array<string | false | null | undefined>): string {

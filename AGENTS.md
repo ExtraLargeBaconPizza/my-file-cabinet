@@ -1,4 +1,4 @@
-﻿# AGENTS.md
+# AGENTS.md
 
 ## Project
 MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for small business professionals.

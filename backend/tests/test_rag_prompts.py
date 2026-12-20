@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from backend.rag.prompts import DOMAIN_PRESETS, get_domain_preset, build_system_prompt
 

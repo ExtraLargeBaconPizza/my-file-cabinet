@@ -1,4 +1,4 @@
-﻿__all__ = []
+__all__ = []
 
 try:
     # Import onnxruntime before pyarrow/pandas load their native DLLs. On Windows,

@@ -1,4 +1,4 @@
-﻿import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { getHardware, getSettings, type HardwareResponse, type Settings } from "./lib/api";
 
 export type ThemePreference = "system" | "light" | "dark";

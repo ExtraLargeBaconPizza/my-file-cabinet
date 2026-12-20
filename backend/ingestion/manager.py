@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from backend.ingestion.watcher import FolderWatcherService, IngestionEventBus, IngestionProgressTracker
 

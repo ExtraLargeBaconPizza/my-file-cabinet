@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppProvider, useApp } from "./store";
 import { OnboardingFlow } from "./components/onboarding/OnboardingFlow";
 import { SettingsDrawer } from "./components/settings/SettingsDrawer";

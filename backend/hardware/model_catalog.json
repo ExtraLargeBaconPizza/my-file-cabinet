@@ -1,4 +1,4 @@
-﻿{
+{
   "models": {
     "tier1": {
       "embedding_backend": "llama",

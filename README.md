@@ -1,4 +1,4 @@
-﻿# MyFileCabiNet
+# MyFileCabiNet
 
 Private, local-first desktop RAG application (Tauri + React + FastAPI + local llama.cpp). Runs fully on-device with no cloud APIs and no telemetry.
 
