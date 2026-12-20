@@ -24,10 +24,10 @@ export function ChatComposer({ input, onInputChange, onSend, busy, onStop, texta
           }
         }}
         placeholder="Ask a question about your connected files..."
-        rows={2}
+        rows={3}
         autoFocus
         aria-label="Ask a question about your connected files"
-        className="h-full max-h-48 min-h-[52px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
+        className="h-full max-h-56 min-h-[84px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
       />
       <div className="flex shrink-0 items-end">
         {busy ? (
