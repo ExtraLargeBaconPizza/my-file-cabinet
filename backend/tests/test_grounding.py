@@ -338,7 +338,8 @@ def test_confidence_scores_and_signals():
     assert refused["score"] <= 20
 
     sql = compute_answer_confidence(route="sql", sql_rows=3, supporting_citations=1, total_citations=1, answer="SQL result")
-    assert sql["level"] == "high"
+    assert sql["level"] == "medium"
+    assert sql["score"] <= 70
     assert sql["signals"]["route"] == "sql"
     sql_empty = compute_answer_confidence(route="sql", sql_rows=0, supporting_citations=1, total_citations=1, answer="No matching rows")
     assert sql_empty["abstained"] is True
@@ -627,6 +628,51 @@ def test_answer_verifier_soft_escalation_preserves_answer_instead_of_refusing():
     assert outcome.final_answer != grounded_refusal()
 
 
+def test_deterministic_verifier_checks_claim_against_its_own_citation():
+    chunks = [
+        _chunk("c1", "Revenue was $41.8 million in 2019."),
+        _chunk("c2", "Expenses were $99 million in 2020.", file_id=2, path="C:/docs/b.pdf"),
+    ]
+    answer = (
+        "Expenses were $99 million in 2020. [[cite:1:1:c1]] "
+        "Revenue was $41.8 million in 2019. [[cite:2:1:c2]]"
+    )
+    res = verify_deterministic("What were revenue and expenses?", answer, chunks)
+    assert res.verdict == "fail"
+    assert any(r.startswith("claim_citation_mismatch:unsupported_number") for r in res.reasons)
+
+
+def test_answer_verifier_does_not_replace_soft_escalation_with_llm_correction():
+    chunks = [_chunk("c1", "Jane Smith leads the account team in Denver.")]
+    answer = "Jane Smith leads the account team in Denver, and Bob Jones approves the budget. [[cite:1:1:c1]]"
+    det = verify_deterministic("Who leads the account team?", answer, chunks)
+    assert det.verdict == "escalate", det.reasons
+    llm = _FakeVerifyLLM(
+        '{"verdict":"unsupported","corrected_answer":"Jane Smith leads the account team in Denver.","reason":"extra claim"}'
+    )
+    outcome = asyncio.run(
+        AnswerVerifier(llm, mode="enforce").verify(question="Who leads the account team?", answer=answer, chunks=chunks)
+    )
+    assert outcome.revised is True
+    assert outcome.final_answer.startswith(answer)
+    assert "Bob Jones" in outcome.final_answer
+    assert outcome.final_answer != "Jane Smith leads the account team in Denver."
+
+
+def test_answer_verifier_refuses_hard_failure_even_if_llm_says_supported():
+    chunks = [_chunk("c1", "Revenue was $41.8 million in 2019.")]
+    llm = _FakeVerifyLLM('{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+    outcome = asyncio.run(
+        AnswerVerifier(llm, mode="enforce").verify(
+            question="What was revenue?",
+            answer="Revenue was $99 million in 2019. [[cite:1:1:c1]]",
+            chunks=chunks,
+        )
+    )
+    assert outcome.revised is True
+    assert outcome.final_answer == grounded_refusal()
+
+
 def test_empty_answer_fails_verification_and_becomes_refusal():
     chunks = [_chunk("c1", "Revenue was 41.8 million.")]
     det = verify_deterministic("What was revenue?", "", chunks)
@@ -638,7 +684,7 @@ def test_empty_answer_fails_verification_and_becomes_refusal():
     assert outcome.final_answer == grounded_refusal()
 
 
-def test_question_fidelity_near_miss_checks():
+def test_question_fidelity_keeps_general_period_check_only():
     period_chunks = [_chunk("c1", "The Normans gave their name to Normandy in the 10th and 11th centuries.")]
     period = verify_deterministic(
         "Who gave their name to Normandy in the 1000's and 1100's?",
@@ -648,32 +694,15 @@ def test_question_fidelity_near_miss_checks():
     assert period.verdict == "fail"
     assert "period_mismatch" in period.reasons
 
+    from backend.rag.grounding import _question_fidelity_failures
+
     modern_chunks = [_chunk("c1", "The Norman dynasty had a major impact on medieval Europe.")]
-    modern = verify_deterministic(
+    assert _question_fidelity_failures(
         "What type of major impact did the Norman dynasty have on modern Europe?",
         "The Norman dynasty had a major political impact on medieval Europe. [[cite:1:1:c1]]",
-        modern_chunks,
-    )
-    assert modern.verdict == "fail"
-    assert "qualifier_mismatch:modern" in modern.reasons
-
-    phr_chunks = [_chunk("c1", "The Normans were famed for their martial spirit and Christian piety.")]
-    phrase = verify_deterministic(
-        "Who was famed for their Christian spirit?",
-        "The Normans were famed for their Christian spirit. [[cite:1:1:c1]]",
-        phr_chunks,
-    )
-    assert phrase.verdict == "fail"
-    assert any(r.startswith("requested_phrase_not_in_evidence") for r in phrase.reasons)
-
-    rev_chunks = [_chunk("c1", "The Norse raiders swore fealty to King Charles III of West Francia.")]
-    rev = verify_deterministic(
-        "Who did King Charles III swear fealty to?",
-        "King Charles III of West Francia was sworn fealty to by Norse raiders. [[cite:1:1:c1]]",
-        rev_chunks,
-    )
-    assert rev.verdict == "fail"
-    assert "reversed_relation" in rev.reasons
+        modern_chunks[0].text,
+        "open",
+    ) == []
 
 
 def test_refusal_detection_handles_adverbs():

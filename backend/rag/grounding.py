@@ -446,53 +446,97 @@ def _period_centuries(text: str) -> set[int]:
 
 
 def _question_fidelity_failures(question: str, answer: str, evidence_text: str, shape: str) -> list[str]:
-    """Detect answers that address a nearby fact instead of the question.
+    """Detect general period substitutions without benchmark-specific phrase rules.
 
-    Covers common near-miss patterns: period substitution, modern/medieval
-    qualifier swaps, reversed subject/object relations, and attribute phrases
-    that do not actually appear in the evidence (for example "Christian
-    spirit" when the evidence says "martial spirit" and "Christian piety").
+    Richer near-miss contradictions are left to claim-level evidence checks and
+    the verifier; corpus-specific regexes do not generalize across businesses.
     """
     q = strip_citation_tags(question or "")
     a = strip_citation_tags(answer or "")
-    ev = evidence_text or ""
-    ev_low = re.sub(r"\s+", " ", ev.lower())
-    a_low = re.sub(r"\s+", " ", a.lower())
     failures: list[str] = []
-
     q_periods = _period_centuries(q)
     a_periods = _period_centuries(a)
     if q_periods and a_periods and q_periods != a_periods:
         failures.append("period_mismatch")
-
-    lead = a_low[:500]
-    if re.search(r"\bmodern\b", q, re.IGNORECASE) and re.search(r"\bmedieval\b", lead, re.IGNORECASE) and not re.search(r"\bmodern\b", lead, re.IGNORECASE):
-        failures.append("qualifier_mismatch:modern")
-
-    m_attribute = re.search(
-        r"\b(?:famed|known|renowned|noted)\s+for\s+(?:their|its|his|her|the)?\s*([A-Za-z][\w'’-]*(?:\s+[A-Za-z][\w'’-]*){0,3})",
-        q,
-        re.IGNORECASE,
-    )
-    if m_attribute:
-        phrase = re.sub(r"\s+", " ", m_attribute.group(1).strip().lower())
-        if len(phrase.split()) >= 2 and phrase not in ev_low:
-            failures.append(f"requested_phrase_not_in_evidence:{phrase[:60]}")
-
-    m_reversed = re.match(r"^\s*who\s+did\s+(.+?)\s+\w+(?:\s+\w+)?\s+to\b", q, re.IGNORECASE)
-    if m_reversed:
-        subject = m_reversed.group(1).strip().lower()
-        if subject and subject in a_low and re.search(r"\bwas\b.+\bby\b", a_low):
-            failures.append("reversed_relation")
-
-    if shape == "polar":
-        first_word = a_low.split(None, 1)[0].strip(".,:;!?") if a_low else ""
-        if first_word in {"yes", "no"} and re.search(
-            r"\b(?:might have|may have|limited prognostic|does not confirm|did not confirm|not confirm|inconclusive|small (?:sample|study)|cannot determine|could not determine)\b",
-            ev_low,
-        ):
-            failures.append("definitive_answer_to_hedged_evidence")
     return failures
+
+
+def _split_claim_segments(answer: str) -> list[str]:
+    """Split an answer into sentence claims, attaching citation tags to the prior sentence."""
+    segments: list[str] = []
+    leading_tags_re = re.compile(r"^((?:\[\[cite:[^\]]+\]\]\s*)+)(.*)$", re.DOTALL)
+    for part in _split_sentences(str(answer or "")):
+        rest = part.strip()
+        if not rest:
+            continue
+        match = leading_tags_re.match(rest)
+        if match and segments:
+            tags = match.group(1).strip()
+            if tags:
+                segments[-1] = segments[-1].rstrip() + " " + tags
+            rest = match.group(2).strip()
+            if not rest:
+                continue
+        segments.append(rest)
+    return segments
+
+
+def _segment_citation_failures(
+    *,
+    segment: str,
+    segment_index: int,
+    chunk_map: dict[str, Any],
+    clean_question: str,
+    question_bases: list[float],
+    shape: str,
+) -> tuple[list[str], list[str]]:
+    """Return (hard_failures, escalations) for one cited claim."""
+    clean_segment = strip_citation_tags(segment)
+    cited_ids = extract_citation_chunk_ids(segment)
+    cited_chunks = [chunk_map[cid] for cid in cited_ids if cid in chunk_map]
+    if not cited_chunks:
+        return [], []
+    segment_evidence = "\n".join(_chunk_text(c) for c in cited_chunks)
+    evidence_with_question = segment_evidence + "\n" + clean_question
+    hard: list[str] = []
+    soft: list[str] = []
+
+    seg_mentions = _extract_number_mentions(segment_evidence)
+    seg_numbers = [m.base for m in seg_mentions]
+    seg_scales = _extract_scale_hints(segment_evidence)
+    seg_allowed_all = _apply_scale_factors(seg_numbers, {_SCALE[s] for s in seg_scales if s in _SCALE})
+    arithmetic = shape == "quantitative" or bool(
+        re.search(
+            r"\b(times|multipl\w*|divid\w*|percent\w*|ratio|average|mean|sum|total|add\w*|subtract\w*|minus|plus|difference)\b",
+            clean_question + " " + clean_segment,
+            re.IGNORECASE,
+        )
+    )
+    allowed_base = seg_numbers + _derived_numbers(seg_numbers) + _year_span_numbers(seg_numbers + question_bases)
+    if arithmetic:
+        allowed_base.extend([0.0, 1.0, 2.0, 100.0])
+    for mention in _extract_number_mentions(clean_segment):
+        if mention.scale:
+            scaled_match = _num_supported(mention.value, seg_allowed_all + question_bases)
+            base_match = _num_supported(mention.base, allowed_base + question_bases)
+            supported = scaled_match or (base_match and mention.scale in seg_scales)
+        else:
+            supported = _num_supported(mention.value, allowed_base + question_bases)
+        if not supported:
+            hard.append(f"claim_citation_mismatch:unsupported_number:{_fmt_num(mention.value)}")
+
+    seg_dates = _extract_dates(evidence_with_question)
+    for d in _extract_dates(clean_segment):
+        if d not in seg_dates:
+            hard.append(f"claim_citation_mismatch:unsupported_date:{d[0]:04d}-{d[1]:02d}-{d[2]:02d}")
+    seg_lower = evidence_with_question.lower()
+    for email in _extract_emails(clean_segment):
+        if email not in seg_lower:
+            hard.append(f"claim_citation_mismatch:unsupported_email:{email}")
+    for identifier in _extract_ids(clean_segment):
+        if identifier not in re.sub(r"\s+", " ", seg_lower):
+            hard.append(f"claim_citation_mismatch:unsupported_id:{identifier}")
+    return hard, soft
 
 
 def _select_support_chunks(answer: str, chunks: list[Any]) -> tuple[list[Any], list[str]]:
@@ -698,6 +742,28 @@ def verify_deterministic(question: str, answer: str, chunks: list[Any]) -> Verif
         if fidelity_issue not in fail_reasons:
             fail_reasons.append(fidelity_issue)
             unsupported.append(fidelity_issue)
+
+    # If the answer uses citation tags, hard facts in a cited sentence must be
+    # supported by the source(s) that sentence actually cites, not merely by
+    # some other retrieved chunk. Uncited paraphrase sentences are left to the
+    # prompt/LLM verifier so a trailing citation for a paragraph is not punished.
+    if extract_citation_chunk_ids(answer):
+        all_chunks_by_id = {_chunk_id(c): c for c in chunks if _chunk_id(c)}
+        for claim_index, claim in enumerate(_split_claim_segments(answer)):
+            if not strip_citation_tags(claim).strip() or not extract_citation_chunk_ids(claim):
+                continue
+            hard_claim_reasons, _soft_claim_reasons = _segment_citation_failures(
+                segment=claim,
+                segment_index=claim_index,
+                chunk_map=all_chunks_by_id,
+                clean_question=clean_question,
+                question_bases=question_bases,
+                shape=shape,
+            )
+            for reason in hard_claim_reasons:
+                if reason not in fail_reasons:
+                    fail_reasons.append(reason)
+                    unsupported.append(reason)
 
     support_tokens = _content_tokens(evidence_text)
     if shape == "polar":
@@ -981,12 +1047,14 @@ def compute_answer_confidence(
     verifier_label = "not_run"
     if route == "sql":
         verifier_label = "deterministic_sql"
+        # SQL execution is exact, but a non-empty result is not by itself a
+        # calibrated confidence signal; keep it medium until evidence checks run.
         if sql_rows is None:
-            score = 55
+            score = 50
         elif sql_rows > 0:
-            score = 90
+            score = 62
         else:
-            score = 30
+            score = 25
     else:
         if outcome is not None:
             if outcome.llm_verdict:
@@ -1188,13 +1256,7 @@ class AnswerVerifier:
         )
         final = original
         revised = False
-        fidelity_prefixes = (
-            "period_mismatch",
-            "qualifier_mismatch:",
-            "requested_phrase_not_in_evidence:",
-            "reversed_relation",
-            "definitive_answer_to_hedged_evidence",
-        )
+        fidelity_prefixes = ("period_mismatch",)
         has_fidelity_issue = any(str(reason).startswith(fidelity_prefixes) for reason in det.reasons)
         if llm_result.verdict == "supported":
             if has_fidelity_issue:
@@ -1204,13 +1266,21 @@ class AnswerVerifier:
                 else:
                     final = grounded_refusal()
                 revised = final != original
+            elif det.verdict == "fail":
+                # A same-model verifier must not overrule a hard deterministic
+                # failure (invented number/date/identifier). Refuse instead.
+                final = grounded_refusal()
+                revised = True
             else:
                 final = original
         elif llm_result.verdict == "unsupported":
             corrected = llm_result.corrected_answer.strip()
             if corrected and _canonical_answer_text(corrected) == _canonical_answer_text(original):
                 final = original
-            elif corrected and verify_deterministic(question, corrected, chunks).verdict != "fail":
+            elif corrected and det.verdict == "fail" and verify_deterministic(question, corrected, chunks).verdict != "fail":
+                # Only replace a hard-failing answer with a verified correction.
+                # Soft escalations keep the original and add a caveat to avoid
+                # false corrections from same-model verifier disagreements.
                 final = corrected
             elif det.verdict == "fail":
                 final = grounded_refusal()
