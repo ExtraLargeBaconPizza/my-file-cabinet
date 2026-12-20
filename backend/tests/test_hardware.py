@@ -1,7 +1,5 @@
 ﻿from __future__ import annotations
 
-from pathlib import Path
-
 from backend.hardware.probe import compute_safe_vram_budget_gb, compute_cpu_ram_budget_gb
 
 

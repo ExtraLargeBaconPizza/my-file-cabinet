@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from backend.ingestion.filters import iter_allowed_files
 from backend.ingestion.manager import get_ingestion_manager
 from backend.storage.purger import canonical_path, purge_folder
-from backend.storage.sqlite_store import add_watched_folder, get_connection, list_watched_folders, remove_watched_folder
+from backend.storage.sqlite_store import add_watched_folder, get_connection, list_watched_folders
 
 router = APIRouter(prefix="/api", tags=["ingestion"])
 

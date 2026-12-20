@@ -1,7 +1,6 @@
 ﻿from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import time
 from dataclasses import dataclass, asdict
@@ -10,7 +9,7 @@ from typing import Any
 import psutil
 
 from backend.config import WATCHDOG_POLL_SECONDS
-from backend.hardware.probe import detect_gpus, probe_hardware
+from backend.hardware.probe import detect_gpus
 from backend.inference.manager import get_inference_manager
 
 

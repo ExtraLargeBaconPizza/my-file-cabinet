@@ -2,7 +2,6 @@
 
 import shutil
 from pathlib import Path
-from typing import Any
 
 import lancedb
 from lancedb.pydantic import LanceModel, Vector

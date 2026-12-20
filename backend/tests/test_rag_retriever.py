@@ -4,8 +4,8 @@ from pathlib import Path
 
 from backend.rag.retriever import CrossEncoderReranker, HybridRetriever, parse_date_range
 from backend.rag.prompts import get_domain_preset
-from backend.storage.lancedb_store import init_lancedb, open_chunks_table
-from backend.storage.sqlite_store import init_sqlite, get_connection, insert_entity_links
+from backend.storage.lancedb_store import init_lancedb
+from backend.storage.sqlite_store import init_sqlite
 from backend.ingestion.indexer import LocalEmbedder
 
 
