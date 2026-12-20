@@ -94,15 +94,18 @@ _BRIDGE_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
         r"\b(?:spouse|partner|wife|husband|child|children|mother|father|parent|sibling|grandmother|grandfather|grandparent|paternal|maternal)\s+of\b",
-        r"\b(?:owner|founder|co-founder|employer|employee|manager|director|president|ceo|head|leader|manufacturer|distributor|supplier|vendor|successor|predecessor|author|creator|producer|composer|inventor|developer|publisher)\s+of\b",
+        r"\b(?:owner|founder|co-founder|employer|employee|manager|director|president|ceo|head|leader|manufacturer|distributor|supplier|vendor|successor|predecessor|author|creator|producer|composer|inventor|developer|publisher|operator|builder|architect|designer|representative|agent|member|partner)\s+of\b",
         r"\bsucceeded\s+(?:the\s+)?(?:owner|founder|company|president|ceo|director|manager|leader|head)\b",
-        r"\b(?:company|organi[sz]ation|group|business|institution|agency|entity|person|team|club|work|title|product|service|project|program|event|venue|publication)\s+(?:that|who|where|which)\b",
-        r"\bsame\s+(?:nationality|citizenship|country|city|state|province|region|neighborhood|school|university|team|organization|company|employer|industry|profession)\b",
+        r"\b(?:owned|operated|managed|founded|formed|led|headed|produced|directed|written|composed|invented|designed|distributed|published|manufactured|built|created|developed|run|supported|funded|backed|sponsored|represented|employed)\s+by\b",
+        r"\b(?:company|organi[sz]ation|group|business|institution|agency|entity|person|individual|team|club|band|artist|work|title|show|film|movie|album|song|book|novel|series|game|event|tournament|competition|award|prize|product|service|project|program|publication|position|role|office|job|venue|arena|stadium|place|location|facility|building|site|room|hall|theater|theatre|center|centre)\s+(?:that|who|where|which)\b",
+        r"\b(?:member|part|subsidiary|division|department|branch)\s+of\b",
+        r"\bsame\s+(?:nationality|citizenship|country|city|state|province|region|neighborhood|school|university|team|organi[sz]ation|company|employer|industry|profession)\b",
         r"\bwhich\s+(?:one\s+)?(?:is|was|comes?|came)\s+(?:first|earlier|later|older|younger|larger|smaller|bigger|higher|lower|newer)\b",
         r"\b(?:position|role|office|title)\s+(?:was\s+)?held\s+by\b",
         r"\b(?:who|what|which)\s+(?:company|organi[sz]ation|entity|person)\s+owns\b|\bwho\s+owns\s+(?:the\s+)?\b",
-        r"\b\w+'s\s+(?:paternal\s+|maternal\s+)?(?:[a-z][a-z'-]*\s+){0,2}(?:grandfather|grandmother|father|mother|spouse|child|wife|husband|partner|employer|sibling|manager|director|president|ceo|owner|founder|company|business|organization)\b",
+        r"\b\w+'s\s+(?:paternal\s+|maternal\s+)?(?:[a-z][a-z'-]*\s+){0,2}(?:grandfather|grandmother|father|mother|spouse|child|children|wife|husband|partner|employer|sibling|manager|director|president|ceo|owner|founder|company|business|organi[sz]ation|successor|predecessor|supplier|vendor|client|customer|subsidiary|headquarters|location|country|city|birthplace)\b",
         r"\b(?:parent|subsidiary|affiliate)\s+(?:company|organi[sz]ation|entity)?\b",
+        r"\b(?:can|does|did|will|would|holds?|seats?)\s+(?:seat|hold|accommodate|house|fit)\s+(?:how many|what|which)\b|\b(?:seats?|holds?|capacity)\s+(?:how many|what)\b",
     )
 ]
 
@@ -317,11 +320,17 @@ class IntentRouter:
                 heur.domain_hint = domain_hint
             if heur and heur.intent == "META":
                 return heur
+            if intent == "META":
+                return heur or RouteDecision(
+                    intent="DIRECT_LOOKUP",
+                    thinking_enabled=False,
+                    filters=filters,
+                    reason="llm meta rejected; grounded lookup fallback",
+                    domain_hint=domain_hint,
+                )
             if heur and heur.intent == "MULTIHOP_REASONING" and heur.reason == "heuristic: multihop bridge" and intent != "MULTIHOP_REASONING":
                 return heur
             if heur and heur.intent == "TABULAR_ANALYTICS" and intent != "TABULAR_ANALYTICS":
-                return heur
-            if heur and heur.intent != "META" and intent == "META":
                 return heur
             if heur and heur.intent == "DIRECT_LOOKUP" and intent == "TABULAR_ANALYTICS":
                 ql = query.lower()

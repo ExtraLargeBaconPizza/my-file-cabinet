@@ -23,6 +23,92 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _table_name_for(file_id: Any, sheet_name: Any) -> str:
+    return f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
+
+
+def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True) -> list[dict[str, Any]]:
+    """Return schema metadata for all indexed DuckDB tables."""
+    from backend.storage.duckdb_store import open_duckdb
+
+    cards: list[dict[str, Any]] = []
+    try:
+        with open_duckdb(duckdb_path) as conn:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT file_id, file_path, sheet_name, row_count, column_headers_json
+                    FROM tabular_files
+                    ORDER BY file_path, sheet_name
+                    LIMIT ?
+                    """,
+                    (max(1, int(limit)),),
+                ).fetchall()
+            except Exception:
+                legacy_rows = conn.execute(
+                    """
+                    SELECT file_id, file_path, sheet_name, row_count
+                    FROM tabular_files
+                    ORDER BY file_path, sheet_name
+                    LIMIT ?
+                    """,
+                    (max(1, int(limit)),),
+                ).fetchall()
+                rows = [tuple(r) + (None,) for r in legacy_rows]
+            for file_id, file_path, sheet_name, row_count, headers_json in rows:
+                if file_id is None:
+                    continue
+                table_name = _table_name_for(file_id, sheet_name)
+                try:
+                    header_map = json.loads(headers_json or "{}") or {}
+                except Exception:
+                    header_map = {}
+                display_cols: list[str] = []
+                column_names: list[str] = []
+                column_headers: list[str] = []
+                try:
+                    safe_table = table_name.replace('"', '""')
+                    col_rows = conn.execute(f'PRAGMA table_info("{safe_table}")').fetchall()
+                    for col in col_rows[:200]:
+                        name = str(col[1])
+                        column_names.append(name)
+                        original = header_map.get(name) if isinstance(header_map, dict) else None
+                        if original is not None and str(original).strip():
+                            column_headers.append(str(original))
+                        display_cols.append(f"{original} [{name}]" if original and str(original) != name else name)
+                except Exception:
+                    pass
+                sample_lines: list[str] = []
+                if include_samples:
+                    try:
+                        safe_table = table_name.replace('"', '""')
+                        rel = conn.execute(f'SELECT * FROM "{safe_table}" LIMIT 2')
+                        sample_cols = [str(d[0]) for d in rel.description] if rel.description else column_names
+                        for sample_row in rel.fetchall():
+                            record = {str(col): str(value)[:120] for col, value in zip(sample_cols, sample_row)}
+                            sample_lines.append(json.dumps(record, ensure_ascii=False, default=str)[:500])
+                    except Exception:
+                        sample_lines = []
+                text = f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
+                if display_cols:
+                    text += "\nColumns:\n- " + "\n- ".join(display_cols)
+                if sample_lines:
+                    text += "\nSample rows:\n- " + "\n- ".join(sample_lines)
+                cards.append({
+                    "file_id": file_id,
+                    "file_path": str(file_path or ""),
+                    "section_header": f"Table Schema: {sheet_name}",
+                    "text": text,
+                    "table_name": table_name,
+                    "sheet_name": str(sheet_name),
+                    "column_names": column_names,
+                    "column_headers": column_headers,
+                })
+    except Exception:
+        pass
+    return cards
+
+
 def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
     table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
     cards: list[dict[str, Any]] = []
@@ -74,67 +160,20 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
             "table_name": table_name,
             "sheet_name": sheet_name,
         })
-        if len(cards) >= max(limit, 8) and not wants_tabular:
-            break
+    # Always merge DuckDB metadata so indexed tables without a retrievable
+    # LanceDB schema chunk (or with FTS misses) remain available for SQL.
+    db_cards = list_indexed_table_cards(duckdb_path=duckdb_path, limit=max(int(limit), 500))
+    seen_db = {(c.get("file_id"), str(c.get("table_name") or "")) for c in cards}
+    for card in db_cards:
+        key = (card.get("file_id"), str(card.get("table_name") or ""))
+        if key not in seen_db:
+            cards.append(card)
+            seen_db.add(key)
     if cards:
+        relevant = _pick_relevant_schema_cards(query, cards)
+        if relevant:
+            return relevant[:limit]
         return cards[:limit]
-    # Fallback: list indexed tabular files directly from DuckDB metadata.
-    try:
-        from backend.storage.duckdb_store import open_duckdb
-        enriched: list[tuple[Any, Any, Any, Any, list[str]]] = []
-        with open_duckdb(duckdb_path) as conn:
-            try:
-                rows = conn.execute(
-                    """
-                    SELECT file_id, file_path, sheet_name, row_count, column_headers_json
-                    FROM tabular_files
-                    ORDER BY file_path, sheet_name
-                    LIMIT ?
-                    """,
-                    (max(int(limit), 100),),
-                ).fetchall()
-            except Exception:
-                legacy_rows = conn.execute(
-                    """
-                    SELECT file_id, file_path, sheet_name, row_count
-                    FROM tabular_files
-                    ORDER BY file_path, sheet_name
-                    LIMIT ?
-                    """,
-                    (max(int(limit), 100),),
-                ).fetchall()
-                rows = [tuple(r) + (None,) for r in legacy_rows]
-            for file_id, file_path, sheet_name, row_count, headers_json in rows:
-                table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
-                try:
-                    header_map = json.loads(headers_json or "{}") or {}
-                except Exception:
-                    header_map = {}
-                display_cols: list[str] = []
-                try:
-                    col_rows = conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()
-                    for col in col_rows[:20]:
-                        name = str(col[1])
-                        original = header_map.get(name) if isinstance(header_map, dict) else None
-                        display_cols.append(f"{original} [{name}]" if original and str(original) != name else name)
-                except Exception:
-                    display_cols = []
-                enriched.append((file_id, file_path, sheet_name, row_count, display_cols))
-        for file_id, file_path, sheet_name, row_count, display_cols in enriched:
-            table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
-            text = f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
-            if display_cols:
-                text += "\nColumns:\n- " + "\n- ".join(display_cols)
-            cards.append({
-                "file_id": file_id,
-                "file_path": file_path,
-                "section_header": f"Table Schema: {sheet_name}",
-                "text": text,
-                "table_name": table_name,
-                "sheet_name": str(sheet_name),
-            })
-    except Exception:
-        pass
     return cards
 
 
@@ -145,6 +184,21 @@ _FILTER_STOPWORDS = {
     "had", "will", "would", "should", "can", "could", "about", "there", "their",
 }
 _TABULAR_KEYWORDS = ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table")
+_TABULAR_QUESTION_CUE_RE = re.compile(
+    r"\b(total|sum|average|avg|mean|count|how many|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
+    r"highest|lowest|largest|smallest|percent(?:age)?|ratio|proportion|rate|increase|decrease|change|"
+    r"difference|rank|order|sort|compare)\b",
+    re.IGNORECASE,
+)
+_SCHEMA_BOILERPLATE_TOKENS = {
+    "duckdb", "table", "tables", "source", "header", "headers", "rows", "columns", "column",
+    "sample", "schema", "min", "max", "object", "int64", "float64", "unknown",
+}
+_SCHEMA_META_STOPTOKENS = {
+    "sample", "data", "dataset", "file", "files", "sheet", "table", "tables", "csv", "tsv",
+    "xlsx", "xls", "json", "jsonl", "parquet", "source", "docs", "document", "documents",
+    "index", "export", "report", "reports", "tbl",
+}
 _CHUNK_TAG_RE = re.compile(r"^\[[^\]]+\]\s*", re.MULTILINE)
 
 
@@ -168,30 +222,113 @@ def _looks_like_table_ref(query: str, table_name: str, sheet_name: str, file_pat
     return any(t in q for t in tokens)
 
 
-def _schema_card_score(query: str, card: dict[str, Any]) -> int:
+def _has_tabular_cue(query: str) -> bool:
+    ql = str(query or "").lower()
+    return any(k in ql for k in _TABULAR_KEYWORDS) or bool(_TABULAR_QUESTION_CUE_RE.search(ql))
+
+
+def _card_column_metadata(card: dict[str, Any]) -> tuple[list[str], list[str], set[str]]:
+    names = [str(x) for x in (card.get("column_names") or []) if str(x).strip()]
+    headers = [str(x) for x in (card.get("column_headers") or []) if str(x).strip()]
+    if names or headers:
+        tokens = _query_tokens(" ".join([*names, *headers])) - _SCHEMA_BOILERPLATE_TOKENS
+        return names, headers, tokens
+    text = str(card.get("text") or "")
+    block = text.split("Sample rows:", 1)[0]
+    if "Columns:" in block:
+        block = block.split("Columns:", 1)[1]
+    for line in block.splitlines():
+        item = line.strip()
+        if not item.startswith("- "):
+            continue
+        item = item[2:].strip()
+        if not item:
+            continue
+        first = item.split()[0]
+        if first and len(first) < 80:
+            names.append(first)
+        m_hdr = re.search(r"source header:\s*([^)]+)\)", item, re.IGNORECASE)
+        if m_hdr:
+            headers.append(m_hdr.group(1).strip())
+    tokens = _query_tokens(block) - _SCHEMA_BOILERPLATE_TOKENS
+    return names, headers, tokens
+
+
+def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | None:
     q_tokens = _query_tokens(query)
     if not q_tokens:
-        return 0
-    meta = " ".join([str(card.get("table_name", "")), str(card.get("sheet_name", "")), str(card.get("file_path", ""))])
-    meta_tokens = _query_tokens(meta)
-    text = str(card.get("text", ""))
-    columns_block = text.split("Sample rows:", 1)[0]
-    column_tokens = _query_tokens(columns_block)
-    return 2 * len(q_tokens & meta_tokens) + len(q_tokens & (column_tokens - meta_tokens))
+        return None
+    q_lower = str(query or "").lower()
+    file_name = Path(str(card.get("file_path") or "")).name
+    meta_tokens = _query_tokens(
+        " ".join([file_name, str(card.get("table_name") or ""), str(card.get("sheet_name") or "")])
+    ) - _SCHEMA_BOILERPLATE_TOKENS - _SCHEMA_META_STOPTOKENS
+    names, headers, column_tokens = _card_column_metadata(card)
+    meta_overlap = q_tokens & meta_tokens
+    col_overlap = q_tokens & (column_tokens - meta_tokens)
+    phrase_hits: set[str] = set()
+    for label in [*names, *headers]:
+        value = str(label).strip().lower()
+        if len(value) < 3:
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])", q_lower):
+            phrase_hits.add(value)
+    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits)
+    return {
+        "score": score,
+        "meta_overlap": meta_overlap,
+        "col_overlap": col_overlap,
+        "phrase_hits": phrase_hits,
+    }
+
+
+def _schema_card_score(query: str, card: dict[str, Any]) -> int:
+    details = _card_match_details(query, card)
+    return int(details["score"]) if details else 0
+
+
+def match_indexed_tabular_tables(
+    query: str,
+    *,
+    duckdb_path=None,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Find indexed tables whose file/sheet/column metadata matches a question."""
+    cards = list_indexed_table_cards(duckdb_path=duckdb_path, include_samples=False)
+    if not cards:
+        return []
+    has_cue = _has_tabular_cue(query)
+    matches: list[tuple[int, dict[str, Any]]] = []
+    for card in cards:
+        details = _card_match_details(query, card)
+        if not details:
+            continue
+        accepted = bool(
+            details["meta_overlap"]
+            or details["phrase_hits"]
+            or len(details["col_overlap"]) >= 2
+            or (details["col_overlap"] and has_cue)
+        )
+        if accepted and details["score"] > 0:
+            matches.append((int(details["score"]), card))
+    if not matches:
+        return []
+    matches.sort(key=lambda item: item[0], reverse=True)
+    top_score = matches[0][0]
+    threshold = max(2, (top_score * 2 + 2) // 3)
+    return [card for score, card in matches if score >= threshold][: max(1, int(limit))]
 
 
 def _pick_relevant_schema_cards(query: str, schema_cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    q = query.lower()
-    has_tabular_intent = any(k in q for k in _TABULAR_KEYWORDS) or bool(
-        re.search(r"\b(total|sum|average|avg|count|how many|max|min|group by|top\s+\d+|percent(?:age)?)\b", q)
-    )
+    has_tabular_intent = _has_tabular_cue(query)
     scored = [(_schema_card_score(query, card), card) for card in schema_cards]
     scored = [(score, card) for score, card in scored if score > 0]
     if scored:
         scored.sort(key=lambda item: item[0], reverse=True)
         top_score = scored[0][0]
         if top_score >= 2:
-            return [card for _, card in scored[:4]]
+            threshold = max(2, (top_score * 2 + 2) // 3)
+            return [card for score, card in scored if score >= threshold][:4]
         if top_score >= 1 and has_tabular_intent:
             return [card for _, card in scored[:2]]
     if has_tabular_intent and len(schema_cards) <= 3:
@@ -548,6 +685,23 @@ class RAGService:
             if filters:
                 route.filters = {**route.filters, **filters}
             route.filters = _sanitize_route_filters(route.filters, sqlite_path=self.sqlite_path, query=message)
+            if route.intent == "DIRECT_LOOKUP":
+                matched_tables = await asyncio.to_thread(
+                    match_indexed_tabular_tables,
+                    message,
+                    duckdb_path=self.duckdb_path,
+                )
+                if matched_tables:
+                    route.intent = "TABULAR_ANALYTICS"
+                    route.thinking_enabled = True
+                    matched_names = ", ".join(
+                        str(card.get("sheet_name") or card.get("table_name") or "") for card in matched_tables[:2]
+                    )
+                    route.reason = (
+                        f"{route.reason}; matched indexed table metadata: {matched_names}"
+                        if route.reason
+                        else f"indexed table metadata: {matched_names}"
+                    )
             yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": route.filters, "reason": route.reason, "meta_kind": route.meta_kind})
 
             if route.intent == "META":
@@ -993,9 +1147,11 @@ class RAGService:
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
         sys = (
-            "You are a SQL generator for DuckDB. Return ONLY SQL (no explanation). "
-            "Use read-only SELECT/WITH queries. Never modify data. Prefer exact aggregates and include grouping columns when asked. "
-            "Use the exact DuckDB table names from the schema headers. If a value is split across multiple columns, match each component column separately instead of assuming a combined column. "
+            "You are a SQL generator for DuckDB. Return ONLY one read-only SELECT/WITH query with no explanation or markdown. "
+            "Never modify data. Prefer exact aggregates and include grouping columns when asked. "
+            "Use the exact DuckDB table identifier shown after 'DuckDB table:' and only columns listed for that table. "
+            "Use the sample rows to match value formats. When a question gives a compound value (for example an address or identifier) that is stored across separate columns, compare each component with its own column instead of assigning the whole string to one column. "
+            "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
             "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
         )
         user = f"Question:\n{message}\n\nAvailable table schemas:\n{schema_text}\n\nSQL:"
@@ -1017,10 +1173,15 @@ class RAGService:
             sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
         validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
         if not validation.ok and self.llm.enabled:
-            repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only."
+            repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only, or NO_MATCH if no table fits."
             resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                return
+            if (resp2.content or "").strip().upper().startswith("NO_MATCH"):
+                yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                    yield ev
                 return
             validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
         if not validation.ok:
@@ -1045,7 +1206,7 @@ class RAGService:
                 user
                 + f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem}\n"
                 "Return corrected SQL only, or NO_MATCH if no table fits. "
-                "Verify exact table and column names and value formats; when a value is split across columns, match each component column separately."
+                "Verify exact table and column names and value formats against the sample rows; when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately."
             )
             resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
             if cancel_check():

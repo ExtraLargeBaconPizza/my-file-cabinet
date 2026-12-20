@@ -141,10 +141,27 @@ def test_router_bridge_patterns_are_domain_general():
         "Who is the advisor to the director of Gamma?",
         "Which firm succeeded the owner of Delta?",
         "Who is Acme's regional manager?",
+        "The arena where the team played can seat how many people?",
+        "Who is the founder of the company that manufactures the devices?",
+        "Which group was formed by the producer of that album?",
+        "What is the name of the facility owned by the operator?",
     ):
         d = asyncio.run(router.route(q, use_llm=False))
         assert d.intent == "MULTIHOP_REASONING", q
         assert d.thinking_enabled is True
+
+
+def test_router_rejects_llm_meta_for_content_question_without_meta_cue():
+    class MetaLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = '{"intent":"META","domain":"general_business","filters":{},"subqueries":[],"reason":"misclassified"}'
+            return R()
+
+    router = IntentRouter(llm_client=MetaLLM())
+    d = asyncio.run(router.route("Describe the quarterly financial outlook for the northeast region in detail", use_llm=True))
+    assert d.intent == "DIRECT_LOOKUP"
+    assert d.meta_kind == ""
 
 
 def test_router_llm_classification_fallback_to_heuristic_when_bad():
