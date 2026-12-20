@@ -88,32 +88,51 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
         from backend.storage.duckdb_store import get_duckdb_connection
         conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
         try:
-            rows = conn.execute(
-                """
-                SELECT file_id, file_path, sheet_name, row_count
-                FROM tabular_files
-                ORDER BY file_path, sheet_name
-                LIMIT ?
-                """,
-                (max(int(limit), 100),),
-            ).fetchall()
-            enriched: list[tuple[Any, Any, Any, Any, str]] = []
-            for file_id, file_path, sheet_name, row_count in rows:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT file_id, file_path, sheet_name, row_count, column_headers_json
+                    FROM tabular_files
+                    ORDER BY file_path, sheet_name
+                    LIMIT ?
+                    """,
+                    (max(int(limit), 100),),
+                ).fetchall()
+            except Exception:
+                legacy_rows = conn.execute(
+                    """
+                    SELECT file_id, file_path, sheet_name, row_count
+                    FROM tabular_files
+                    ORDER BY file_path, sheet_name
+                    LIMIT ?
+                    """,
+                    (max(int(limit), 100),),
+                ).fetchall()
+                rows = [tuple(r) + (None,) for r in legacy_rows]
+            enriched: list[tuple[Any, Any, Any, Any, list[str]]] = []
+            for file_id, file_path, sheet_name, row_count, headers_json in rows:
                 table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
-                cols = ""
+                try:
+                    header_map = json.loads(headers_json or "{}") or {}
+                except Exception:
+                    header_map = {}
+                display_cols: list[str] = []
                 try:
                     col_rows = conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()
-                    cols = ", ".join(str(c[1]) for c in col_rows[:20])
+                    for col in col_rows[:20]:
+                        name = str(col[1])
+                        original = header_map.get(name) if isinstance(header_map, dict) else None
+                        display_cols.append(f"{original} [{name}]" if original and str(original) != name else name)
                 except Exception:
-                    cols = ""
-                enriched.append((file_id, file_path, sheet_name, row_count, cols))
+                    display_cols = []
+                enriched.append((file_id, file_path, sheet_name, row_count, display_cols))
         finally:
             conn.close()
-        for file_id, file_path, sheet_name, row_count, cols in enriched:
+        for file_id, file_path, sheet_name, row_count, display_cols in enriched:
             table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
             text = f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
-            if cols:
-                text += "\nColumns:\n- " + "\n- ".join([c.strip() for c in cols.split(",") if c.strip()])
+            if display_cols:
+                text += "\nColumns:\n- " + "\n- ".join(display_cols)
             cards.append({
                 "file_id": file_id,
                 "file_path": file_path,
@@ -899,6 +918,7 @@ class RAGService:
             async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
+        allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
         sys = (
             "You are a SQL generator for DuckDB. Return ONLY SQL (no explanation). "
@@ -923,14 +943,14 @@ class RAGService:
         else:
             t = schema_cards[0]["table_name"]
             sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
-        validation = validate_read_only_sql(sql_text)
+        validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
         if not validation.ok and self.llm.enabled:
             repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only."
             resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
-            validation = validate_read_only_sql(_extract_sql_from_text(resp2.content))
+            validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
         if not validation.ok:
             yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
@@ -944,7 +964,7 @@ class RAGService:
         result: dict[str, Any] | None = None
         exec_error = ""
         try:
-            result = await asyncio.to_thread(tool.execute_read_only, sql)
+            result = await asyncio.to_thread(tool.execute_read_only, sql, allowed_tables=allowed_tables)
         except Exception as exc:
             exec_error = str(exc)
         if (result is None or not result.get("rows")) and self.llm.enabled and not cancel_check():
@@ -965,10 +985,10 @@ class RAGService:
                 async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
                     yield ev
                 return
-            fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed))
+            fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
             if fixed_validation.ok:
                 try:
-                    fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql)
+                    fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
                     if fixed_result.get("rows") or result is None:
                         result = fixed_result
                         sql = fixed_validation.normalized_sql
@@ -984,7 +1004,7 @@ class RAGService:
         rows = list(result.get("rows") or [])
         row_count = int(result.get("row_count") or len(rows))
         yield _sse("sql", {"sql": result_sql})
-        payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count}
+        payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return

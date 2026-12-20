@@ -1,6 +1,8 @@
 ﻿from __future__ import annotations
 
+import csv
 import re
+from numbers import Number
 import warnings
 from pathlib import Path
 from typing import Any
@@ -52,6 +54,47 @@ def sanitize_identifier(name: str) -> str:
     return name.lower()[:63]
 
 
+def _read_text_sample(path: Path) -> tuple[str, str]:
+    raw = path.read_bytes()[:131072]
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1", errors="replace"), "latin-1"
+
+
+def _sniff_delimiter(text: str, default: str = ",") -> str:
+    try:
+        sample = "\n".join(text.splitlines()[:30])
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+        return str(dialect.delimiter or default)
+    except Exception:
+        return default
+
+
+def _duckdb_type_for_series(series: pd.Series, dtype_name: str) -> str:
+    name = str(dtype_name or "").lower()
+    if "bool" in name:
+        return "BOOLEAN"
+    if "int" in name or "uint" in name:
+        return "BIGINT"
+    if "float" in name:
+        return "DOUBLE"
+    if "datetime" in name:
+        return "TIMESTAMP"
+    values = [value for value in series.dropna().head(100).tolist() if value is not None]
+    if not values:
+        return "VARCHAR"
+    if all(isinstance(value, bool) or type(value).__name__ == "bool_" for value in values):
+        return "BOOLEAN"
+    if all(isinstance(value, Number) and not isinstance(value, bool) for value in values):
+        if all(float(value).is_integer() for value in values):
+            return "BIGINT"
+        return "DOUBLE"
+    return "VARCHAR"
+
+
 class TabularParser(BaseParser):
     extensions = (".xlsx", ".xls", ".ods", ".csv", ".tsv", ".parquet")
 
@@ -60,8 +103,12 @@ class TabularParser(BaseParser):
         ext = p.suffix.lower()
         tables: list[dict[str, Any]] = []
         if ext in {".csv", ".tsv"}:
-            sep = "\t" if ext == ".tsv" else ","
-            df = pd.read_csv(p, sep=sep)
+            text, encoding = _read_text_sample(p)
+            sep = "\t" if ext == ".tsv" else _sniff_delimiter(text, ",")
+            try:
+                df = pd.read_csv(p, sep=sep, encoding=encoding)
+            except Exception:
+                df = pd.read_csv(p, sep=None, engine="python", encoding=encoding)
             tables.append(self._df_to_table(df, sheet_name=p.stem))
         elif ext == ".parquet":
             df = pd.read_parquet(p)
@@ -101,6 +148,8 @@ class TabularParser(BaseParser):
         out = out.where(pd.notnull(out), None)
         sample_rows = out.head(3).to_dict(orient="records")
         col_types = {c: str(out[c].dtype) for c in out.columns}
+        duckdb_types = {c: _duckdb_type_for_series(out[c], col_types[c]) for c in out.columns}
+        original_columns = {safe: original for safe, original in zip(safe_cols, orig_cols)}
         ranges: dict[str, dict[str, Any]] = {}
         for c in out.columns:
             series = out[c].dropna()
@@ -115,7 +164,9 @@ class TabularParser(BaseParser):
         return {
             "sheet_name": sheet_name,
             "columns": safe_cols,
+            "original_columns": original_columns,
             "column_types": col_types,
+            "duckdb_types": duckdb_types,
             "row_count": int(len(out)),
             "sample_rows": sample_rows,
             "ranges": ranges,
@@ -128,13 +179,16 @@ class TabularParser(BaseParser):
             f"Rows: {table['row_count']}",
             "Columns:",
         ]
+        original_columns = table.get("original_columns") or {}
         for c in table["columns"]:
             t = table["column_types"].get(c, "unknown")
+            original = original_columns.get(c)
+            label = f"{c} (source header: {original})" if original and original != c else c
             rng = table["ranges"].get(c)
             if rng:
-                lines.append(f"- {c} ({t}) min={rng['min']} max={rng['max']}")
+                lines.append(f"- {label} ({t}) min={rng['min']} max={rng['max']}")
             else:
-                lines.append(f"- {c} ({t})")
+                lines.append(f"- {label} ({t})")
         lines.append("Sample rows:")
         for row in table["sample_rows"]:
             lines.append(f"- {row}")

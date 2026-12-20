@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,13 @@ FORBIDDEN_SQL = re.compile(
     re.IGNORECASE,
 )
 FORBIDDEN_PHRASES = re.compile(r"\breplace\s+into\b", re.IGNORECASE)
+FORBIDDEN_FUNCTIONS = re.compile(
+    r"\b(?:read_csv(?:_auto)?|read_parquet|read_json(?:_auto)?|read_ndjson(?:_auto)?|read_text|read_blob|"
+    r"parquet_scan|csv_scan|json_scan|glob|sqlite_scan|postgres_scan|mysql_scan|httpfs|iceberg_scan|"
+    r"delta_scan|duckdb_tables|duckdb_columns|duckdb_databases|duckdb_settings|query_table|query)\s*\(",
+    re.IGNORECASE,
+)
+_TABLE_LIKE_RE = re.compile(r"\b(?:tbl_\d+_[A-Za-z0-9_]+|tabular_files|tabular_rows)\b", re.IGNORECASE)
 
 
 def _strip_quoted_segments(sql: str) -> str:
@@ -45,7 +53,68 @@ class SQLValidationResult:
     normalized_sql: str = ""
 
 
-def validate_read_only_sql(sql: str) -> SQLValidationResult:
+def _strip_single_quoted_segments(sql: str) -> str:
+    """Remove string literals while keeping double-quoted identifiers for table checks."""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_cte_names(sql: str) -> set[str]:
+    names: set[str] = set()
+    pattern = re.compile(
+        r'(?:\bwith\b(?:\s+recursive\b)?|,)\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+as\s*\(',
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(sql):
+        name = (match.group(1) or match.group(2) or "").strip().lower()
+        if name:
+            names.add(name)
+    return names
+
+
+def _extract_table_references(sql: str) -> set[str]:
+    refs: set[str] = set()
+    pattern = re.compile(
+        r'\b(?:from|join)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))',
+        re.IGNORECASE,
+    )
+    ignored = {"select", "values", "lateral", "unnest", "generate_series"}
+    for match in pattern.finditer(sql):
+        name = (match.group(1) or match.group(2) or "").strip().lower()
+        if name and name not in ignored:
+            refs.add(name)
+    return refs
+
+
+def _disallowed_tables(sql_without_literals: str, allowed_tables: set[str] | None) -> list[str]:
+    if allowed_tables is None:
+        return []
+    allowed = {str(table).strip().lower() for table in allowed_tables if str(table).strip()}
+    ctes = _extract_cte_names(sql_without_literals)
+    refs = _extract_table_references(sql_without_literals) - ctes
+    tbl_like = {m.group(0).lower() for m in _TABLE_LIKE_RE.finditer(sql_without_literals)} - ctes
+    return sorted((refs | tbl_like) - allowed)
+
+
+def validate_read_only_sql(sql: str, *, allowed_tables: set[str] | None = None) -> SQLValidationResult:
     s = sql.strip()
     if s.endswith(";"):
         s = s[:-1].rstrip()
@@ -61,6 +130,12 @@ def validate_read_only_sql(sql: str) -> SQLValidationResult:
         return SQLValidationResult(False, "Destructive or unsafe SQL keyword detected")
     if "--" in scrubbed or "/*" in scrubbed or "*/" in scrubbed:
         return SQLValidationResult(False, "SQL comments are not allowed")
+    if FORBIDDEN_FUNCTIONS.search(scrubbed):
+        return SQLValidationResult(False, "SQL table/file reader functions are not allowed")
+    identifiers = _strip_single_quoted_segments(s)
+    disallowed = _disallowed_tables(identifiers, allowed_tables)
+    if disallowed:
+        return SQLValidationResult(False, f"Query references tables outside the allowed schema: {', '.join(disallowed[:5])}")
     return SQLValidationResult(True, "ok", s)
 
 
@@ -87,24 +162,58 @@ class DuckDBSQLTool:
         # DuckDB python supports read_only flag
         return duckdb.connect(self.db_path, read_only=True)
 
-    def execute_read_only(self, sql: str, *, max_rows: int = 200) -> dict[str, Any]:
-        v = validate_read_only_sql(sql)
+    def execute_read_only(
+        self,
+        sql: str,
+        *,
+        max_rows: int = 200,
+        allowed_tables: set[str] | None = None,
+        timeout_s: float | None = 20.0,
+    ) -> dict[str, Any]:
+        v = validate_read_only_sql(sql, allowed_tables=allowed_tables)
         if not v.ok:
             raise ValueError(v.reason)
         conn = self._connect_read_only()
+        timer: threading.Timer | None = None
+        timed_out = threading.Event()
         try:
             conn.execute("SET enable_progress_bar=false")
-            # best-effort timeout guard
             try:
                 conn.execute("PRAGMA threads=2")
             except Exception:
                 pass
+            effective_timeout = 20.0 if timeout_s is None else float(timeout_s)
+            if effective_timeout > 0:
+                def interrupt() -> None:
+                    timed_out.set()
+                    try:
+                        conn.interrupt()
+                    except Exception:
+                        pass
+
+                timer = threading.Timer(effective_timeout, interrupt)
+                timer.daemon = True
+                timer.start()
             rel = conn.execute(v.normalized_sql)
             cols = [d[0] for d in rel.description] if rel.description else []
-            rows = rel.fetchmany(max_rows)
+            fetched = rel.fetchmany(max(1, int(max_rows)) + 1)
+            truncated = len(fetched) > max(1, int(max_rows))
+            rows = fetched[: max(1, int(max_rows))]
             result_rows = [dict(zip(cols, r)) for r in rows]
-            return {"columns": cols, "rows": result_rows, "row_count": len(result_rows), "sql": v.normalized_sql}
+            return {
+                "columns": cols,
+                "rows": result_rows,
+                "row_count": len(result_rows),
+                "truncated": truncated,
+                "sql": v.normalized_sql,
+            }
+        except Exception as exc:
+            if timed_out.is_set():
+                raise TimeoutError(f"SQL execution exceeded {timeout_s}s") from exc
+            raise
         finally:
+            if timer is not None:
+                timer.cancel()
             conn.close()
 
     async def answer_with_sql(self, *, question: str, schema_cards: list[dict[str, Any]], llm_client) -> dict[str, Any]:

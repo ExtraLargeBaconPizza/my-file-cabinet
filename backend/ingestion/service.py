@@ -133,6 +133,16 @@ def delete_duckdb_rows_for_file(duckdb_path: Path | None, file_id: int) -> None:
 def _duckdb_bind_value(value: Any) -> Any:
     if value is None:
         return None
+    if hasattr(value, "to_pydatetime"):
+        try:
+            return value.to_pydatetime()
+        except Exception:
+            return str(value)
+    if hasattr(value, "item") and type(value).__module__.startswith("numpy"):
+        try:
+            value = value.item()
+        except Exception:
+            pass
     if isinstance(value, (dict, list, tuple, set)):
         return json.dumps(value, ensure_ascii=False, default=str)
     if isinstance(value, float) and math.isnan(value):
@@ -140,6 +150,31 @@ def _duckdb_bind_value(value: Any) -> Any:
     if isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+def _duckdb_column_type(table: dict[str, Any], column: str) -> str:
+    explicit = (table.get("duckdb_types") or {}).get(column)
+    if explicit in {"BOOLEAN", "BIGINT", "DOUBLE", "TIMESTAMP", "DATE", "VARCHAR"}:
+        return str(explicit)
+    declared = str((table.get("column_types") or {}).get(column) or "").lower()
+    if "bool" in declared:
+        return "BOOLEAN"
+    if "int" in declared or "uint" in declared:
+        return "BIGINT"
+    if "float" in declared:
+        return "DOUBLE"
+    if "datetime" in declared:
+        return "TIMESTAMP"
+    return "VARCHAR"
+
+
+def _insert_typed_table(conn, table_name: str, frame: pd.DataFrame) -> None:
+    view = "_mfc_ingest_df"
+    conn.register(view, frame)
+    try:
+        conn.execute(f'INSERT INTO "{table_name}" SELECT * FROM {view}')
+    finally:
+        conn.unregister(view)
 
 
 def _cleanup_file_tables(conn, file_id: int) -> None:
@@ -170,24 +205,45 @@ def _store_tabular_in_duckdb(*, duckdb_path: Path | None, file_id: int, file_pat
         return
     conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
     try:
+        try:
+            conn.execute("ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS column_headers_json TEXT")
+        except Exception:
+            pass
         for table in tables:
             tname = _table_name(file_id, table["sheet_name"])
             rows = table.get("rows", [])
             cols = table.get("columns", [])
             if cols:
-                col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
-                conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
-                bind_rows = [
-                    [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
-                    for row in rows
-                ]
-                if bind_rows:
-                    frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
-                    _insert_dataframe(conn, tname, frame)
+                typed_defs = ", ".join(f'"{c}" {_duckdb_column_type(table, c)}' for c in cols)
+                try:
+                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({typed_defs})')
+                    if rows:
+                        frame = pd.DataFrame(
+                            [{c: _duckdb_bind_value(row.get(c)) for c in cols} for row in rows],
+                            columns=cols,
+                        ).astype(object)
+                        _insert_typed_table(conn, tname, frame)
+                except Exception:
+                    # Preserve ingestion even when a column contains mixed or
+                    # malformed values: fall back to the legacy all-VARCHAR table.
+                    conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
+                    col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
+                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
+                    if rows:
+                        bind_rows = [
+                            [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
+                            for row in rows
+                        ]
+                        frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
+                        _insert_dataframe(conn, tname, frame)
             else:
                 conn.execute(f'CREATE OR REPLACE TABLE "{tname}" (value VARCHAR)')
+            original_columns = table.get("original_columns") or {c: c for c in cols}
             conn.execute("DELETE FROM tabular_files WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-            conn.execute("INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count) VALUES (?,?,?,?)", (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows)))))
+            conn.execute(
+                "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+                (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows))), json_dumps(original_columns)),
+            )
             conn.execute("DELETE FROM tabular_rows WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
             if rows:
                 row_frame = pd.DataFrame(

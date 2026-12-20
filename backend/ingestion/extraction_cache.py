@@ -16,8 +16,8 @@ def _utc_now() -> str:
 
 
 def cache_key(sha256: str, *, extractor_version: str, ocr_version: str, vlm_version: str, source_name: str = "") -> str:
-    name = Path(source_name).name if source_name else ""
-    return f"{sha256}:{name}:{extractor_version}:{ocr_version}:{vlm_version}"
+    # Content-addressed: identical bytes under a new filename reuse the same extraction.
+    return f"{sha256}:{extractor_version}:{ocr_version}:{vlm_version}"
 
 
 def _block_to_dict(block: Any) -> dict[str, Any]:

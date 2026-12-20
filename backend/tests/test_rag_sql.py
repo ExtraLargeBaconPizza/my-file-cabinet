@@ -51,6 +51,54 @@ def test_sql_validator_allows_read_only_functions_and_literals():
         assert v.ok is True, v.reason
 
 
+def test_sql_validator_blocks_file_functions_and_disallowed_tables():
+    bad = [
+        "SELECT * FROM read_csv_auto('C:/secret.csv')",
+        "SELECT * FROM read_parquet('C:/secret.parquet')",
+        "SELECT * FROM glob('C:/**')",
+        "SELECT * FROM query('SELECT * FROM tbl_2_sheet1')",
+    ]
+    for q in bad:
+        assert validate_read_only_sql(q).ok is False, q
+    assert validate_read_only_sql("SELECT * FROM tbl_2_sheet1", allowed_tables={"tbl_1_sheet1"}).ok is False
+    assert validate_read_only_sql("SELECT * FROM tbl_1_sheet1, tbl_2_secret", allowed_tables={"tbl_1_sheet1"}).ok is False
+    assert validate_read_only_sql("SELECT * FROM tabular_rows", allowed_tables={"tbl_1_sheet1"}).ok is False
+    allowed = [
+        "SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor",
+        'SELECT vendor FROM "tbl_1_sheet1"',
+        "WITH totals AS (SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor) SELECT * FROM totals",
+    ]
+    for q in allowed:
+        v = validate_read_only_sql(q, allowed_tables={"tbl_1_sheet1"})
+        assert v.ok is True, (q, v.reason)
+
+
+def test_sql_tool_enforces_allowed_tables_and_reports_truncation(tmp_path: Path):
+    db_path = tmp_path / "tabular.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0), ('Acme', 50.0), ('Beta', 25.0)")
+        conn.execute("CREATE TABLE tbl_2_secret(secret VARCHAR)")
+        conn.execute("INSERT INTO tbl_2_secret VALUES ('do not read')")
+    finally:
+        conn.close()
+    tool = DuckDBSQLTool(db_path)
+    out = tool.execute_read_only(
+        "SELECT vendor, amount FROM tbl_1_sheet1 ORDER BY amount DESC",
+        allowed_tables={"tbl_1_sheet1"},
+        max_rows=1,
+    )
+    assert out["row_count"] == 1
+    assert out["truncated"] is True
+    assert out["rows"][0]["vendor"] == "Acme"
+    try:
+        tool.execute_read_only("SELECT * FROM tbl_2_secret", allowed_tables={"tbl_1_sheet1"})
+        assert False, "disallowed table query should have been rejected"
+    except ValueError as exc:
+        assert "outside the allowed schema" in str(exc)
+
+
 def test_sql_tool_executes_read_only_aggregation(tmp_path: Path):
     db_path = tmp_path / "tabular.duckdb"
     conn = get_duckdb_connection(db_path)

@@ -60,9 +60,11 @@ def test_extraction_cache_roundtrip_and_version_invalidation(tmp_path: Path):
     assert get_cached_extraction(
         "abc123", extractor_version="v1", ocr_version="ocr2", vlm_version="none", source_name="a.pdf", sqlite_path=db
     ) is None
-    assert get_cached_extraction(
+    renamed = get_cached_extraction(
         "abc123", extractor_version="v1", ocr_version="ocr1", vlm_version="none", source_name="b.pdf", sqlite_path=db
-    ) is None
+    )
+    assert renamed is not None
+    assert renamed.blocks[0].text == "hello cache"
 
 
 def test_image_parser_uses_ocr_and_vlm_fallback(tmp_path: Path, monkeypatch):

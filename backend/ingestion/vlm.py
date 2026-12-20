@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import mimetypes
 import os
 import threading
 import time
@@ -166,7 +167,8 @@ class LocalVlmCaptioner:
                 p = Path(path)
                 raw = p.read_bytes()
                 encoded = base64.b64encode(raw).decode("ascii")
-                mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+                guessed = mimetypes.guess_type(p.name)[0] or ""
+                mime = guessed if guessed.startswith("image/") else "image/jpeg"
                 instruction = prompt or "Describe this image for search indexing. Extract any visible text, key entities, and important details concisely."
                 payload = {
                     "model": "local-vlm",
