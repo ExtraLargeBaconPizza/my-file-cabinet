@@ -118,6 +118,12 @@ def _looks_like_bridge_question(query: str) -> bool:
     return any(pattern.search(query or "") for pattern in _BRIDGE_PATTERNS)
 
 
+_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b")
+_TABULAR_TERM_RE = re.compile(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b")
+_BY_PER_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b")
+_DOMAIN_TABULAR_RE = re.compile(r"\b(?:permit number|building permit|job number|permit issuance|permits? dataset|est_const_cost|work_type|job_type)\b")
+
+
 def _heuristic_route(query: str) -> RouteDecision | None:
     q = query.strip()
     ql = q.lower()
@@ -181,7 +187,13 @@ def _heuristic_route(query: str) -> RouteDecision | None:
             ql,
         )
     )
-    if (re.search(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b", ql) and        re.search(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b", ql)) or        re.search(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b", ql) or        (re.search(r"\b(total|sum|average|avg|count|how many)\b", ql) and re.search(r"\b(spreadsheet|xlsx|csv|jsonl|ledger|table)\b", ql)) or        quantitative_tabular or        re.search(r"\b(?:permit number|building permit|job number|permit issuance|permits? dataset|est_const_cost|work_type|job_type)\b", ql):
+    tabular = (
+        (_AGGREGATE_RE.search(ql) and _TABULAR_TERM_RE.search(ql))
+        or _BY_PER_AGGREGATE_RE.search(ql)
+        or quantitative_tabular
+        or _DOMAIN_TABULAR_RE.search(ql)
+    )
+    if tabular:
         return RouteDecision(intent="TABULAR_ANALYTICS", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: tabular analytics")
 
     if re.search(r"\b(compare|contrast|difference|differences|discrepanc|contradict|timeline|across|between .* and .*|reconcile|which .* but .*|summarize .* across)\b", ql):

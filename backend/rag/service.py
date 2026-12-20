@@ -1,9 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import json
 import re
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
@@ -76,13 +75,8 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
         })
         if len(cards) >= max(limit, 8) and not wants_tabular:
             break
-    if wants_tabular and len(cards) < limit:
-        # keep going; DuckDB fallback may add more
-        pass
-    if cards and (not wants_tabular or len(cards) >= limit):
-        return cards[:limit]
     if cards:
-        return cards
+        return cards[:limit]
     # Fallback: list indexed tabular files directly from DuckDB metadata.
     try:
         from backend.storage.duckdb_store import get_duckdb_connection
@@ -310,8 +304,8 @@ def _extract_sql_from_text(text: str) -> str:
         return m.group(1).strip().rstrip(";")
     m2 = re.search(r"\b(with|select)\b[\s\S]+", text, re.IGNORECASE)
     if m2:
-        return m2.group(0).strip().strip("").rstrip(";")
-    return text.strip().strip("").rstrip(";")
+        return m2.group(0).strip().rstrip(";")
+    return text.strip().rstrip(";")
 
 
 class RAGService:
@@ -346,6 +340,64 @@ class RAGService:
         final_answer = outcome.final_answer if outcome.revised else answer.strip()
         final_citations = trim_citations(final_answer, citations, hits, question=question)
         return outcome, final_answer, final_citations
+
+    @staticmethod
+    def _citations_from_hits(hits: list[Any], limit: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "file_id": h.file_id,
+                "file_path": h.file_path,
+                "page_number": h.page_number,
+                "chunk_id": h.chunk_id,
+                "section_header": h.section_header,
+                "snippet": h.text[:220],
+                "chunk_text": h.text,
+                "bbox_json": getattr(h, "bbox_json", "[]"),
+                "score": h.rerank_score,
+            }
+            for h in hits[:limit]
+        ]
+
+    async def _finalize_document_answer(
+        self,
+        *,
+        question: str,
+        answer: str,
+        hits: list[Any],
+        citations: list[dict[str, Any]],
+        best_rerank: float | None,
+        rerank_threshold: float | None,
+    ) -> tuple[str, list[dict[str, Any]], list[str]]:
+        original_citation_count = len(citations)
+        outcome, final_answer, final_citations = await self._verify_document_answer(
+            question=question, answer=answer, hits=hits, citations=citations
+        )
+        events: list[str] = []
+        if self.verifier.mode != "off":
+            events.append(_sse("verification", outcome.telemetry()))
+        if outcome.revised:
+            reason_parts = list(outcome.reasons)
+            if outcome.llm_reason:
+                reason_parts.append(outcome.llm_reason)
+            events.append(_sse("revision", {
+                "text": final_answer,
+                "citations": final_citations,
+                "reason": "; ".join(reason_parts)[:300],
+            }))
+        elif final_citations != citations:
+            events.append(_sse("citations", {"citations": final_citations}))
+        events.append(_sse("confidence", compute_answer_confidence(
+            route="document",
+            outcome=outcome,
+            best_rerank_score=best_rerank,
+            rerank_threshold=rerank_threshold,
+            supporting_citations=len(final_citations),
+            total_citations=original_citation_count,
+            answer=final_answer,
+            revised=outcome.revised,
+            question=question,
+        )))
+        return final_answer, final_citations, events
 
     def _n_ctx(self) -> int:
         # Best-effort from inference manager; fallback default.
@@ -659,9 +711,7 @@ class RAGService:
                     seen.add(str(sh.chunk_id))
             if schema_hits:
                 result["refused"] = False
-        citations = []
-        for h in hits[:16]:
-            citations.append({"file_id": h.file_id, "file_path": h.file_path, "page_number": h.page_number, "chunk_id": h.chunk_id, "section_header": h.section_header, "snippet": h.text[:220], "chunk_text": h.text, "bbox_json": getattr(h, "bbox_json", "[]"), "score": h.rerank_score})
+        citations = self._citations_from_hits(hits, 16)
         best_rerank = result.get("best_rerank_score")
         if best_rerank is None and hits:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
@@ -759,40 +809,19 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
-        original_citation_count = len(citations)
-        outcome, final_answer, final_citations = await self._verify_document_answer(
-            question=message, answer=answer, hits=used_hits, citations=citations
+        answer, citations, final_events = await self._finalize_document_answer(
+            question=message,
+            answer=answer,
+            hits=used_hits,
+            citations=citations,
+            best_rerank=best_rerank,
+            rerank_threshold=rerank_threshold,
         )
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": final_citations, "session_id": ctx.session_id})
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
-        if self.verifier.mode != "off":
-            yield _sse("verification", outcome.telemetry())
-        if outcome.revised:
-            answer = final_answer
-            citations = final_citations
-            reason_parts = list(outcome.reasons)
-            if outcome.llm_reason:
-                reason_parts.append(outcome.llm_reason)
-            yield _sse("revision", {"text": answer, "citations": citations, "reason": "; ".join(reason_parts)[:300]})
-        else:
-            answer = final_answer
-            if final_citations != citations:
-                citations = final_citations
-                yield _sse("citations", {"citations": citations})
-            else:
-                citations = final_citations
-        yield _sse("confidence", compute_answer_confidence(
-            route="document",
-            outcome=outcome,
-            best_rerank_score=best_rerank,
-            rerank_threshold=rerank_threshold,
-            supporting_citations=len(citations),
-            total_citations=original_citation_count,
-            answer=answer,
-            revised=outcome.revised,
-            question=message,
-        ))
+        for event in final_events:
+            yield event
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
 
@@ -806,9 +835,7 @@ class RAGService:
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         hits = result.get("chunks", [])
-        citations = []
-        for h in hits[:12]:
-            citations.append({"file_id": h.file_id, "file_path": h.file_path, "page_number": h.page_number, "chunk_id": h.chunk_id, "section_header": h.section_header, "snippet": h.text[:220], "chunk_text": h.text, "bbox_json": getattr(h, "bbox_json", "[]"), "score": h.rerank_score})
+        citations = self._citations_from_hits(hits, 12)
         best_rerank = max((float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits), default=0.0)
         rerank_threshold = getattr(preset, "refusal_threshold", 0.18)
         refused = (not hits) or best_rerank < rerank_threshold
@@ -910,40 +937,19 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
-        original_citation_count = len(citations)
-        outcome, final_answer, final_citations = await self._verify_document_answer(
-            question=message, answer=answer, hits=used_hits, citations=citations
+        answer, citations, final_events = await self._finalize_document_answer(
+            question=message,
+            answer=answer,
+            hits=used_hits,
+            citations=citations,
+            best_rerank=best_rerank,
+            rerank_threshold=rerank_threshold,
         )
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": final_citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
             return
-        if self.verifier.mode != "off":
-            yield _sse("verification", outcome.telemetry())
-        if outcome.revised:
-            answer = final_answer
-            citations = final_citations
-            reason_parts = list(outcome.reasons)
-            if outcome.llm_reason:
-                reason_parts.append(outcome.llm_reason)
-            yield _sse("revision", {"text": answer, "citations": citations, "reason": "; ".join(reason_parts)[:300]})
-        else:
-            answer = final_answer
-            if final_citations != citations:
-                citations = final_citations
-                yield _sse("citations", {"citations": citations})
-            else:
-                citations = final_citations
-        yield _sse("confidence", compute_answer_confidence(
-            route="document",
-            outcome=outcome,
-            best_rerank_score=best_rerank,
-            rerank_threshold=rerank_threshold,
-            supporting_citations=len(citations),
-            total_citations=original_citation_count,
-            answer=answer,
-            revised=outcome.revised,
-            question=message,
-        ))
+        for event in final_events:
+            yield event
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
 
@@ -996,7 +1002,7 @@ class RAGService:
             validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
         if not validation.ok:
             yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
         sql = validation.normalized_sql
@@ -1025,7 +1031,7 @@ class RAGService:
             raw_fixed = (resp3.content or "").strip()
             if raw_fixed.upper().startswith("NO_MATCH"):
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
             fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
@@ -1039,7 +1045,7 @@ class RAGService:
                     pass
         if result is None:
             yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check):
+            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
         result_sql = str(result.get("sql") or sql)

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
+from backend.rag.prompts import get_domain_preset
 from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService
 
@@ -69,3 +71,47 @@ def test_answer_stream_defaults_to_general_preset_when_hint_unknown():
 
     asyncio.run(collect())
     assert captured["preset"].key == "general_business"
+
+
+def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
+    import backend.rag.service as service_module
+
+    svc = RAGService(llm=type("_DisabledLLM", (), {"enabled": False})())
+    captured: dict = {}
+
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+        captured["enable_thinking"] = enable_thinking
+        yield "event: done\ndata: {\"ok\": true}\n\n"
+
+    card = {
+        "file_id": 1,
+        "file_path": "C:/docs/budget.xlsx",
+        "section_header": "Table Schema: Sheet1",
+        "text": "Table: Sheet1\nRows: 1",
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+    }
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, cards: cards)
+    monkeypatch.setattr(
+        service_module,
+        "validate_read_only_sql",
+        lambda *args, **kwargs: SimpleNamespace(ok=False, reason="blocked", normalized_sql=""),
+    )
+    svc._stream_direct_lookup = fake_direct
+
+    async def collect():
+        return [
+            chunk
+            async for chunk in svc._stream_tabular(
+                "total rows",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+                cancel_check=lambda: False,
+                enable_thinking=True,
+            )
+        ]
+
+    asyncio.run(collect())
+    assert captured["enable_thinking"] is True
