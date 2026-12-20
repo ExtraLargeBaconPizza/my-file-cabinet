@@ -7,6 +7,16 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
 - Free and fully unlocked: no billing, licensing, revenue gates, or dual-edition toggles
 - Tauri v2 desktop shell + Python FastAPI sidecar + local llama.cpp inference
 
+## Commit & Change Summary Policy (mandatory)
+- After each completed change, the coding agent must create a focused git commit for that change (do not accumulate unrelated changes or push unless asked).
+- Stage only the files belonging to that change; never include secrets, generated temp artifacts, or unrelated pre-existing edits.
+- Every commit message and change summary must include:
+  - **Summary**: what changed.
+  - **Why**: the problem, failure mode, or requirement that motivated the change.
+  - **Approach**: why this approach was chosen, including key tradeoffs or alternatives rejected.
+- Keep commits small and logically grouped; if a task spans multiple distinct changes, split it into separate commits after each one.
+- Run the relevant tests/lint/build for the touched area before committing when practical.
+
 ## Monorepo Layout
 - /src-tauri/ - Tauri v2 (Rust) desktop app; manages backend sidecar lifecycle.
 - /src/ - React + TypeScript + Tailwind frontend (Vite).
