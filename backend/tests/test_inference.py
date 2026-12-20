@@ -18,6 +18,7 @@ def test_build_llama_server_command_flags():
         parallel=1,
         fit_off=True,
         no_mmap=True,
+        load_mode='none',
     )
     cmd = build_llama_server_command(Path('C:/bin/llama-server.exe'), cfg)
     joined = ' '.join(cmd)
@@ -28,6 +29,7 @@ def test_build_llama_server_command_flags():
     assert '--parallel 1' in joined
     assert '--fit off' in joined
     assert '--no-mmap' in joined
+    assert '--load-mode none' in joined
     assert '-c 16384' in joined
 
 

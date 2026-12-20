@@ -32,6 +32,7 @@ class ServerLaunchConfig:
     parallel: int = 1
     fit_off: bool = False
     no_mmap: bool = False
+    load_mode: str | None = None
     extra_args: list[str] = field(default_factory=list)
 
 
@@ -185,6 +186,8 @@ def build_llama_server_command(exe_path: Path, cfg: ServerLaunchConfig) -> list[
         cmd.extend(["--fit", "off"])
     if cfg.no_mmap:
         cmd.append("--no-mmap")
+    if cfg.load_mode:
+        cmd.extend(["--load-mode", str(cfg.load_mode)])
     cmd.extend(cfg.extra_args)
     return cmd
 

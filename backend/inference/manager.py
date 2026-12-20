@@ -222,6 +222,11 @@ class InferenceManager:
         n_ctx = int(ctx_info.get("chosen_n_ctx") or 8192)
         has_gpu = bool(report.selected_gpu is not None and report.selected_gpu.vram_total_gb > 0)
         exe = self.supervisor.exe_path
+        load_mode = None
+        if has_gpu and llama_server_supports_flag(exe, "--load-mode"):
+            # Avoid keeping the memory-mapped GGUF resident in host RAM when all
+            # layers are offloaded to VRAM (newer llama.cpp builds only).
+            load_mode = "none"
         cfg = ServerLaunchConfig(
             model_path=model_path,
             host=LLAMA_SERVER_HOST,
@@ -230,6 +235,7 @@ class InferenceManager:
             n_gpu_layers=999 if has_gpu else 0,
             fit_off=llama_server_supports_flag(exe, "--fit"),
             no_mmap=False,
+            load_mode=load_mode,
         )
         llm_target = dict(selection.get("llm") or {})
         llm_target["resolved_path"] = str(model_path)
