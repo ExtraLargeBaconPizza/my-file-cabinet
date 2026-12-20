@@ -11,7 +11,7 @@ from typing import Any
 
 import pandas as pd
 
-from backend.storage.duckdb_store import get_duckdb_connection
+from backend.storage.duckdb_store import open_duckdb
 from backend.storage.sqlite_store import (
     _utc_now,
     delete_entity_links_for_file,
@@ -35,9 +35,6 @@ from backend.ingestion.parsers.json_parser import JsonParser
 from backend.ingestion.parsers.tabular_parser import TabularParser
 from backend.ingestion.utils import is_ignored_path, normalize_windows_path, sha256_file, wait_for_file_readable
 from backend.ingestion.vlm import get_default_vlm_captioner, vlm_version_for_captioner
-
-
-_DUCKDB_LOCK = threading.RLock()
 
 
 class ParserRegistry:
@@ -110,20 +107,24 @@ def _table_name(file_id: int, sheet_name: str) -> str:
     return f"tbl_{file_id}_{safe[:40]}"
 
 
+def _purge_file_duckdb_rows(conn, file_id: int) -> None:
+    rows = conn.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?",
+        (f"tbl_{file_id}_%",),
+    ).fetchall()
+    for (tname,) in rows:
+        safe = str(tname).replace('"', '""')
+        conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
+    existing = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
+    if "tabular_rows" in existing:
+        conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (file_id,))
+    if "tabular_files" in existing:
+        conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (file_id,))
+
+
 def _delete_duckdb_rows_for_file(duckdb_path: Path | None, file_id: int) -> None:
-    conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
-    try:
-        # drop per-sheet tables
-        rows = conn.execute("SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?", (f"tbl_{file_id}_%",)).fetchall()
-        for (tname,) in rows:
-            conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
-        existing = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
-        if "tabular_rows" in existing:
-            conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (file_id,))
-        if "tabular_files" in existing:
-            conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (file_id,))
-    finally:
-        conn.close()
+    with open_duckdb(duckdb_path) as conn:
+        _purge_file_duckdb_rows(conn, file_id)
 
 
 def delete_duckdb_rows_for_file(duckdb_path: Path | None, file_id: int) -> None:
@@ -168,99 +169,77 @@ def _duckdb_column_type(table: dict[str, Any], column: str) -> str:
     return "VARCHAR"
 
 
-def _insert_typed_table(conn, table_name: str, frame: pd.DataFrame) -> None:
+def _insert_registered_frame(conn, table_name: str, frame: pd.DataFrame) -> None:
     view = "_mfc_ingest_df"
+    safe_table = table_name.replace('"', '""')
     conn.register(view, frame)
     try:
-        conn.execute(f'INSERT INTO "{table_name}" SELECT * FROM {view}')
+        conn.execute(f'INSERT INTO "{safe_table}" SELECT * FROM {view}')
     finally:
         conn.unregister(view)
 
 
 def _cleanup_file_tables(conn, file_id: int) -> None:
     try:
-        rows = conn.execute("SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?", (f"tbl_{file_id}_%",)).fetchall()
-        for (tname,) in rows:
-            conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
-        existing = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
-        if "tabular_rows" in existing:
-            conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (file_id,))
-        if "tabular_files" in existing:
-            conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (file_id,))
+        _purge_file_duckdb_rows(conn, file_id)
     except Exception:
         pass
-
-
-def _insert_dataframe(conn, table_name: str, frame: pd.DataFrame) -> None:
-    view = "_mfc_ingest_df"
-    conn.register(view, frame)
-    try:
-        conn.execute(f'INSERT INTO "{table_name}" SELECT * FROM {view}')
-    finally:
-        conn.unregister(view)
 
 
 def _store_tabular_in_duckdb(*, duckdb_path: Path | None, file_id: int, file_path: str, tables: list[dict[str, Any]]) -> None:
     if not tables:
         return
-    conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
-    try:
+    with open_duckdb(duckdb_path) as conn:
         try:
-            conn.execute("ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS column_headers_json TEXT")
-        except Exception:
-            pass
-        for table in tables:
-            tname = _table_name(file_id, table["sheet_name"])
-            rows = table.get("rows", [])
-            cols = table.get("columns", [])
-            if cols:
-                typed_defs = ", ".join(f'"{c}" {_duckdb_column_type(table, c)}' for c in cols)
-                try:
-                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({typed_defs})')
-                    if rows:
-                        frame = pd.DataFrame(
-                            [{c: _duckdb_bind_value(row.get(c)) for c in cols} for row in rows],
-                            columns=cols,
-                        ).astype(object)
-                        _insert_typed_table(conn, tname, frame)
-                except Exception:
-                    # Preserve ingestion even when a column contains mixed or
-                    # malformed values: fall back to the legacy all-VARCHAR table.
-                    conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
-                    col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
-                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
-                    if rows:
-                        bind_rows = [
-                            [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
-                            for row in rows
-                        ]
-                        frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
-                        _insert_dataframe(conn, tname, frame)
-            else:
-                conn.execute(f'CREATE OR REPLACE TABLE "{tname}" (value VARCHAR)')
-            original_columns = table.get("original_columns") or {c: c for c in cols}
-            conn.execute("DELETE FROM tabular_files WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-            conn.execute(
-                "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
-                (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows))), json_dumps(original_columns)),
-            )
-            conn.execute("DELETE FROM tabular_rows WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-            if rows:
-                row_frame = pd.DataFrame(
-                    [(file_id, table["sheet_name"], i, json_dumps(row)) for i, row in enumerate(rows)],
-                    columns=["file_id", "sheet_name", "row_index", "row_json"],
+            try:
+                conn.execute("ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS column_headers_json TEXT")
+            except Exception:
+                pass
+            for table in tables:
+                tname = _table_name(file_id, table["sheet_name"])
+                rows = table.get("rows", [])
+                cols = table.get("columns", [])
+                if cols:
+                    typed_defs = ", ".join(f'"{c}" {_duckdb_column_type(table, c)}' for c in cols)
+                    try:
+                        conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({typed_defs})')
+                        if rows:
+                            frame = pd.DataFrame(
+                                [{c: _duckdb_bind_value(row.get(c)) for c in cols} for row in rows],
+                                columns=cols,
+                            ).astype(object)
+                            _insert_registered_frame(conn, tname, frame)
+                    except Exception:
+                        # Preserve ingestion even when a column contains mixed or
+                        # malformed values: fall back to the legacy all-VARCHAR table.
+                        conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
+                        col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
+                        conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
+                        if rows:
+                            bind_rows = [
+                                [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
+                                for row in rows
+                            ]
+                            frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
+                            _insert_registered_frame(conn, tname, frame)
+                else:
+                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" (value VARCHAR)')
+                original_columns = table.get("original_columns") or {c: c for c in cols}
+                conn.execute("DELETE FROM tabular_files WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
+                conn.execute(
+                    "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+                    (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows))), json_dumps(original_columns)),
                 )
-                view = "_mfc_ingest_rows_df"
-                conn.register(view, row_frame)
-                try:
-                    conn.execute(f"INSERT INTO tabular_rows SELECT * FROM {view}")
-                finally:
-                    conn.unregister(view)
-    except Exception:
-        _cleanup_file_tables(conn, file_id)
-        raise
-    finally:
-        conn.close()
+                conn.execute("DELETE FROM tabular_rows WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
+                if rows:
+                    row_frame = pd.DataFrame(
+                        [(file_id, table["sheet_name"], i, json_dumps(row)) for i, row in enumerate(rows)],
+                        columns=["file_id", "sheet_name", "row_index", "row_json"],
+                    )
+                    _insert_registered_frame(conn, "tabular_rows", row_frame)
+        except Exception:
+            _cleanup_file_tables(conn, file_id)
+            raise
 
 
 def json_dumps(obj: Any) -> str:
@@ -269,7 +248,7 @@ def json_dumps(obj: Any) -> str:
 
 def _parse_embedded_archives(parse_result, *, parent_virtual_path: str, registry: ParserRegistry):
     # Recursively parse extracted archive files into additional blocks/tables.
-    from backend.ingestion.parsers.base import ParseResult, ParseBlock
+    from backend.ingestion.parsers.base import ParseBlock
     out_blocks = list(parse_result.blocks)
     out_tables = list(parse_result.tables)
     warnings = []
@@ -369,8 +348,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             else:
                 delete_chunks_for_file(file_id, lancedb_dir)
             delete_entity_links_for_file(conn, file_id, commit=True)
-            with _DUCKDB_LOCK:
-                _delete_duckdb_rows_for_file(duckdb_path, file_id)
+            _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
         resolved_captioner = vlm_captioner if vlm_captioner is not None else get_default_vlm_captioner()
         ocr_ver = ocr_module.ocr_version()
@@ -411,8 +389,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
 
         if tables:
             try:
-                with _DUCKDB_LOCK:
-                    _store_tabular_in_duckdb(duckdb_path=duckdb_path, file_id=file_id, file_path=path_str, tables=tables)
+                _store_tabular_in_duckdb(duckdb_path=duckdb_path, file_id=file_id, file_path=path_str, tables=tables)
             except Exception as e:
                 warnings.append(f"Table data could not be stored and was skipped: {e}")
 

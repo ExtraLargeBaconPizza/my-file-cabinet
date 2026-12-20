@@ -6,7 +6,7 @@ from typing import Any
 
 from backend.config import DUCKDB_PATH, LANCEDB_DIR, SQLITE_DB_PATH
 from backend.ingestion.indexer import delete_chunks_for_files
-from backend.storage.duckdb_store import get_duckdb_connection
+from backend.storage.duckdb_store import DUCKDB_LOCK, get_duckdb_connection
 from backend.storage.sqlite_store import get_connection
 
 
@@ -39,31 +39,32 @@ def _purge_duckdb_tables(duckdb_path: Path | None, file_ids: list[int]) -> list[
     path = duckdb_path or DUCKDB_PATH
     dropped: list[str] = []
     ids = {int(fid) for fid in file_ids}
-    conn = get_duckdb_connection(path)
-    try:
+    with DUCKDB_LOCK:
+        conn = get_duckdb_connection(path)
         try:
-            existing = [str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()]
-        except Exception:
-            existing = []
-        existing_set = set(existing)
-        if ids:
-            for tname in existing:
-                if not tname.startswith("tbl_"):
-                    continue
-                rest = tname[4:]
-                fid_part = rest.split("_", 1)[0]
-                if fid_part.isdigit() and int(fid_part) in ids:
-                    safe = tname.replace('"', '""')
-                    conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
-                    dropped.append(tname)
-            if "tabular_rows" in existing_set:
-                for fid in ids:
-                    conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (fid,))
-            if "tabular_files" in existing_set:
-                for fid in ids:
-                    conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (fid,))
-    finally:
-        conn.close()
+            try:
+                existing = [str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()]
+            except Exception:
+                existing = []
+            existing_set = set(existing)
+            if ids:
+                for tname in existing:
+                    if not tname.startswith("tbl_"):
+                        continue
+                    rest = tname[4:]
+                    fid_part = rest.split("_", 1)[0]
+                    if fid_part.isdigit() and int(fid_part) in ids:
+                        safe = tname.replace('"', '""')
+                        conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
+                        dropped.append(tname)
+                if "tabular_rows" in existing_set:
+                    for fid in ids:
+                        conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (fid,))
+                if "tabular_files" in existing_set:
+                    for fid in ids:
+                        conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (fid,))
+        finally:
+            conn.close()
     return dropped
 
 

@@ -1,10 +1,15 @@
 ﻿from __future__ import annotations
 
+import threading
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Iterator
 
 import duckdb
 
 from backend.config import DUCKDB_PATH
+
+DUCKDB_LOCK = threading.RLock()
 
 
 def get_duckdb_connection(db_path: Path = DUCKDB_PATH):
@@ -13,9 +18,19 @@ def get_duckdb_connection(db_path: Path = DUCKDB_PATH):
     return conn
 
 
+@contextmanager
+def open_duckdb(db_path: Path | None = None, *, read_only: bool = False) -> Iterator[Any]:
+    target = Path(db_path) if db_path else DUCKDB_PATH
+    with DUCKDB_LOCK:
+        conn = duckdb.connect(str(target), read_only=True) if read_only else get_duckdb_connection(target)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+
 def init_duckdb(db_path: Path = DUCKDB_PATH) -> None:
-    conn = get_duckdb_connection(db_path)
-    try:
+    with open_duckdb(db_path) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tabular_files (
@@ -42,5 +57,3 @@ def init_duckdb(db_path: Path = DUCKDB_PATH) -> None:
             )
             """
         )
-    finally:
-        conn.close()

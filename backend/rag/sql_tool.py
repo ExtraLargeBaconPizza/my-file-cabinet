@@ -5,7 +5,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-import duckdb
+from backend.storage.duckdb_store import open_duckdb
 
 
 FORBIDDEN_SQL = re.compile(
@@ -160,10 +160,6 @@ class DuckDBSQLTool:
             db_path = DUCKDB_PATH
         self.db_path = str(db_path)
 
-    def _connect_read_only(self):
-        # DuckDB python supports read_only flag
-        return duckdb.connect(self.db_path, read_only=True)
-
     def execute_read_only(
         self,
         sql: str,
@@ -175,40 +171,40 @@ class DuckDBSQLTool:
         v = validate_read_only_sql(sql, allowed_tables=allowed_tables)
         if not v.ok:
             raise ValueError(v.reason)
-        conn = self._connect_read_only()
         timer: threading.Timer | None = None
         timed_out = threading.Event()
         try:
-            conn.execute("SET enable_progress_bar=false")
-            try:
-                conn.execute("PRAGMA threads=2")
-            except Exception:
-                pass
-            effective_timeout = 20.0 if timeout_s is None else float(timeout_s)
-            if effective_timeout > 0:
-                def interrupt() -> None:
-                    timed_out.set()
-                    try:
-                        conn.interrupt()
-                    except Exception:
-                        pass
+            with open_duckdb(self.db_path, read_only=True) as conn:
+                conn.execute("SET enable_progress_bar=false")
+                try:
+                    conn.execute("PRAGMA threads=2")
+                except Exception:
+                    pass
+                effective_timeout = 20.0 if timeout_s is None else float(timeout_s)
+                if effective_timeout > 0:
+                    def interrupt() -> None:
+                        timed_out.set()
+                        try:
+                            conn.interrupt()
+                        except Exception:
+                            pass
 
-                timer = threading.Timer(effective_timeout, interrupt)
-                timer.daemon = True
-                timer.start()
-            rel = conn.execute(v.normalized_sql)
-            cols = [d[0] for d in rel.description] if rel.description else []
-            fetched = rel.fetchmany(max(1, int(max_rows)) + 1)
-            truncated = len(fetched) > max(1, int(max_rows))
-            rows = fetched[: max(1, int(max_rows))]
-            result_rows = [dict(zip(cols, r)) for r in rows]
-            return {
-                "columns": cols,
-                "rows": result_rows,
-                "row_count": len(result_rows),
-                "truncated": truncated,
-                "sql": v.normalized_sql,
-            }
+                    timer = threading.Timer(effective_timeout, interrupt)
+                    timer.daemon = True
+                    timer.start()
+                rel = conn.execute(v.normalized_sql)
+                cols = [d[0] for d in rel.description] if rel.description else []
+                fetched = rel.fetchmany(max(1, int(max_rows)) + 1)
+                truncated = len(fetched) > max(1, int(max_rows))
+                rows = fetched[: max(1, int(max_rows))]
+                result_rows = [dict(zip(cols, r)) for r in rows]
+                return {
+                    "columns": cols,
+                    "rows": result_rows,
+                    "row_count": len(result_rows),
+                    "truncated": truncated,
+                    "sql": v.normalized_sql,
+                }
         except Exception as exc:
             if timed_out.is_set():
                 raise TimeoutError(f"SQL execution exceeded {timeout_s}s") from exc
@@ -216,7 +212,6 @@ class DuckDBSQLTool:
         finally:
             if timer is not None:
                 timer.cancel()
-            conn.close()
 
     async def answer_with_sql(self, *, question: str, schema_cards: list[dict[str, Any]], llm_client) -> dict[str, Any]:
         prompt = (

@@ -107,6 +107,9 @@ def test_table_preview_only_matches_file_id(monkeypatch, tmp_path: Path):
     finally:
         con.close()
     monkeypatch.setattr(config, "DUCKDB_PATH", db)
+    import backend.storage.duckdb_store as duckdb_store
+
+    monkeypatch.setattr(duckdb_store, "DUCKDB_PATH", db)
     workbook = tmp_path / "book.xlsx"
     workbook.write_bytes(b"placeholder")
 

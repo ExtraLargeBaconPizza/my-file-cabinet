@@ -79,9 +79,9 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
         return cards[:limit]
     # Fallback: list indexed tabular files directly from DuckDB metadata.
     try:
-        from backend.storage.duckdb_store import get_duckdb_connection
-        conn = get_duckdb_connection(duckdb_path) if duckdb_path else get_duckdb_connection()
-        try:
+        from backend.storage.duckdb_store import open_duckdb
+        enriched: list[tuple[Any, Any, Any, Any, list[str]]] = []
+        with open_duckdb(duckdb_path) as conn:
             try:
                 rows = conn.execute(
                     """
@@ -103,7 +103,6 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
                     (max(int(limit), 100),),
                 ).fetchall()
                 rows = [tuple(r) + (None,) for r in legacy_rows]
-            enriched: list[tuple[Any, Any, Any, Any, list[str]]] = []
             for file_id, file_path, sheet_name, row_count, headers_json in rows:
                 table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
                 try:
@@ -120,8 +119,6 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
                 except Exception:
                     display_cols = []
                 enriched.append((file_id, file_path, sheet_name, row_count, display_cols))
-        finally:
-            conn.close()
         for file_id, file_path, sheet_name, row_count, display_cols in enriched:
             table_name = f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
             text = f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"

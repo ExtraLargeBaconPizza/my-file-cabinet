@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
+from backend.storage.duckdb_store import open_duckdb
 from backend.storage.sqlite_store import get_connection
 
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -158,10 +159,7 @@ def preview_file(
 
     if suffix in {"xlsx", "xls", "ods", "parquet"}:
         try:
-            import duckdb
-            from backend.config import DUCKDB_PATH
-            con = duckdb.connect(str(DUCKDB_PATH), read_only=True)
-            try:
+            with open_duckdb(read_only=True) as con:
                 tables = [str(t[0]) for t in con.execute("SHOW TABLES").fetchall()]
                 fid = rec.get("file_id")
                 candidates = [t for t in tables if fid is not None and t.startswith(f"tbl_{fid}_")]
@@ -173,8 +171,6 @@ def preview_file(
                 quoted_table = table_name.replace('"', '""')
                 rows = con.execute(f'SELECT * FROM "{quoted_table}" LIMIT {int(limit)}').fetchall()
                 return {**preview, "kind": "table", "table_name": table_name, "columns": cols, "rows": rows}
-            finally:
-                con.close()
         except Exception as e:
             return {**preview, "kind": "unsupported", "note": f"Could not preview table: {e}"}
 
