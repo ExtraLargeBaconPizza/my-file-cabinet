@@ -182,6 +182,13 @@ class GpuEmbeddingService:
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        if len(texts) > 1:
+            try:
+                from backend.inference.chat_priority import wait_for_chat_idle
+
+                wait_for_chat_idle(float(os.environ.get("BRIEFCASE_CHAT_PRIORITY_WAIT_S", "30")))
+            except Exception:
+                pass
         with self._lock:
             if not self._ensure_started():
                 raise RuntimeError(self._last_error or "Local GPU embedding model is unavailable")

@@ -5,6 +5,7 @@ import { SettingsDrawer } from "./components/settings/SettingsDrawer";
 import { IndexingProgress } from "./components/ingestion/IndexingProgress";
 import { StatusPill } from "./components/layout/StatusPill";
 import { TestCasePicker } from "./components/dev/TestCasePicker";
+import { SourceLibrary } from "./components/files/SourceLibrary";
 import {
   AlertIcon, ArrowRightIcon, Button, ConfirmDialog, FileTextIcon, IconButton, LoaderIcon, MyFileCabiNetMark, PlusIcon, SettingsIcon, SquareIcon, TrashIcon, XIcon, cx,
 } from "./components/ui";
@@ -181,6 +182,7 @@ function AppInner() {
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
   const [preview, setPreview] = useState<any>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [chatTitle, setChatTitle] = useState("");
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -342,7 +344,7 @@ function AppInner() {
 
   const onSend = async () => {
     const text = input.trim();
-    if (!text || busy || indexingBusy) return;
+    if (!text || busy) return;
     setInput("");
     const userMsg: Msg = { id: crypto.randomUUID(), role: "user", text };
     const assistantId = crypto.randomUUID();
@@ -513,7 +515,7 @@ function AppInner() {
   const testCasePicker = runtimeConfig?.test_case_selection && testCaseDomains.length > 0 ? (
     <TestCasePicker
       domains={testCaseDomains}
-      disabled={busy || indexingBusy}
+      disabled={busy}
       onSelect={handleTestCaseSelect}
     />
   ) : null;
@@ -531,12 +533,11 @@ function AppInner() {
             void onSend();
           }
         }}
-        placeholder={indexingBusy ? (indexingPaused ? "Processing is paused ? resume or stop it to chat" : "Processing your files ? chat will be available when ready") : "Message..."}
+        placeholder="Ask a question about your connected files..."
         rows={2}
         autoFocus
-        disabled={indexingBusy}
-        aria-label="Ask a question about your documents"
-        className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-60"
+        aria-label="Ask a question about your connected files"
+        className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
       />
       <div className="flex items-center justify-end gap-1.5 px-0.5 pt-1">
         {busy ? (
@@ -553,7 +554,7 @@ function AppInner() {
           <IconButton
             variant="primary"
             onClick={() => void onSend()}
-            disabled={!input.trim() || indexingBusy}
+            disabled={!input.trim()}
             aria-label="Send"
             title="Send"
             className="h-9 w-9 rounded-full"
@@ -585,7 +586,7 @@ function AppInner() {
   const processingNotice = indexingBusy ? (
     <div className="mb-2 flex items-center gap-2 text-xs text-muted" aria-live="polite">
       <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin" />
-      <span>{indexingPaused ? "Processing is paused. Resume or stop it to chat." : "Processing your files. Chat will be available when processing finishes."}</span>
+      <span>{indexingPaused ? "File processing is paused. You can still ask about files that are already indexed." : "Processing your files in the background. You can keep chatting."}</span>
     </div>
   ) : null;
 
@@ -601,6 +602,10 @@ function AppInner() {
             <Button className="w-full" onClick={startNewChat}>
               <PlusIcon />
               New chat
+            </Button>
+            <Button variant="secondary" className="mt-2 w-full" onClick={() => setFilesOpen(true)}>
+              <FileTextIcon />
+              Connected files
             </Button>
           </div>
 
@@ -750,8 +755,8 @@ function AppInner() {
                   <div className="w-full max-w-2xl">
                     <div className="mb-8 flex flex-col items-center text-center">
                       <MyFileCabiNetMark className="h-14 w-14" />
-                      <h1 className="mt-5 text-2xl font-medium tracking-[-0.02em] text-ink">What can I help you find?</h1>
-                      <p className="mt-2 text-sm text-muted">Ask a question about your connected files. Everything stays on this computer.</p>
+                      <h1 className="mt-5 text-2xl font-medium tracking-[-0.02em] text-ink">Ask your connected files</h1>
+                      <p className="mt-2 text-sm text-muted">I answer only from the files connected to this app and cite the sources I use. Everything stays on this computer.</p>
                     </div>
                     {warningsBanner}
                     {processingNotice}
@@ -897,6 +902,15 @@ function AppInner() {
           </div>
         </main>
       </div>
+
+      <SourceLibrary
+        open={filesOpen}
+        onClose={() => setFilesOpen(false)}
+        onOpenFile={(citation) => {
+          setActiveCitation(citation);
+          setFilesOpen(false);
+        }}
+      />
 
       <SettingsDrawer
         open={drawerOpen}

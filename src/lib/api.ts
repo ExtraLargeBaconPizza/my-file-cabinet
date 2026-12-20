@@ -91,6 +91,21 @@ export type HardwareResponse = {
 };
 
 export type Folder = { id: number; path: string; enabled: number; file_count?: number; indexed_count?: number; error_count?: number; warning_count?: number; last_error?: string | null; status?: string };
+export type FileInventoryItem = {
+  file_id: number;
+  path: string;
+  file_name: string;
+  file_type?: string | null;
+  file_size_bytes?: number | null;
+  mtime_epoch?: number | null;
+  folder_id?: number | null;
+  folder_path?: string | null;
+  chunk_count?: number | null;
+  ingestion_status?: string | null;
+  status?: string | null;
+  error_message?: string | null;
+  ocr_confidence?: number | null;
+};
 export type IngestionStatus = { total: number; processed: number; current_file: string | null; warnings: string[]; watched_folders: string[] | number; tracked_folders?: { folder_count: number; total_files: number; folders: { path: string; file_count: number }[] }; indexing_status?: string; indexing?: Partial<IngestionProgress> };
 export type IngestionProgress = {
   phase?: string;
@@ -214,6 +229,16 @@ export const diagnosticsExportUrl = () => `${BASE}/api/system/diagnostics/export
 export const optimizeMemory = () => fetch(`${BASE}/api/system/alerts/optimize`, { method: "POST" }).then(j<any>);
 export const clearCache = () => fetch(`${BASE}/api/system/cache/clear`, { method: "POST" }).then(j<{ ok: boolean }>);
 export const getFolders = () => fetch(`${BASE}/api/folders`).then(j<{ folders: Folder[] }>);
+export const getFileInventory = (params: { query?: string; status?: string; folder_id?: number; limit?: number; offset?: number } = {}) => {
+  const q = new URLSearchParams();
+  if (params.query) q.set("query", params.query);
+  if (params.status) q.set("status", params.status);
+  if (params.folder_id != null) q.set("folder_id", String(params.folder_id));
+  if (params.limit != null) q.set("limit", String(params.limit));
+  if (params.offset != null) q.set("offset", String(params.offset));
+  const suffix = q.toString();
+  return fetch(`${BASE}/api/files/inventory${suffix ? `?${suffix}` : ""}`).then(j<{ files: FileInventoryItem[]; total: number; limit: number; offset: number }>);
+};
 export const addFolder = (path: string) => fetch(`${BASE}/api/folders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }).then(j<{ folder: Folder }>);
 export const addFoldersBatch = (paths: string[]) =>
   fetch(`${BASE}/api/folders/batch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }) }).then(j<{ folders: Folder[]; progress: any }>);

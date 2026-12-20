@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from backend.inference.chat_priority import chat_priority
 from backend.inference.manager import get_inference_manager
 from backend.rag.service import RAGService
 from backend.storage.sqlite_store import delete_chat_session, get_chat_session, get_connection, list_chat_messages, list_chat_sessions
@@ -110,22 +111,6 @@ async def _enrich_done(chunk: str, service: RAGService, message: str) -> str:
 @router.post("/chat")
 async def chat(req: ChatRequest):
     try:
-        from backend.ingestion.manager import get_ingestion_manager
-
-        ing = get_ingestion_manager()
-        if ing.is_busy():
-            state = ing.controller.state
-            detail = (
-                "Document processing is paused. Finish or stop it before chatting."
-                if state == "paused"
-                else "Document processing is in progress. Please wait for it to finish before chatting."
-            )
-            raise HTTPException(status_code=409, detail=detail)
-    except HTTPException:
-        raise
-    except Exception:
-        pass
-    try:
         await asyncio.to_thread(get_inference_manager().ensure_running)
     except Exception as e:
         message = f"The local model could not be started: {e}"
@@ -144,13 +129,14 @@ async def chat(req: ChatRequest):
 
     async def stream_with_cleanup():
         try:
-            async for chunk in service.answer_stream(
-                message=req.message,
-                session_id=req.session_id,
-                filters=req.filters,
-                cancel_check=cancel_check,
-            ):
-                yield await _enrich_done(chunk, service, req.message)
+            with chat_priority():
+                async for chunk in service.answer_stream(
+                    message=req.message,
+                    session_id=req.session_id,
+                    filters=req.filters,
+                    cancel_check=cancel_check,
+                ):
+                    yield await _enrich_done(chunk, service, req.message)
         except asyncio.CancelledError:
             raise
         except Exception as e:

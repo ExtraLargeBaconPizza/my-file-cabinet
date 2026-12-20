@@ -156,6 +156,12 @@ class LocalVlmCaptioner:
             return ""
         if not self.port:
             return ""
+        try:
+            from backend.inference.chat_priority import wait_for_chat_idle
+
+            wait_for_chat_idle(float(os.environ.get("BRIEFCASE_CHAT_PRIORITY_WAIT_S", "30")))
+        except Exception:
+            pass
         with self._lock:
             if self._failed:
                 return ""

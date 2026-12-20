@@ -35,6 +35,50 @@ def _lookup_file(file_id: int | None, path: str | None) -> dict[str, Any]:
         conn.close()
 
 
+@router.get("/inventory")
+def inventory_files(
+    query: str | None = Query(default=None),
+    folder_id: int | None = None,
+    status: str | None = Query(default=None),
+    limit: int = 100,
+    offset: int = 0,
+):
+    limit = max(1, min(int(limit or 100), 500))
+    offset = max(0, int(offset or 0))
+    term = str(query or "").strip().lower()
+    status_filter = str(status or "").strip().lower() or None
+    where = ["1=1"]
+    params: list[Any] = []
+    if term:
+        like = f"%{term}%"
+        where.append("(lower(COALESCE(i.file_name, i.path)) LIKE ? OR lower(i.path) LIKE ?)")
+        params.extend([like, like])
+    if folder_id is not None:
+        where.append("i.folder_id = ?")
+        params.append(int(folder_id))
+    if status_filter:
+        where.append("lower(COALESCE(i.ingestion_status, i.status, '')) = ?")
+        params.append(status_filter)
+    base = (
+        "FROM file_inventory i LEFT JOIN watched_folders w ON w.id = i.folder_id "
+        "WHERE " + " AND ".join(where)
+    )
+    conn = get_connection()
+    try:
+        total = int(conn.execute("SELECT COUNT(*) " + base, params).fetchone()[0] or 0)
+        rows = conn.execute(
+            "SELECT i.file_id, i.path, COALESCE(i.file_name, i.path) AS file_name, i.file_type, "
+            "i.file_size_bytes, i.mtime_epoch, i.folder_id, w.path AS folder_path, i.chunk_count, "
+            "i.ingestion_status, i.status, i.error_message, i.ocr_confidence "
+            + base
+            + " ORDER BY lower(COALESCE(i.file_name, i.path)), i.file_id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+        return {"files": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+    finally:
+        conn.close()
+
+
 @router.get("/content")
 def get_file_content(file_id: int | None = None, path: str | None = Query(default=None)):
     rec = _lookup_file(file_id, path)
