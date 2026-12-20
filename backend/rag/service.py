@@ -969,7 +969,7 @@ class RAGService:
         sys = (
             "You are a SQL generator for DuckDB. Return ONLY SQL (no explanation). "
             "Use read-only SELECT/WITH queries. Never modify data. Prefer exact aggregates and include grouping columns when asked. "
-            "Use the exact DuckDB table names from the schema headers. If an address is split across columns such as house and street_name, match the house number and street name separately. "
+            "Use the exact DuckDB table names from the schema headers. If a value is split across multiple columns, match each component column separately instead of assuming a combined column. "
             "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
         )
         user = f"Question:\n{message}\n\nAvailable table schemas:\n{schema_text}\n\nSQL:"
@@ -1019,7 +1019,7 @@ class RAGService:
                 user
                 + f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem}\n"
                 "Return corrected SQL only, or NO_MATCH if no table fits. "
-                "Verify exact table/column names and value formats; split street numbers and street names across their columns when present."
+                "Verify exact table and column names and value formats; when a value is split across columns, match each component column separately."
             )
             resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
             if cancel_check():

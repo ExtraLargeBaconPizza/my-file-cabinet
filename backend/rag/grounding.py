@@ -446,10 +446,10 @@ def _period_centuries(text: str) -> set[int]:
 
 
 def _question_fidelity_failures(question: str, answer: str, evidence_text: str, shape: str) -> list[str]:
-    """Detect general period substitutions without benchmark-specific phrase rules.
+    """Detect period substitutions using general year/century extraction.
 
     Richer near-miss contradictions are left to claim-level evidence checks and
-    the verifier; corpus-specific regexes do not generalize across businesses.
+    the verifier so the rule does not depend on a specific document collection.
     """
     q = strip_citation_tags(question or "")
     a = strip_citation_tags(answer or "")
@@ -979,7 +979,7 @@ async def verify_with_llm(
         "If the answer is substantively correct and only has wording, formatting, unit, or citation-tag issues, return supported or a corrected_answer, never unsupported. "
         "Return unsupported only when a specific claim is contradicted by the evidence or absent from it and cannot be derived from it, and name that conflicting or missing evidence span in the reason. "
         "A refusal that says the evidence does not support an answer is supported, not unsupported. "
-        "For classification questions where the answer is NotMentioned/Not Mentioned because the provided evidence does not mention the hypothesis, treat that classification as supported by the evidence. "
+        "For classification questions, when the supplied label set includes a label meaning absent or not mentioned and the evidence does not address the tested claim, treat that classification as supported by the evidence. "
         "If the question asks for a specific period/qualifier/relation/attribute and the answer addresses a nearby period, qualifier, reversed relation, or different attribute, return unsupported. "
         "If a yes/no question is about evidence that only says something might/may be true, is limited, or does not confirm it, a definitive Yes/No is unsupported. "
         "If corrected_answer is provided it must use only facts from the evidence and answer the question directly; otherwise return null."

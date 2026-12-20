@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 from backend.rag.answer_policy import build_answer_policy, detect_question_shape, extract_constrained_labels
+from backend.rag.grounding import verify_with_llm
 from backend.rag.prompts import build_system_prompt, get_domain_preset
 
 
@@ -47,3 +51,42 @@ def test_domain_prompts_are_not_hardcoded_to_benchmark_labels():
     assert "study's conclusion" not in general.lower()
     shaped = build_system_prompt(get_domain_preset("general_business"), question="Is the clause valid?")
     assert "yes/no question" in shaped.lower()
+
+
+def test_prompts_do_not_hardcode_dataset_or_benchmark_details():
+    prompts = [
+        build_answer_policy("Classify the item using the supplied labels."),
+        build_answer_policy("What is the total across all periods?"),
+        build_system_prompt(get_domain_preset("legal_compliance")),
+        build_system_prompt(get_domain_preset("healthcare")),
+        build_system_prompt(get_domain_preset("general_business")),
+    ]
+    captured: dict[str, str] = {}
+
+    class CaptureLLM:
+        enabled = True
+
+        async def chat_completion(self, messages, **kwargs):
+            captured["system"] = messages[0]["content"]
+            return SimpleNamespace(content='{"verdict":"supported","corrected_answer":null,"reason":"ok"}')
+
+    chunk = SimpleNamespace(chunk_id="c1", file_path="C:/docs/a.txt", page_number=1, text="Evidence text.")
+    asyncio.run(verify_with_llm("Question?", "Answer.", [chunk], CaptureLLM()))
+    prompts.append(captured["system"])
+    combined = "\n".join(prompts).lower()
+    for term in (
+        "notmentioned",
+        ", cpi",
+        "termination-for-cause",
+        "2013 and 2012",
+        "might have limited value",
+        "retrospective series",
+        "oak_slab",
+        "est_const_cost",
+        "work_type",
+        "job_type",
+        "companion books",
+        "stage name",
+        "dlr for german aerospace",
+    ):
+        assert term not in combined, term

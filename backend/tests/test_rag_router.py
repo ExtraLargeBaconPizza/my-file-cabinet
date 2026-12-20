@@ -133,6 +133,20 @@ def test_router_bridge_heuristic_overrides_llm_direct_lookup():
     assert d.thinking_enabled is True
 
 
+def test_router_bridge_patterns_are_domain_general():
+    router = IntentRouter(llm_client=None)
+    for q in (
+        "Who manages the company that operates the warehouse for Acme?",
+        "Which organization owns the supplier of Beta?",
+        "Who is the advisor to the director of Gamma?",
+        "Which firm succeeded the owner of Delta?",
+        "Who is Acme's regional manager?",
+    ):
+        d = asyncio.run(router.route(q, use_llm=False))
+        assert d.intent == "MULTIHOP_REASONING", q
+        assert d.thinking_enabled is True
+
+
 def test_router_llm_classification_fallback_to_heuristic_when_bad():
     class BadLLM:
         async def chat_completion(self, messages, **kwargs):

@@ -93,23 +93,16 @@ def _heuristic_domain_hint(query: str) -> str:
 _BRIDGE_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"\b(?:spouse|child|children|mother|father|grandmother|grandfather|grandparent|paternal|maternal|parent|sibling|wife|husband|partner)\s+of\b",
-        r"\b(?:owner|founder|co-founder|employer|manufacturer|distributor|successor)\s+of\b",
-        r"\bsucceeded\s+(?:the\s+)?(?:owner|company|president|ceo)\b",
-        r"\b(?:company|group|woman|man|person|film|award|arena|series)\s+(?:that|who|where|which)\b(?!\s+has\s+a\s+head\s+office)",
-        r"\bdirector\s+of\s+(?:the\s+)?(?:film|movie|romantic|comedy)\b",
-        r"\bsame\s+(?:nationality|neighborhood|country|city|state|school|team)\b",
-        r"\bwho\s+is\s+(?:older|younger)\b|\bcame\s+out\s+first\b",
-        r"\bgovernment\s+position\s+was\s+held\s+by\b",
-        r"\bknown\s+by\s+his\s+stage\s+name\b",
-        r"\bhas\s+a\s+set\s+of\s+companion\s+books\b",
-        r"\bwhere\s+(?:is|was)\s+.+'s\s+\w+",
-        r"\bwhere\s+was\s+the\s+father\s+of\b",
-        r"\bwho\s+owns\s+the\s+manufacturer\b|\bwhat\s+company\s+owns\b",
-        r"\bwhat\s+is\s+the\s+award\s+that\b|\bfilm\s+.+\s+won\b",
-        r"\bwhat\s+company\s+succeeded\b|\bsucceeded\s+the\s+owner\b",
-        r"\bhow\s+many\s+people\b.*\bcan\s+seat\b|\bcan\s+seat\s+how\s+many\b",
-        r"\b\w+'s\s+(?:paternal\s+|maternal\s+)?(?:grandfather|grandmother|father|mother|spouse|child|wife|husband|partner|employer|sibling)\b",
+        r"\b(?:spouse|partner|wife|husband|child|children|mother|father|parent|sibling|grandmother|grandfather|grandparent|paternal|maternal)\s+of\b",
+        r"\b(?:owner|founder|co-founder|employer|employee|manager|director|president|ceo|head|leader|manufacturer|distributor|supplier|vendor|successor|predecessor|author|creator|producer|composer|inventor|developer|publisher)\s+of\b",
+        r"\bsucceeded\s+(?:the\s+)?(?:owner|founder|company|president|ceo|director|manager|leader|head)\b",
+        r"\b(?:company|organi[sz]ation|group|business|institution|agency|entity|person|team|club|work|title|product|service|project|program|event|venue|publication)\s+(?:that|who|where|which)\b",
+        r"\bsame\s+(?:nationality|citizenship|country|city|state|province|region|neighborhood|school|university|team|organization|company|employer|industry|profession)\b",
+        r"\bwhich\s+(?:one\s+)?(?:is|was|comes?|came)\s+(?:first|earlier|later|older|younger|larger|smaller|bigger|higher|lower|newer)\b",
+        r"\b(?:position|role|office|title)\s+(?:was\s+)?held\s+by\b",
+        r"\b(?:who|what|which)\s+(?:company|organi[sz]ation|entity|person)\s+owns\b|\bwho\s+owns\s+(?:the\s+)?\b",
+        r"\b\w+'s\s+(?:paternal\s+|maternal\s+)?(?:[a-z][a-z'-]*\s+){0,2}(?:grandfather|grandmother|father|mother|spouse|child|wife|husband|partner|employer|sibling|manager|director|president|ceo|owner|founder|company|business|organization)\b",
+        r"\b(?:parent|subsidiary|affiliate)\s+(?:company|organi[sz]ation|entity)?\b",
     )
 ]
 
@@ -119,9 +112,8 @@ def _looks_like_bridge_question(query: str) -> bool:
 
 
 _AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b")
-_TABULAR_TERM_RE = re.compile(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|ledger|invoice|table|rows?|columns?)\b")
+_TABULAR_TERM_RE = re.compile(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|record|records|dataset|ledger|invoice|table|rows?|columns?|entries)\b")
 _BY_PER_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b")
-_DOMAIN_TABULAR_RE = re.compile(r"\b(?:permit number|building permit|job number|permit issuance|permits? dataset|est_const_cost|work_type|job_type)\b")
 
 
 def _heuristic_route(query: str) -> RouteDecision | None:
@@ -191,7 +183,6 @@ def _heuristic_route(query: str) -> RouteDecision | None:
         (_AGGREGATE_RE.search(ql) and _TABULAR_TERM_RE.search(ql))
         or _BY_PER_AGGREGATE_RE.search(ql)
         or quantitative_tabular
-        or _DOMAIN_TABULAR_RE.search(ql)
     )
     if tabular:
         return RouteDecision(intent="TABULAR_ANALYTICS", thinking_enabled=True, filters=filters, domain_hint=domain_hint, reason="heuristic: tabular analytics")
@@ -268,7 +259,7 @@ class IntentRouter:
                 "Every non-META request must be answered only from local document evidence or refused; there is no general-knowledge answer path. "
                 "Use DIRECT_LOOKUP for questions or requests that should be searched in the connected files, including drafting or summarizing requests that need source evidence. "
                 "Use TABULAR_ANALYTICS for totals, counts, averages, percentages, ratios, comparisons, filters, or any calculation over spreadsheets/jsonl/tables, especially when numbers are present. "
-                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis, and bridge questions that require resolving an intermediate entity or relationship across two or more documents (for example, 'Who is the spouse of the X performer?', 'Which company owns the manufacturer of Y?', 'Who founded the company that distributed Z?'). "
+                "Use MULTIHOP_REASONING for comparisons, contradiction checks, timelines, cross-doc synthesis, and bridge questions that require resolving an intermediate entity or relationship across two or more documents (for example, 'Which organization operates the facility owned by X?', 'Which company owns the supplier of Y?', 'Who is the advisor to the director of Z?'). "
                 "Set domain to the subject area of the question and its likely source documents: "
                 "legal_compliance for contracts, clauses, policies, liability, and legal terms; "
                 "healthcare for medical records, clinical notes, medications, diagnoses, and providers; "

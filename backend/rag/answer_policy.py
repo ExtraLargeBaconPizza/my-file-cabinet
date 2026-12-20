@@ -21,7 +21,7 @@ _LABEL_LIST_RE = re.compile(
     re.IGNORECASE,
 )
 _CLASSIFY_RE = re.compile(
-    r"\b(classify|classification|label|categorize|category|categories|entailment|contradiction|notmentioned|not mentioned|true or false|yes or no)\b",
+    r"\b(classify|classification|label|categorize|category|categories|entailment|contradiction|not mentioned|true or false|yes or no)\b",
     re.IGNORECASE,
 )
 _POLAR_START_RE = re.compile(
@@ -45,7 +45,7 @@ _QUANT_RE = re.compile(
 _ATTRIBUTION_RE = re.compile(
     r"\b(who|whom|whose|sender|recipient|author|email address|from header|to header|"
     r"document id|file name|filename|address|effective date|dated|speaker|quoted clause|clause text|"
-    r"what does the (?:\w+\s+)?(?:contract|agreement|nda|document|clause|policy|lease|amendment)\s+say|"
+    r"what does the (?:\w+\s+)?(?:document|record|report|filing|contract|agreement|policy|notice|letter|memo|clause)\s+(?:say|state|provide)|"
     r"quote|verbatim)\b",
     re.IGNORECASE,
 )
@@ -63,7 +63,7 @@ def detect_question_shape(question: str) -> QuestionShape:
     has_explicit_labels = bool(_LABEL_LIST_RE.search(q)) and bool(
         _CLASSIFY_RE.search(q) or re.search(r"\b(which|what|choose|select|pick)\b", ql)
     )
-    if re.search(r"\b(classify|classification|categorize)\b", ql) or has_explicit_labels or re.search(r"\bentailment\b|\bcontradiction\b|\bnotmentioned\b", ql):
+    if re.search(r"\b(classify|classification|categorize)\b", ql) or has_explicit_labels or re.search(r"\bentailment\b|\bnot mentioned\b", ql):
         return "classification"
     if _POLAR_START_RE.search(q) or _POLAR_RE.search(q):
         return "polar"
@@ -105,8 +105,8 @@ _COMMON_POLICY = (
 _SHAPE_POLICIES: dict[QuestionShape, str] = {
     "classification": (
         "- This is a classification question. Any category labels or definitions supplied in the question are the allowed set. "
-        "Begin your answer with the exact chosen label from that set, then quote or cite the evidence that supports it; if none of the supplied labels fits, say none of them is supported. "
-        "Do not infer a specific prohibition or obligation from general confidentiality or general-purpose clauses; if the exact statement/act is not explicitly stated, choose NotMentioned."
+        "Begin your answer with the exact chosen label from that set, then quote or cite the evidence that supports it; if none of the supplied labels fits, choose the label that denotes absence or uncertainty when one is provided, or say none of them is supported. "
+        "Base the choice only on an explicit statement that matches the label; do not infer a broader category, prohibition, or obligation from general language."
     ),
     "polar": (
         "- This is a yes/no question. Begin your answer with a direct 'Yes' or 'No' (followed by a brief explanation and citation). "
@@ -121,7 +121,7 @@ _SHAPE_POLICIES: dict[QuestionShape, str] = {
     "quantitative": (
         "- This is a quantitative question. Use exact values from the evidence or tabular results; never estimate. "
         "State the operands and the operation, compute carefully, and report the final result explicitly. "
-        "For a total/sum over multiple years or items (for example 'total X for 2013 and 2012'), add the values and state the combined total explicitly instead of only listing each yearly value. "
+        "For a total/sum over multiple periods or line items, add the values and state the combined total explicitly instead of only listing each individual value. "
         "If the evidence explicitly states the requested total/figure or a rounded equivalent, include that stated figure as well. "
         "When computing a rate or per-unit average from values that share a scale, report the result in its proper derived unit rather than repeating the input scale word."
     ),
@@ -129,13 +129,13 @@ _SHAPE_POLICIES: dict[QuestionShape, str] = {
         "- This is an attribution/identifier question. Copy exact identifiers, addresses, filenames, dates, speaker names, or quoted clauses from the evidence/metadata rather than paraphrasing them. "
         "For questions the contract/document says about a clause, quote the exact clause text verbatim before explaining. "
         "For email sender/recipient questions, include the full email address from the From/To header, not only the display name. "
-        "If the evidence names both an individual and a company/role for who performed an action, include the individual's name (including any title/credential shown, such as ', CPI')."
+        "If the evidence names both an individual and a company or role for who performed an action, include the individual's name and any title or credential shown in the evidence."
     ),
     "summarization": (
         "- This is a summarization question. Cover every major point using only the source content, focus on the exact topic and speakers asked about, attribute statements to the correct speaker/source, and do not add details absent from the source."
     ),
     "open": (
-        "- When the question asks whether a document contains a clause or term, begin with 'No such clause found' when absent (or 'Yes' when present, then quote the clause). Only answer Yes if the contract itself actually contains the requested clause label/topic; do not substitute a related clause (for example, a termination-for-cause notice period is not a renewal notice period). "
+        "- When the question asks whether a document contains a clause, term, or provision, state clearly when it is absent (for example, 'No such clause found') or answer Yes when present and quote the clause. Only answer Yes if the document itself actually contains the requested topic; do not substitute a related clause, notice type, or provision for the one requested. "
         "- For questions asking what a named person said or thought about a specific topic, use the passage where that person addresses that exact topic."
     ),
 }

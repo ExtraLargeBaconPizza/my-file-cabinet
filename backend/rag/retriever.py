@@ -531,7 +531,7 @@ class HybridRetriever:
         if not candidates:
             return {"chunks": [], "refused": True, "reason": "no_candidates"}
 
-        # rerank (include file path so underscore-separated names like oak_slab.json match)
+        # rerank with file path context so filename/identifier matches are not lost
         texts = [f"{c.get('file_path', '')}\n{c.get('text', '')}" for c in candidates]
         rerank_scores = self.reranker.score(query, texts)
         for c, s in zip(candidates, rerank_scores):

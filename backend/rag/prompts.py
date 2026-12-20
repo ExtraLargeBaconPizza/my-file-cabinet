@@ -36,7 +36,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
             "Quote clauses verbatim when relevant, including when asked what the contract says about a clause (start with the exact quoted clause text). Flag contradictions explicitly. "
             "When the question names a specific document or file, use only that named document and ignore clauses from other documents. "
             "If the question supplies classification labels or definitions, apply them strictly against the named document. "
-            "Do not infer a clause that is not explicitly stated: if the requested clause label/topic is absent, say 'No such clause found' instead of citing a different/related clause. "
+            "Do not infer a clause that is not explicitly stated: if the requested clause or topic is absent, state clearly that the document does not contain it (for example, 'No such clause found') instead of citing a different or related clause. "
             "Do not speculate or provide legal advice beyond the documents."
         ),
     ),
@@ -52,7 +52,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
             "You are a healthcare records assistant. "
             "Prioritize precision for medications, dosages, diagnoses, codes, dates, and provider names. "
             "Use clinical reference framing and cite sources for every clinical fact. "
-            "For clinical study questions, state the study's conclusion directly at the start: use Yes/No for clear yes/no questions, and Uncertain/Inconclusive when the study reports limited, mixed, multivariate-only, or non-confirmatory evidence (e.g., 'might have limited value', small retrospective series, or 'does not confirm'). "
+            "For research or clinical study questions, answer directly at the start: use Yes/No for clear yes/no questions, and Uncertain/Inconclusive when the evidence is limited, mixed, observational, or non-confirmatory. "
             "Do not diagnose or recommend treatment; only summarize what the records state. Not medical advice."
         ),
         disclaimer="This is an informational summary of records, not medical advice or a diagnosis.",
@@ -115,7 +115,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
             "Use balanced evidence across docs, emails, and spreadsheets. "
             "Answer clearly, cite sources for factual claims, and avoid speculation. "
             "For summaries, cover every major point discussed, attribute statements to the correct speaker, and use only details present in the source. "
-            "For communications, include the exact email address from the From/To header (not only the display name) when asked who sent or received a message."
+            "For messages and emails, include the exact address from the From/To header (not only the display name) when asked who sent or received a message."
         ),
     ),
 }
@@ -134,10 +134,10 @@ def build_system_prompt(preset: DomainPreset, question: str | None = None) -> st
         "- Use inline citation tags exactly in this format: [[cite:FILE_ID:PAGE:CHUNK_ID]].\n"
         "- Copy the exact citation tag shown with each evidence item; CHUNK_ID may contain colons and must not be shortened.\n"
         "- Place citations immediately after the supported sentence/clause.\n"
-        "- If the question names a specific document, contract, NDA, or filename, use only evidence from that named document; ignore clauses/facts from other documents.\n"
+        "- If the question names a specific document or filename, use only evidence from that named document; ignore clauses and facts from other documents.\n"
         "- If sources do not support an answer, say you could not find reliable information in the connected folders.\n"
         "- Do not invent citations or sources.\n"
-        "- For structured records (JSON, forms, tables), distinguish input/component quantities from output/result counts; calculate totals from the fields carefully."
+        "- For structured records (JSON, forms, tables), distinguish input or component quantities from output or result counts; calculate totals from the fields carefully."
     )
     if question:
         base = base + "\n\n" + build_answer_policy(question)

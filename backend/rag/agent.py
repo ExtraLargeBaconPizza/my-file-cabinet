@@ -76,14 +76,16 @@ _BRIDGE_RELATIONS = [
     re.compile(p, re.IGNORECASE)
     for p in (
         r"\b((?:spouse|partner|wife|husband|child|children|mother|father|parent|sibling|grandmother|grandfather)\s+of)\b",
-        r"\b((?:owner|founder|co-founder|employer|manufacturer|distributor|successor|director|producer|author|creator|composer|inventor)\s+of)\b",
+        r"\b((?:owner|founder|co-founder|employer|employee|manager|director|president|ceo|head|leader|manufacturer|distributor|supplier|vendor|successor|predecessor|producer|author|creator|composer|inventor|developer|publisher)\s+of)\b",
         r"\b((?:headquartered|located|based|born|raised|residing)\s+in)\b",
         r"\b((?:award|prize|title)\s+(?:won|received|given)\s+by)\b",
     )
 ]
 _POSSESSIVE_RELATION_RE = re.compile(
     r"\b([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,3})'s\s+"
-    r"(spouse|partner|wife|husband|mother|father|parent|employer|owner|founder|company)\b",
+    r"(?:[a-z][\w'-]*\s+){0,2}"
+    r"(spouse|partner|wife|husband|mother|father|parent|employer|employee|manager|director|president|ceo|"
+    r"owner|founder|company|business|organization|successor|predecessor|supplier|vendor)\b",
     re.IGNORECASE,
 )
 _RELATION_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -97,10 +99,10 @@ _RELATION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "parent of": ("parent of", "mother of", "father of"),
     "mother of": ("mother of", "parent of"),
     "father of": ("father of", "parent of"),
-    "employer of": ("employer of", "headquarters of", "headquartered", "company"),
-    "headquartered in": ("headquarters", "headquartered in", "located in"),
-    "located in": ("located in", "headquarters", "in"),
-    "owner of": ("owner of", "owned by", "located in"),
+    "employer of": ("employer of", "works for", "employed by", "company"),
+    "headquartered in": ("headquarters", "headquartered in", "located in", "based in"),
+    "located in": ("located in", "headquarters", "based in"),
+    "owner of": ("owner of", "owned by", "ownership of"),
 }
 _INTERMEDIATE_ENTITY_RE = re.compile(r"\b([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+){1,3})\b")
 _ENTITY_SKIP = {
@@ -164,7 +166,7 @@ def _bridge_followup_queries(query: str, chunks: list[Any]) -> list[str]:
         candidates = [f"{variant} {entity}".strip() for variant in relation_variants]
         if relation.endswith(" of"):
             candidates.append(f"{entity} {base_rel}".strip())
-        if relation in {"owner of", "located in", "headquartered in"}:
+        if relation in {"located in", "headquartered in"}:
             candidates.extend([
                 f"{entity} located in",
                 f"where is {entity} located",
@@ -190,7 +192,7 @@ class AgenticMultihop:
         prompt = (
             "Decompose the question into 2-4 targeted sub-queries for document retrieval. "
             "Return a JSON array of plain strings only (not objects). "
-            "Include one query per bridge hop; for kinship questions consider both parents/lines.\n"
+            "Include one query per bridge hop; for relational questions consider alternative relationship paths.\n"
             f"Question: {query}"
         )
         resp = await self.llm.chat_completion(
@@ -247,11 +249,10 @@ class AgenticMultihop:
         context = "\n\n".join([f"[{c.chunk_id}] {c.file_path} p.{c.page_number}\n{c.text[:700]}" for c in ordered_chunks])
         prompt = (
             "Given the question and evidence, list up to 2 concise follow-up retrieval queries needed to resolve "
-            "missing intermediate entities or bridge facts. For example, if the evidence mentions a person/company X "
-            "but not X's spouse, founder, employer, or successor, query 'spouse of X' or 'founder of X'. "
-            "If an intermediate entity has a well-known abbreviation/acronym (e.g., DLR for German Aerospace Center), "
-            "include a query using that abbreviation. "
-            "Also include queries for referenced documents/IDs that are missing. Return a JSON array only; if no further "
+            "missing intermediate entities or bridge facts. For example, if the evidence mentions an entity X "
+            "but not the relationship asked about (such as X's role, affiliation, owner, or successor), query that relationship with X. "
+            "If an intermediate entity has a well-known abbreviation or acronym, include a query using that abbreviation. "
+            "Also include queries for referenced documents or identifiers that are missing. Return a JSON array only; if no further "
             "retrieval is needed, return [].\n"
             f"Question: {query}\nEvidence:\n{context}"
         )
