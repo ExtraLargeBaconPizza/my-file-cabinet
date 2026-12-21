@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass
+from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any
 
 from backend.storage.duckdb_store import open_duckdb
@@ -20,6 +22,26 @@ FORBIDDEN_FUNCTIONS = re.compile(
     re.IGNORECASE,
 )
 _TABLE_LIKE_RE = re.compile(r"\b(?:tbl_\d+_[A-Za-z0-9_]+|tabular_files|tabular_rows)\b", re.IGNORECASE)
+
+
+def _json_safe_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            return None
+        if value == value.to_integral_value():
+            return int(value)
+        return float(value)
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    return str(value)
 
 
 def _strip_quoted_segments(sql: str) -> str:
@@ -197,7 +219,10 @@ class DuckDBSQLTool:
                 fetched = rel.fetchmany(max(1, int(max_rows)) + 1)
                 truncated = len(fetched) > max(1, int(max_rows))
                 rows = fetched[: max(1, int(max_rows))]
-                result_rows = [dict(zip(cols, r)) for r in rows]
+                result_rows = [
+                    {str(col): _json_safe_value(value) for col, value in zip(cols, row)}
+                    for row in rows
+                ]
                 return {
                     "columns": cols,
                     "rows": result_rows,

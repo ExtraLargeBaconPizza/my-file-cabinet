@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
@@ -121,11 +122,29 @@ def test_sql_tool_executes_read_only_aggregation(tmp_path: Path):
     assert res["result"]["rows"][0]["total"] == 150.0
 
 
+def test_sql_tool_converts_decimal_and_date_values_to_json_safe_types(tmp_path: Path):
+    db_path = tmp_path / "tabular.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_money(amount DECIMAL(10,2), booked DATE)")
+        conn.execute("INSERT INTO tbl_1_money VALUES (12.50, DATE '2024-01-02'), (7.50, DATE '2024-01-03')")
+    finally:
+        conn.close()
+    out = DuckDBSQLTool(db_path).execute_read_only(
+        "SELECT SUM(amount) AS total, MIN(booked) AS first_date FROM tbl_1_money"
+    )
+    rows = json.loads(json.dumps(out["rows"]))
+    assert rows == [{"total": 20, "first_date": "2024-01-02"}]
+
+
 class FakeSQLChatLLM:
     enabled = True
+    def __init__(self, sql: str = "SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor ORDER BY total DESC"):
+        self.sql = sql
     async def chat_completion(self, messages, **kwargs):
+        sql = self.sql
         class R:
-            content = "SELECT vendor, SUM(amount) AS total FROM tbl_1_sheet1 GROUP BY vendor ORDER BY total DESC"
+            content = sql
         return R()
 
 
@@ -185,3 +204,146 @@ def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monke
     assert '"vendor": "Acme"' in joined
     assert "event: done" in joined
     assert '"ok": true' in events[-1]
+
+
+def _parse_sse_event(chunk: str) -> tuple[str, dict]:
+    event = "message"
+    data = ""
+    for line in chunk.strip().splitlines():
+        if line.startswith("event:"):
+            event = line.split(":", 1)[1].strip()
+        elif line.startswith("data:"):
+            data += line.split(":", 1)[1].strip()
+    return event, json.loads(data) if data else {}
+
+
+def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_table(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_money(amount DECIMAL(10,2), booked DATE)")
+        conn.execute("INSERT INTO tbl_1_money VALUES (12.50, DATE '2024-01-02'), (7.50, DATE '2024-01-03')")
+    finally:
+        conn.close()
+
+    cards = [
+        {
+            "file_id": 1,
+            "file_path": str(tmp_path / "ledger.xlsx"),
+            "section_header": "Table Schema: money",
+            "text": "Table: money\nRows: 2\nColumns:\namount, booked",
+            "table_name": "tbl_1_money",
+            "sheet_name": "money",
+        },
+        {
+            "file_id": 2,
+            "file_path": str(tmp_path / "unrelated.xlsx"),
+            "section_header": "Table Schema: other",
+            "text": "Table: other\nRows: 1\nColumns:\nname",
+            "table_name": "tbl_2_other",
+            "sheet_name": "other",
+        },
+    ]
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: cards)
+    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
+
+    svc = RAGService(
+        llm=FakeSQLChatLLM("SELECT SUM(amount) AS total, MIN(booked) AS first_date FROM tbl_1_money"),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+    )
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "What is the total amount in the money table?",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = [_parse_sse_event(ev) for ev in asyncio.run(run())]
+    names = [name for name, _ in events]
+    assert "sql_result" in names
+    sql_result = next(data for name, data in events if name == "sql_result")
+    assert sql_result["rows"] == [{"total": 20, "first_date": "2024-01-02"}]
+    citations = next(data for name, data in events if name == "citations")["citations"]
+    assert [c["file_path"] for c in citations] == [str(tmp_path / "ledger.xlsx")]
+    assert events[-1][0] == "done"
+    assert events[-1][1]["ok"] is True
+
+
+def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_match(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0)")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "unrelated.xlsx"),
+        "section_header": "Table Schema: Sheet1",
+        "text": "Table: Sheet1\nRows: 1\nColumns:\nvendor, amount",
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+    }
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
+
+    svc = RAGService(
+        llm=FakeSQLChatLLM("SELECT amount FROM tbl_1_sheet1 WHERE vendor = 'Missing'"),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+    )
+    called = {"fallback": False}
+
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+        called["fallback"] = True
+        yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
+
+    svc._stream_direct_lookup = fake_direct
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "What is the amount for Missing in Sheet1?",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert called["fallback"] is True
+    assert all("event: sql_result" not in ev for ev in events)
+    assert any("searching local documents instead" in ev for ev in events)

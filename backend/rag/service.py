@@ -20,7 +20,7 @@ from backend.storage.sqlite_store import get_chat_session, get_connection, list_
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
 def _table_name_for(file_id: Any, sheet_name: Any) -> str:
@@ -1297,6 +1297,20 @@ class RAGService:
         result_sql = str(result.get("sql") or sql)
         columns = list(result.get("columns") or [])
         rows = list(result.get("rows") or [])
+        if not rows:
+            try:
+                strong_matches = await asyncio.to_thread(
+                    match_indexed_tabular_tables,
+                    message,
+                    duckdb_path=self.duckdb_path,
+                )
+            except Exception:
+                strong_matches = []
+            if not strong_matches:
+                yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
+                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                    yield ev
+                return
         row_count = int(result.get("row_count") or len(rows))
         yield _sse("sql", {"sql": result_sql})
         payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}
@@ -1304,7 +1318,29 @@ class RAGService:
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         yield _sse("sql_result", payload)
-        citations = [{"file_id": c["file_id"], "file_path": c["file_path"], "page_number": 0, "chunk_id": f"schema:{c['table_name']}", "section_header": c["section_header"], "snippet": c["text"][:220], "chunk_text": c["text"], "bbox_json": "[]", "score": 1.0} for c in schema_cards[:3]]
+        referenced_cards = [
+            c for c in schema_cards
+            if c.get("table_name")
+            and re.search(
+                rf"(?<![A-Za-z0-9_]){re.escape(str(c.get('table_name')))}(?![A-Za-z0-9_])",
+                result_sql,
+                re.IGNORECASE,
+            )
+        ] or schema_cards[:1]
+        citations = [
+            {
+                "file_id": c["file_id"],
+                "file_path": c["file_path"],
+                "page_number": 0,
+                "chunk_id": f"schema:{c.get('table_name') or c.get('file_id')}",
+                "section_header": c["section_header"],
+                "snippet": c["text"][:220],
+                "chunk_text": c["text"],
+                "bbox_json": "[]",
+                "score": 1.0,
+            }
+            for c in referenced_cards[:3]
+        ]
         yield _sse("citations", {"citations": citations})
         answer = self._format_sql_answer(message, columns, rows, citations)
         yield _sse("token", {"text": answer})
