@@ -51,6 +51,15 @@ All listed datasets are pre-annotated and cleared for computational research and
 
 ---
 
+## 4b. Clinic & Patient Info
+*Evaluates structured multi-table clinical SQL (Synthea CSV tables joined on patient/encounter IDs), FHIR R4 clinical note and chronology RAG, patient progression questions, and clinical safety/missing-field refusals.*
+
+| Dataset | Primary Focus | Document Types | Source Link |
+| :--- | :--- | :--- | :--- |
+| **Synthea Clinic Records** | 100-patient synthetic clinic sample with cleaned core CSV tables (patients, encounters, conditions, medications, observations, procedures, allergies, careplans, immunizations, providers, organizations, payers, payer_transitions, devices, supplies) plus cleaned FHIR R4 bundles for the top multi-visit patients. | CSV, FHIR R4 JSON Bundles | [Synthea Sample Data](https://synthetichealth.github.io/synthea-sample-data/) / [GitHub](https://github.com/synthetichealth/synthea) |
+
+---
+
 ## 5. Accounting & Finance
 *Evaluates embedded DuckDB Text-to-SQL tool generation, multi-sheet spreadsheets, and arithmetic precision.*
 

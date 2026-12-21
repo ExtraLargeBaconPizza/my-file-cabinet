@@ -218,6 +218,13 @@ _ctx:
 ## Phase 13 Scope (implemented)
 - **Answer revision removed**: verification and confidence telemetry remain, but verifier outcomes never replace, refuse, or append caveats to generated answers. The `revision` SSE event, revised-answer metadata/persistence, frontend revised badge/state, LLM `corrected_answer` repair path, and benchmark revision/prevented-hallucination/false-correction metrics were removed. Empty streamed answers still receive an explicit refusal fallback in the service.
 
+## Phase 14 Scope (implemented)
+- **Clinic & patient info eval dataset** (`data/eval/clinic_info/`, `data/eval/download_datasets.py`, `data/eval/build_eval_suite.py`): new separate 25-case domain built from MITRE Synthea's latest 100-patient CSV and FHIR R4 sample zips. `docs/clinic_records/` holds cleaned UTF-8 CSV core clinical tables plus cleaned FHIR R4 patient bundles for the top multi-visit patients (`patient_A`/`patient_B` names logged by the builder). Questions cover patient progression, demographics, pathology trends, multi-table treatment/cost joins, and explicit refusal/missing-schema guardrails; `run_benchmark.py` includes `clinic_info` in default domains and uses explicit `expected_intent` when present.
+- **FHIR R4 ingestion** (`backend/ingestion/parsers/fhir_parser.py`, `backend/ingestion/service.py`): dedicated Bundle parser detects FHIR JSON before generic JSON parsing, decodes base64 `DocumentReference` clinical notes, produces patient summaries, per-encounter chronology blocks, and unlinked resource summaries, and avoids noisy flattened entry tables. Extraction cache version bumped.
+- **Multi-table SQL joins** (`backend/rag/service.py`, `backend/rag/router.py`, `backend/rag/sql_tool.py`): tabular path selects indexed tables inclusively (token-scored up to 24 cards), prompts instruct explicit `JOIN ... ON` clauses with shared patient/encounter/provider/organization/payer identifiers, schema cards include source file paths, and clinical/analytical routing cues route aggregate questions to `TABULAR_ANALYTICS`.
+- **Large-block ingestion resilience** (`backend/ingestion/indexer.py`, `backend/ingestion/embeddings.py`): oversized single-paragraph blocks (e.g., FHIR encounter chronologies) are split on sentence/line/word boundaries to the chunk budget; embedding requests recursively split batches and truncate oversized inputs on HTTP 400.
+- **Tests**: `backend/tests/test_fhir_parser.py`, `backend/tests/test_embeddings.py`, plus multi-table join and clinical-routing tests in `test_rag_sql.py` / `test_rag_router.py`.
+
 ## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
@@ -285,7 +292,8 @@ npm run build
 - All inference/model execution is local. No cloud APIs.
 - The app is a single source-grounded experience: it answers only from connected files (or refuses); social/app-help turns are deterministic `META` replies, never general model answers. There are no user-facing modes, handoff flows, or workspaces.
 - Balanced indexing uses the local semantic embedder for known hardware tiers; hashed embeddings are an explicit `fast`/degraded fallback surfaced via `embedding_status()`.
-- Tabular ingestion stores source headers and typed DuckDB columns when values fit, falling back to VARCHAR per table on malformed/mixed data; SQL execution is limited to the selected schema tables and cannot use file-reader table functions.
+- Tabular ingestion stores source headers and typed DuckDB columns when values fit, falling back to VARCHAR per table on malformed/mixed data; SQL execution is limited to the selected schema tables and cannot use file-reader table functions. Synthea-style CSV tables join on shared identifier columns (for example `patients.id`, `encounters.patient`, `encounters.id`, `conditions.encounter`); FHIR R4 bundles are indexed as clean patient-summary/encounter/clinical-note blocks rather than flattened tables.
+- Eval domains: `explicit_abstention`, `multihop_reasoning`, `real_estate_trades`, `healthcare`, `clinic_info`, `accounting_finance`, `legal_compliance`, `general_business` (25 cases each; `clinic_info` is separate from `healthcare`).
 - The application is free and unlocked; do not add licensing, billing, revenue gates, or payment screens.
 - Pre-staged models may be loaded from local folder/USB (e.g. bin/llama/models or user-configured path).
 - Phase 2 parser dependencies are optional in some environments (Docling/faster-whisper/py7zr); code paths include graceful fallbacks and warnings.

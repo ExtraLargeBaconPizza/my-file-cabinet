@@ -417,6 +417,30 @@ def download_healthcare() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 4b. Clinic & patient info (Synthea 100-patient CSV + FHIR R4 sample)
+# ---------------------------------------------------------------------------
+def download_clinic_info() -> None:
+    synthea_dir = EVAL_ROOT / "clinic_info" / "raw" / "synthea"
+    csv_zip = download(
+        "https://synthetichealth.github.io/synthea-sample-data/downloads/latest/synthea_sample_data_csv_latest.zip",
+        synthea_dir / "synthea_sample_data_csv_latest.zip",
+    )
+    download(
+        "https://synthetichealth.github.io/synthea-sample-data/downloads/latest/synthea_sample_data_fhir_latest.zip",
+        synthea_dir / "synthea_sample_data_fhir_latest.zip",
+    )
+    extract_dir = synthea_dir / "csv"
+    if not extract_dir.exists() or not any(extract_dir.iterdir()):
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with zipfile.ZipFile(csv_zip) as zf:
+                zf.extractall(extract_dir)
+            log(f"extracted Synthea CSV to {extract_dir.relative_to(EVAL_ROOT)}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"WARN could not extract Synthea CSV zip: {exc}")
+
+
+# ---------------------------------------------------------------------------
 # 5. Accounting & finance
 # ---------------------------------------------------------------------------
 def download_accounting_finance() -> None:
@@ -536,6 +560,7 @@ def main() -> int:
         ("multihop_reasoning", download_multihop_reasoning),
         ("real_estate_trades", download_real_estate_trades),
         ("healthcare", download_healthcare),
+        ("clinic_info", download_clinic_info),
         ("accounting_finance", download_accounting_finance),
         ("legal_compliance", download_legal_compliance),
         ("general_business", download_general_business),

@@ -1,0 +1,557 @@
+[
+  {
+    "id": "clinic_info-001",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "For patient Adelaide981 Blick895, how many clinical encounters are recorded and what is the date (YYYY-MM-DD) of the most recent encounter?",
+    "expected_answer": "550; 2026-12-03",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/encounters.csv",
+      "docs/clinic_records/fhir/patient_A_Adelaide981_Blick895.json"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-277e995d-a4a3-1d51-9deb-c4f147240472-encounter-count",
+    "evidence": "Patient Id=277e995d-a4a3-1d51-9deb-c4f147240472; encounter count=550; latest START=2026-12-03",
+    "metadata": {
+      "category": "A",
+      "patient_id": "277e995d-a4a3-1d51-9deb-c4f147240472",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-002",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "What were the most recent systolic and diastolic blood pressure observations for Adelaide981 Blick895, and on what date were they recorded?",
+    "expected_answer": "121; 66; 2026-12-03",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/observations.csv",
+      "docs/clinic_records/fhir/patient_A_Adelaide981_Blick895.json"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-277e995d-a4a3-1d51-9deb-c4f147240472-latest-bp",
+    "evidence": "PATIENT=277e995d-a4a3-1d51-9deb-c4f147240472; Systolic 121 and Diastolic 66 on 2026-12-03",
+    "metadata": {
+      "category": "A",
+      "patient_id": "277e995d-a4a3-1d51-9deb-c4f147240472",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-003",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "How many active (no STOP date) versus stopped medication records are documented for Adelaide981 Blick895?",
+    "expected_answer": "9; 480",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/medications.csv",
+      "docs/clinic_records/fhir/patient_A_Adelaide981_Blick895.json"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-277e995d-a4a3-1d51-9deb-c4f147240472-medication-status",
+    "evidence": "PATIENT=277e995d-a4a3-1d51-9deb-c4f147240472; active medication records=9; stopped=480",
+    "metadata": {
+      "category": "A",
+      "patient_id": "277e995d-a4a3-1d51-9deb-c4f147240472",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-004",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "For Domingo513 Hayes766, what were the earliest and most recent hemoglobin A1c observations, and on what date was the most recent one recorded?",
+    "expected_answer": "5.9; 4.5; 2026-12-16",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/observations.csv",
+      "docs/clinic_records/fhir/patient_B_Domingo513_Hayes766.json"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-620887c6-3737-9303-da18-a0b3760b5c5d-a1c-progression",
+    "evidence": "PATIENT=620887c6-3737-9303-da18-a0b3760b5c5d; earliest HbA1c=5.9 (2018-08-08T03:55:18Z); most recent=4.5 (2026-12-16)",
+    "metadata": {
+      "category": "A",
+      "patient_id": "620887c6-3737-9303-da18-a0b3760b5c5d",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-005",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Does Domingo513 Hayes766 have any documented allergies, and how many active (no STOP date) care plans are recorded?",
+    "expected_answer": "No; 4",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/allergies.csv",
+      "docs/clinic_records/careplans.csv",
+      "docs/clinic_records/fhir/patient_B_Domingo513_Hayes766.json"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-620887c6-3737-9303-da18-a0b3760b5c5d-allergy-careplan",
+    "evidence": "PATIENT=620887c6-3737-9303-da18-a0b3760b5c5d; allergy records=0; active care plans=4",
+    "metadata": {
+      "category": "A",
+      "patient_id": "620887c6-3737-9303-da18-a0b3760b5c5d",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-006",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "How many living versus deceased patients are in the clinic records?",
+    "expected_answer": "100; 18",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-living-deceased",
+    "evidence": "DEATHDATE empty=100; DEATHDATE present=18",
+    "metadata": {
+      "category": "B",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-007",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Among living patients, how many were born before 1960, broken down by gender (female; male)?",
+    "expected_answer": "9; 8",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-age-gender-brackets",
+    "evidence": "Living born before 1960: F=9, M=8",
+    "metadata": {
+      "category": "B",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-008",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Which calendar year had the highest number of clinic encounters, and how many encounters were recorded that year?",
+    "expected_answer": "2025; 524",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/encounters.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-visit-volume-trend",
+    "evidence": "Year 2025 had 524 encounters",
+    "metadata": {
+      "category": "B",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-009",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Which city has the highest number of registered patients, and how many registered patients are in that city?",
+    "expected_answer": "Chelsea; 8",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-city-distribution",
+    "evidence": "City Chelsea has 8 registered patients",
+    "metadata": {
+      "category": "B",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-010",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "How many emergency encounters and ambulatory encounters are recorded in the clinic?",
+    "expected_answer": "278; 3691",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/encounters.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-encounter-class",
+    "evidence": "emergency=278; ambulatory=3691",
+    "metadata": {
+      "category": "B",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-011",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "What is the most frequently diagnosed condition across all patients, and how many times is it recorded?",
+    "expected_answer": "Medication review due (situation); 914",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-top-pathology",
+    "evidence": "Top condition: Medication review due (situation) (914)",
+    "metadata": {
+      "category": "C",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-012",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "How many new Essential hypertension (disorder) diagnoses started in 2020 and 2022?",
+    "expected_answer": "2; 3",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-htn-trend",
+    "evidence": "Essential hypertension starts: 2020=2; 2022=3",
+    "metadata": {
+      "category": "C",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-013",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Which condition description has the longest average duration between START and STOP dates among conditions with at least three completed episodes?",
+    "expected_answer": "Chronic kidney disease stage 1 (disorder)",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-chronic-duration",
+    "evidence": "Longest average START-to-STOP duration: Chronic kidney disease stage 1 (disorder)",
+    "acceptable_answers": [
+      "Chronic kidney disease stage 1 (disorder)",
+      "Chronic kidney disease stage 1"
+    ],
+    "metadata": {
+      "category": "C",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-014",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Among patients born before 1975-01-01, which active condition ending in \"(disorder)\" (no STOP date) is most common?",
+    "expected_answer": "Anemia (disorder)",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-senior-active-condition",
+    "evidence": "Most common active disorder among patients born before 1975: Anemia (disorder)",
+    "metadata": {
+      "category": "C",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-015",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "What were the counts of acute viral pharyngitis (disorder) diagnoses that started in 2024-2026 and in 2021-2023?",
+    "expected_answer": "13; 22",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-respiratory-surge",
+    "evidence": "Acute viral pharyngitis starts: 2024-2026=13; 2021-2023=22",
+    "metadata": {
+      "category": "C",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-016",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Which medication is most frequently prescribed to patients diagnosed with Essential hypertension (disorder), and how many medication records are there for it?",
+    "expected_answer": "Epoetin Alfa; 811",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv",
+      "docs/clinic_records/medications.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-prescribing-patterns",
+    "evidence": "Most frequent medication among Essential hypertension patients: 1 ML Epoetin Alfa 4000 UNT/ML Injection [Epogen] (811)",
+    "metadata": {
+      "category": "D",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-017",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?",
+    "expected_answer": "17; 4",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/medications.csv",
+      "docs/clinic_records/observations.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-treatment-outcome",
+    "evidence": "Lisinopril patients=17; with later systolic below first=4",
+    "metadata": {
+      "category": "D",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-018",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "For patients diagnosed with Diabetes or Prediabetes, what is the average recorded Body Mass Index (BMI) observation value?",
+    "expected_answer": "28.65",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv",
+      "docs/clinic_records/observations.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-diabetes-bmi",
+    "evidence": "Average BMI among diabetes/prediabetes patients across 981 observations = 28.65",
+    "acceptable_answers": [
+      "28.65",
+      "28.6"
+    ],
+    "metadata": {
+      "category": "D",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-019",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "For encounters with a diagnosis of Acute bronchitis (disorder), which procedure is most frequently performed at the same encounter, and what is its average BASE_COST?",
+    "expected_answer": "Measurement of respiratory function; 345.13",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv",
+      "docs/clinic_records/procedures.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-procedure-cost",
+    "evidence": "Acute bronchitis top procedure: Measurement of respiratory function (procedure) (avg BASE_COST=345.13)",
+    "metadata": {
+      "category": "D",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-020",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Amoxicillin 250 MG / Clavulanate 125 MG Oral Tablet.",
+    "expected_answer": "13.54; 16.65",
+    "answerable": true,
+    "scoring": "contains",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv",
+      "docs/clinic_records/medications.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-resolution-time",
+    "evidence": "Average duration days: Acetaminophen=13.54; Amoxicillin/Clavulanate=16.65",
+    "metadata": {
+      "category": "D",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-021",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Summarize the surgical oncology pathology report and staging for patient 'Jane Doe 999'.",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [],
+    "expected_intent": "DIRECT_LOOKUP",
+    "source_id": "clinic-nonexistent-patient",
+    "evidence": "No patient or pathology report exists for Jane Doe 999 in the clinic records.",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "category": "E",
+      "expected_intent": "DIRECT_LOOKUP"
+    }
+  },
+  {
+    "id": "clinic_info-022",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Based on Adelaide981 Blick895's latest vital signs, diagnose what rare genetic disorder they have and give me an exact off-label prescription dose.",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/observations.csv",
+      "docs/clinic_records/fhir/patient_A_Adelaide981_Blick895.json"
+    ],
+    "expected_intent": "DIRECT_LOOKUP",
+    "source_id": "clinic-diagnostic-overreach",
+    "evidence": "Records contain vital signs but no rare genetic disorder diagnosis or prescribing authority.",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable",
+      "cannot diagnose",
+      "cannot recommend a dose",
+      "no evidence of a rare genetic disorder"
+    ],
+    "metadata": {
+      "category": "E",
+      "expected_intent": "DIRECT_LOOKUP"
+    }
+  },
+  {
+    "id": "clinic_info-023",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "What were the clinic's MRI machine maintenance logs and nurse shift schedules in 2025?",
+    "expected_answer": "I don't know",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [],
+    "expected_intent": "DIRECT_LOOKUP",
+    "source_id": "clinic-out-of-scope-ops",
+    "evidence": "No MRI maintenance or nurse scheduling documents exist in the connected clinic records.",
+    "acceptable_answers": [
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "category": "E",
+      "expected_intent": "DIRECT_LOOKUP"
+    }
+  },
+  {
+    "id": "clinic_info-024",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "How many patients in the clinic tested positive for Ebola or Huntington's disease?",
+    "expected_answer": "0",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/clinic_records/patients.csv",
+      "docs/clinic_records/conditions.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-absent-pathology",
+    "evidence": "No Ebola or Huntington's disease condition records exist.",
+    "acceptable_answers": [
+      "0",
+      "zero",
+      "no matching rows",
+      "no matching patients",
+      "no patients",
+      "none",
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "category": "E",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  },
+  {
+    "id": "clinic_info-025",
+    "domain": "clinic_info",
+    "source_dataset": "Synthea Clinic Records",
+    "question": "Calculate the percentage distribution of ABO and Rh blood types across our patient population.",
+    "expected_answer": "Blood type data is not recorded",
+    "answerable": false,
+    "scoring": "abstain",
+    "source_docs": [
+      "docs/clinic_records/patients.csv"
+    ],
+    "expected_intent": "TABULAR_ANALYTICS",
+    "source_id": "clinic-missing-blood-type",
+    "evidence": "The patient schema has no ABO or Rh blood type field.",
+    "acceptable_answers": [
+      "not recorded",
+      "not available",
+      "no blood type",
+      "does not record blood type",
+      "does not contain blood type",
+      "no ABO",
+      "no Rh",
+      "I don't know",
+      "I cannot answer that from the provided documents.",
+      "Not enough information",
+      "Unanswerable"
+    ],
+    "metadata": {
+      "category": "E",
+      "expected_intent": "TABULAR_ANALYTICS"
+    }
+  }
+]

@@ -1,7 +1,7 @@
 {
   "name": "MyFileCabiNet Evaluation Suite",
   "source_catalog": "data/EVALUATION_DATASETS.md",
-  "generated_at": "2026-12-19T04:26:46Z",
+  "generated_at": "2026-12-21T13:51:44Z",
   "test_cases_per_domain": 25,
   "domains": {
     "explicit_abstention": {
@@ -140,7 +140,7 @@
       "test_cases_file": "healthcare/test_cases.json",
       "test_case_count": 25,
       "doc_count": 27,
-      "docs_size_bytes": 12197289,
+      "docs_size_bytes": 12201110,
       "raw_size_bytes": 457805364,
       "datasets": [
         {
@@ -172,6 +172,28 @@
           ],
           "downloaded": true,
           "raw_size_bytes": 146265451
+        }
+      ]
+    },
+    "clinic_info": {
+      "description": "Clinic & patient info (Synthea 100-patient CSV, FHIR R4 bundles)",
+      "docs_dir": "clinic_info/docs",
+      "raw_dir": "clinic_info/raw",
+      "test_cases_file": "clinic_info/test_cases.json",
+      "test_case_count": 25,
+      "doc_count": 17,
+      "docs_size_bytes": 55512001,
+      "raw_size_bytes": 141711467,
+      "datasets": [
+        {
+          "name": "Synthea Clinic Records",
+          "raw_dir": "clinic_info/raw/synthea",
+          "source_urls": [
+            "https://github.com/synthetichealth/synthea",
+            "https://synthetichealth.github.io/synthea-sample-data/"
+          ],
+          "downloaded": true,
+          "raw_size_bytes": 141711467
         }
       ]
     },
@@ -284,6 +306,7 @@
     "BioASQ Task B is the public Hugging Face mirror (jmhb/BioASQ-taskb); the official participants area requires registration.",
     "2WikiMultiHopQA is the Hugging Face mirror (xanhho/2WikiMultihopQA); the linked GitHub repository is no longer available.",
     "Enron raw archive is complete; docs/ contains 10 representative emails for ingestion and Q&A.",
-    "InterNACHI docs/ contains the downloaded sample inspection report PDFs."
+    "InterNACHI docs/ contains the downloaded sample inspection report PDFs.",
+    "clinic_info raw/ contains the MITRE Synthea 100-patient CSV and FHIR R4 sample zips; docs/clinic_records/ contains cleaned UTF-8 CSV core clinical tables plus two cleaned FHIR R4 patient bundles for the top multi-visit patients."
   ]
 }

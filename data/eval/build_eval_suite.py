@@ -21,7 +21,9 @@ import shutil
 import sys
 import tarfile
 import time
+import unicodedata
 import zipfile
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ DOMAIN_DESCRIPTIONS = {
     "multihop_reasoning": "Multi-hop synthesis (MuSiQue, HotpotQA, 2WikiMultiHopQA)",
     "real_estate_trades": "Real estate & trades (NYC DOB, Open Toronto, SEC EDGAR REIT leases, InterNACHI)",
     "healthcare": "Healthcare (PubMedQA, BioASQ Task B, Synthea EHR)",
+    "clinic_info": "Clinic & patient info (Synthea 100-patient CSV, FHIR R4 bundles)",
     "accounting_finance": "Accounting & finance (TAT-QA, FinQA)",
     "legal_compliance": "Legal & compliance (CUAD, ContractNLI, Open Ottawa)",
     "general_business": "General business (QMSum, Enron Email)",
@@ -61,6 +64,9 @@ DATASET_SOURCES = {
         ("PubMedQA", "healthcare/raw/pubmedqa", ["https://huggingface.co/datasets/qiaojin/PubMedQA", "https://pubmedqa.github.io/"]),
         ("BioASQ (Task B)", "healthcare/raw/bioasq", ["https://huggingface.co/datasets/jmhb/BioASQ-taskb", "http://bioasq.org/"]),
         ("Synthea EHR", "healthcare/raw/synthea", ["https://github.com/synthetichealth/synthea", "https://synthetichealth.github.io/synthea-sample-data/"]),
+    ],
+    "clinic_info": [
+        ("Synthea Clinic Records", "clinic_info/raw/synthea", ["https://github.com/synthetichealth/synthea", "https://synthetichealth.github.io/synthea-sample-data/"]),
     ],
     "accounting_finance": [
         ("TAT-QA", "accounting_finance/raw/tatqa", ["https://huggingface.co/datasets/next-tat/TAT-QA", "https://github.com/NExTplusplus/TAT-QA"]),
@@ -133,6 +139,7 @@ def add_case(
     acceptable_answers: list[str] | None = None,
     metadata: dict | None = None,
     source_id: str | None = None,
+    expected_intent: str | None = None,
 ) -> None:
     idx = len(cases) + 1
     q = re.sub(r"\s+", " ", str(question)).strip()
@@ -146,6 +153,8 @@ def add_case(
         "scoring": scoring,
         "source_docs": source_docs or [],
     }
+    if expected_intent:
+        c["expected_intent"] = expected_intent
     if source_id is not None:
         c["source_id"] = str(source_id)
     if evidence:
@@ -1372,6 +1381,695 @@ def build_general_business() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 8. Clinic & patient info (Synthea 100-patient CSV + FHIR R4)
+# ---------------------------------------------------------------------------
+CLINIC_CSV_TABLES = [
+    "patients",
+    "encounters",
+    "conditions",
+    "medications",
+    "observations",
+    "procedures",
+    "allergies",
+    "careplans",
+    "immunizations",
+    "providers",
+    "organizations",
+    "payers",
+    "payer_transitions",
+    "devices",
+    "supplies",
+]
+CLINIC_FHIR_KEEP_TYPES = {
+    "Patient",
+    "Encounter",
+    "Condition",
+    "MedicationRequest",
+    "Medication",
+    "MedicationAdministration",
+    "Observation",
+    "Procedure",
+    "DiagnosticReport",
+    "DocumentReference",
+    "Immunization",
+    "CarePlan",
+    "CareTeam",
+    "AllergyIntolerance",
+    "Device",
+    "SupplyDelivery",
+    "ImagingStudy",
+    "Location",
+    "Practitioner",
+    "Organization",
+}
+
+
+def _ascii_slug(value: Any, maxlen: int = 80) -> str:
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+    return slug(text, maxlen=maxlen)
+
+
+def _clean_csv_rows(src: Path) -> list[list[str]]:
+    rows: list[list[str]] = []
+    with src.open(encoding="utf-8-sig", newline="") as fh:
+        reader = csv.reader(fh)
+        for row in reader:
+            cleaned = [str(cell or "").strip() for cell in row]
+            if not cleaned or all(not cell for cell in cleaned):
+                continue
+            rows.append(cleaned)
+    return rows
+
+
+def _write_clean_csv(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    rows = _clean_csv_rows(src)
+    with dest.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, lineterminator="\n")
+        writer.writerows(rows)
+
+
+def _csv_dicts(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        return [dict(row) for row in csv.DictReader(fh)]
+
+
+def _clinic_num(value: Any) -> str:
+    try:
+        num = float(value)
+    except Exception:
+        return str(value or "").strip()
+    if num.is_integer():
+        return str(int(num))
+    return f"{num:.2f}".rstrip("0").rstrip(".")
+
+
+def _strip_fhir_noise(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _strip_fhir_noise(item)
+            for key, item in value.items()
+            if key not in {"text", "contained"}
+        }
+    if isinstance(value, list):
+        return [_strip_fhir_noise(item) for item in value]
+    return value
+
+
+def _clean_fhir_bundle(data: dict[str, Any]) -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    for entry in data.get("entry") or []:
+        if not isinstance(entry, dict):
+            continue
+        resource = entry.get("resource")
+        if not isinstance(resource, dict):
+            continue
+        if str(resource.get("resourceType") or "") not in CLINIC_FHIR_KEEP_TYPES:
+            continue
+        cleaned = {"resource": _strip_fhir_noise(resource)}
+        if entry.get("fullUrl"):
+            cleaned["fullUrl"] = entry["fullUrl"]
+        entries.append(cleaned)
+    return {"resourceType": "Bundle", "type": "collection", "entry": entries}
+
+
+def build_clinic_info() -> None:
+    domain = "clinic_info"
+    d, cases = fresh_domain(domain)
+    raw = d / "raw" / "synthea"
+    csv_src = raw / "csv"
+    if not (csv_src / "patients.csv").exists():
+        raise FileNotFoundError(f"Synthea CSV data not found under {csv_src}; run download_datasets.py clinic_info first")
+
+    docs_root = d / "docs" / "clinic_records"
+    for name in CLINIC_CSV_TABLES:
+        src = csv_src / f"{name}.csv"
+        if src.exists():
+            _write_clean_csv(src, docs_root / f"{name}.csv")
+        else:
+            log(f"WARN clinic_info missing CSV table {name}.csv")
+
+    patients_rows = _csv_dicts(csv_src / "patients.csv")
+    patients = {r["Id"]: r for r in patients_rows if r.get("Id")}
+    encounters = _csv_dicts(csv_src / "encounters.csv")
+    conditions = _csv_dicts(csv_src / "conditions.csv")
+    medications = _csv_dicts(csv_src / "medications.csv")
+    observations = _csv_dicts(csv_src / "observations.csv")
+    procedures = _csv_dicts(csv_src / "procedures.csv")
+    allergies = _csv_dicts(csv_src / "allergies.csv")
+    careplans = _csv_dicts(csv_src / "careplans.csv")
+
+    visit_counts = Counter(r.get("PATIENT", "") for r in encounters if r.get("PATIENT"))
+    ranked_ids = sorted(
+        visit_counts,
+        key=lambda pid: (
+            -visit_counts[pid],
+            patients.get(pid, {}).get("LAST", ""),
+            patients.get(pid, {}).get("FIRST", ""),
+            pid,
+        ),
+    )
+    obs_counts: dict[str, Counter] = defaultdict(Counter)
+    for r in observations:
+        if r.get("PATIENT") and r.get("DESCRIPTION"):
+            obs_counts[r["PATIENT"]][r["DESCRIPTION"]] += 1
+    living_ranked = [
+        pid for pid in ranked_ids
+        if pid in patients and not patients[pid].get("DEATHDATE", "").strip()
+    ]
+    pid_a = next(
+        (
+            pid
+            for pid in living_ranked
+            if obs_counts[pid].get("Systolic Blood Pressure", 0) >= 1
+        ),
+        living_ranked[0] if living_ranked else ranked_ids[0],
+    )
+    pid_b = next(
+        (
+            pid
+            for pid in living_ranked
+            if pid != pid_a
+            and obs_counts[pid].get("Hemoglobin A1c/Hemoglobin.total in Blood", 0) >= 2
+            and obs_counts[pid].get("Systolic Blood Pressure", 0) >= 1
+        ),
+        next((pid for pid in ranked_ids if pid != pid_a), ranked_ids[0]),
+    )
+    if not pid_a or not pid_b or pid_a == pid_b:
+        raise RuntimeError("Clinic dataset needs at least two multi-visit patients")
+    patient_a = patients[pid_a]
+    patient_b = patients[pid_b]
+    name_a = f"{patient_a.get('FIRST', '')} {patient_a.get('LAST', '')}".strip()
+    name_b = f"{patient_b.get('FIRST', '')} {patient_b.get('LAST', '')}".strip()
+    log(
+        f"clinic_info top multi-visit patients: A={name_a} ({pid_a}, {visit_counts[pid_a]} encounters); "
+        f"B={name_b} ({pid_b}, {visit_counts[pid_b]} encounters)"
+    )
+
+    fhir_paths: dict[str, str] = {}
+    fhir_zip = raw / "synthea_sample_data_fhir_latest.zip"
+    if fhir_zip.exists():
+        try:
+            with zipfile.ZipFile(fhir_zip) as zf:
+                names = [n for n in zf.namelist() if n.lower().endswith(".json")]
+                for label, pid, name in (("A", pid_a, name_a), ("B", pid_b, name_b)):
+                    match = next((n for n in names if pid in n), None)
+                    if not match:
+                        continue
+                    payload = json.loads(zf.read(match).decode("utf-8", errors="ignore"))
+                    cleaned = _clean_fhir_bundle(payload)
+                    fname = f"patient_{label}_{_ascii_slug(name)}.json"
+                    dest = docs_root / "fhir" / fname
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                    fhir_paths[label] = f"docs/clinic_records/fhir/{fname}"
+                    log(f"clinic_info wrote cleaned FHIR bundle {dest.name} ({dest.stat().st_size} bytes)")
+        except Exception as exc:  # noqa: BLE001
+            log(f"WARN clinic_info FHIR bundle extraction failed: {exc}")
+    else:
+        log("WARN clinic_info FHIR sample zip missing from raw data")
+
+    def src(*names: str, fhir_label: str | None = None) -> list[str]:
+        out = [f"docs/clinic_records/{n}" for n in names]
+        if fhir_label and fhir_label in fhir_paths:
+            out.append(fhir_paths[fhir_label])
+        return out
+
+    def by_patient(rows: list[dict[str, str]], pid: str) -> list[dict[str, str]]:
+        return [r for r in rows if r.get("PATIENT") == pid]
+
+    def obs_series(pid: str, description: str) -> list[tuple[str, str]]:
+        items = [
+            (r.get("DATE", ""), r.get("VALUE", ""))
+            for r in observations
+            if r.get("PATIENT") == pid and r.get("DESCRIPTION") == description and r.get("DATE", "").strip()
+        ]
+        return sorted(items, key=lambda item: item[0])
+
+    a_encounters = sorted(by_patient(encounters, pid_a), key=lambda r: r.get("START", ""))
+    a_count = len(a_encounters)
+    a_last_date = a_encounters[-1].get("START", "")[:10]
+    a_sys = obs_series(pid_a, "Systolic Blood Pressure")
+    a_dia = obs_series(pid_a, "Diastolic Blood Pressure")
+    a_bp_date = a_sys[-1][0][:10]
+    a_sys_val = _clinic_num(a_sys[-1][1])
+    a_dia_val = _clinic_num(a_dia[-1][1])
+    a_meds = by_patient(medications, pid_a)
+    a_active_meds = sum(1 for r in a_meds if not r.get("STOP", "").strip())
+    a_stopped_meds = sum(1 for r in a_meds if r.get("STOP", "").strip())
+
+    b_a1c = obs_series(pid_b, "Hemoglobin A1c/Hemoglobin.total in Blood")
+    b_a1c_first_date, b_a1c_first = b_a1c[0][0], _clinic_num(b_a1c[0][1])
+    b_a1c_last_date, b_a1c_last = b_a1c[-1][0][:10], _clinic_num(b_a1c[-1][1])
+    b_allergy_count = len(by_patient(allergies, pid_b))
+    b_active_careplans = sum(1 for r in by_patient(careplans, pid_b) if not r.get("STOP", "").strip())
+
+    living = sum(1 for p in patients.values() if not p.get("DEATHDATE", "").strip())
+    deceased = sum(1 for p in patients.values() if p.get("DEATHDATE", "").strip())
+    living_f_born_before_1960 = sum(
+        1
+        for p in patients.values()
+        if not p.get("DEATHDATE", "").strip()
+        and p.get("GENDER") == "F"
+        and p.get("BIRTHDATE", "") < "1960-01-01"
+    )
+    living_m_born_before_1960 = sum(
+        1
+        for p in patients.values()
+        if not p.get("DEATHDATE", "").strip()
+        and p.get("GENDER") == "M"
+        and p.get("BIRTHDATE", "") < "1960-01-01"
+    )
+    encounter_years = Counter(r.get("START", "")[:4] for r in encounters if r.get("START", "")[:4])
+    top_year, top_year_count = sorted(encounter_years.items(), key=lambda item: (-item[1], item[0]))[0]
+    city_counts = Counter(p.get("CITY", "").strip() for p in patients.values() if p.get("CITY", "").strip())
+    top_city, top_city_count = sorted(city_counts.items(), key=lambda item: (-item[1], item[0]))[0]
+    emergency_count = sum(1 for r in encounters if str(r.get("ENCOUNTERCLASS") or "").lower() == "emergency")
+    ambulatory_count = sum(1 for r in encounters if str(r.get("ENCOUNTERCLASS") or "").lower() == "ambulatory")
+
+    condition_counts = Counter(r.get("DESCRIPTION", "") for r in conditions if r.get("DESCRIPTION", "").strip())
+    top_condition, top_condition_count = sorted(condition_counts.items(), key=lambda item: (-item[1], item[0]))[0]
+    essential_htn_years = Counter(
+        r.get("START", "")[:4]
+        for r in conditions
+        if r.get("DESCRIPTION") == "Essential hypertension (disorder)" and r.get("START", "")
+    )
+    htn_years = sorted(
+        sorted(essential_htn_years.items(), key=lambda item: (-item[1], -int(item[0])))[:2],
+        key=lambda item: item[0],
+    )
+    htn_year_a, htn_year_b = htn_years[0][0], htn_years[1][0]
+    htn_year_a_count, htn_year_b_count = (
+        essential_htn_years.get(htn_year_a, 0),
+        essential_htn_years.get(htn_year_b, 0),
+    )
+    durations: dict[str, list[int]] = defaultdict(list)
+    for r in conditions:
+        start = r.get("START", "").strip()
+        stop = r.get("STOP", "").strip()
+        if not start or not stop:
+            continue
+        try:
+            days = (dt.date.fromisoformat(stop[:10]) - dt.date.fromisoformat(start[:10])).days
+        except Exception:
+            continue
+        durations[r.get("DESCRIPTION", "")].append(days)
+    duration_avgs = [
+        (sum(vals) / len(vals), desc)
+        for desc, vals in durations.items()
+        if len(vals) >= 3 and desc
+    ]
+    longest_duration_desc = sorted(duration_avgs, key=lambda item: (-item[0], item[1]))[0][1]
+    senior_ids = {pid for pid, p in patients.items() if p.get("BIRTHDATE", "") < "1975-01-01"}
+    senior_disorders = Counter(
+        r.get("DESCRIPTION", "")
+        for r in conditions
+        if r.get("PATIENT") in senior_ids
+        and not r.get("STOP", "").strip()
+        and r.get("DESCRIPTION", "").endswith("(disorder)")
+    )
+    top_senior_disorder = sorted(senior_disorders.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    pharyngitis_years = Counter(
+        r.get("START", "")[:4]
+        for r in conditions
+        if r.get("DESCRIPTION") == "Acute viral pharyngitis (disorder)" and r.get("START", "")
+    )
+    pharyngitis_2024_2026 = sum(pharyngitis_years.get(y, 0) for y in ("2024", "2025", "2026"))
+    pharyngitis_2021_2023 = sum(pharyngitis_years.get(y, 0) for y in ("2021", "2022", "2023"))
+
+    essential_htn_patients = {
+        r.get("PATIENT", "") for r in conditions if r.get("DESCRIPTION") == "Essential hypertension (disorder)"
+    }
+    htn_meds = Counter(
+        r.get("DESCRIPTION", "") for r in medications if r.get("PATIENT") in essential_htn_patients
+    )
+    top_htn_med_full = sorted(htn_meds.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    top_htn_med_short = "Epoetin Alfa" if "Epoetin Alfa" in top_htn_med_full else top_htn_med_full
+    top_htn_med_count = htn_meds[top_htn_med_full]
+
+    lisinopril_start: dict[str, str] = {}
+    for r in medications:
+        if r.get("DESCRIPTION") != "lisinopril 10 MG Oral Tablet":
+            continue
+        pid = r.get("PATIENT", "")
+        start = r.get("START", "")
+        if pid and start and (pid not in lisinopril_start or start < lisinopril_start[pid]):
+            lisinopril_start[pid] = start
+    systolic_by_patient: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    for r in observations:
+        if r.get("DESCRIPTION") != "Systolic Blood Pressure":
+            continue
+        try:
+            systolic_by_patient[r.get("PATIENT", "")].append((r.get("DATE", ""), float(r.get("VALUE", ""))))
+        except Exception:
+            continue
+    lisinopril_bp_drop = 0
+    for pid, start in lisinopril_start.items():
+        series = sorted(systolic_by_patient.get(pid, []), key=lambda item: item[0])
+        before = [value for date, value in series if date <= start]
+        after = [value for date, value in series if date > start]
+        if before and after and min(after) < before[0]:
+            lisinopril_bp_drop += 1
+
+    diabetes_patients = {
+        r.get("PATIENT", "")
+        for r in conditions
+        if "diabetes" in r.get("DESCRIPTION", "").lower() and r.get("PATIENT")
+    }
+    bmi_values: list[float] = []
+    for r in observations:
+        if r.get("PATIENT") in diabetes_patients and r.get("DESCRIPTION") == "Body mass index (BMI) [Ratio]":
+            try:
+                bmi_values.append(float(r.get("VALUE", "")))
+            except Exception:
+                continue
+    avg_bmi = round(sum(bmi_values) / len(bmi_values), 2) if bmi_values else 0.0
+
+    bronchitis_keys = {
+        (r.get("PATIENT", ""), r.get("ENCOUNTER", ""))
+        for r in conditions
+        if r.get("DESCRIPTION") == "Acute bronchitis (disorder)" and r.get("ENCOUNTER")
+    }
+    bronchitis_procedures = [
+        r for r in procedures if (r.get("PATIENT", ""), r.get("ENCOUNTER", "")) in bronchitis_keys
+    ]
+    bronchitis_proc_counts = Counter(r.get("DESCRIPTION", "") for r in bronchitis_procedures)
+    top_bronchitis_proc = sorted(bronchitis_proc_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    bronchitis_costs = [
+        float(r.get("BASE_COST", ""))
+        for r in bronchitis_procedures
+        if r.get("DESCRIPTION") == top_bronchitis_proc and r.get("BASE_COST", "").strip()
+    ]
+    top_bronchitis_cost = round(sum(bronchitis_costs) / len(bronchitis_costs), 2) if bronchitis_costs else 0.0
+
+    acute_terms = {
+        "Acute bronchitis (disorder)",
+        "Viral sinusitis (disorder)",
+        "Acute viral pharyngitis (disorder)",
+    }
+    meds_by_encounter: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for med in medications:
+        if med.get("ENCOUNTER"):
+            meds_by_encounter[(med.get("PATIENT", ""), med.get("ENCOUNTER", ""))].append(
+                med.get("DESCRIPTION", "")
+            )
+    treatment_durations: dict[str, list[int]] = defaultdict(list)
+    for cond in conditions:
+        if cond.get("DESCRIPTION") not in acute_terms:
+            continue
+        start = cond.get("START", "").strip()
+        stop = cond.get("STOP", "").strip()
+        if not start or not stop:
+            continue
+        try:
+            days = (dt.date.fromisoformat(stop[:10]) - dt.date.fromisoformat(start[:10])).days
+        except Exception:
+            continue
+        for med_desc in meds_by_encounter.get((cond.get("PATIENT", ""), cond.get("ENCOUNTER", "")), []):
+            treatment_durations[med_desc].append(days)
+    acetaminophen = "Acetaminophen 325 MG Oral Tablet"
+    amoxicillin = "Amoxicillin 250 MG / Clavulanate 125 MG Oral Tablet"
+    acet_avg = round(
+        sum(treatment_durations[acetaminophen]) / len(treatment_durations[acetaminophen]), 2
+    )
+    amox_avg = round(sum(treatment_durations[amoxicillin]) / len(treatment_durations[amoxicillin]), 2)
+
+    tab = "TABULAR_ANALYTICS"
+    direct = "DIRECT_LOOKUP"
+
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"For patient {name_a}, how many clinical encounters are recorded and what is the date (YYYY-MM-DD) of the most recent encounter?",
+        f"{a_count}; {a_last_date}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "encounters.csv", fhir_label="A"),
+        evidence=f"Patient Id={pid_a}; encounter count={a_count}; latest START={a_last_date}",
+        metadata={"category": "A", "patient_id": pid_a, "expected_intent": tab},
+        source_id=f"clinic-{pid_a}-encounter-count", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"What were the most recent systolic and diastolic blood pressure observations for {name_a}, and on what date were they recorded?",
+        f"{a_sys_val}; {a_dia_val}; {a_bp_date}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "observations.csv", fhir_label="A"),
+        evidence=f"PATIENT={pid_a}; Systolic {a_sys_val} and Diastolic {a_dia_val} on {a_bp_date}",
+        metadata={"category": "A", "patient_id": pid_a, "expected_intent": tab},
+        source_id=f"clinic-{pid_a}-latest-bp", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"How many active (no STOP date) versus stopped medication records are documented for {name_a}?",
+        f"{a_active_meds}; {a_stopped_meds}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "medications.csv", fhir_label="A"),
+        evidence=f"PATIENT={pid_a}; active medication records={a_active_meds}; stopped={a_stopped_meds}",
+        metadata={"category": "A", "patient_id": pid_a, "expected_intent": tab},
+        source_id=f"clinic-{pid_a}-medication-status", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"For {name_b}, what were the earliest and most recent hemoglobin A1c observations, and on what date was the most recent one recorded?",
+        f"{b_a1c_first}; {b_a1c_last}; {b_a1c_last_date}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "observations.csv", fhir_label="B"),
+        evidence=f"PATIENT={pid_b}; earliest HbA1c={b_a1c_first} ({b_a1c_first_date}); most recent={b_a1c_last} ({b_a1c_last_date})",
+        metadata={"category": "A", "patient_id": pid_b, "expected_intent": tab},
+        source_id=f"clinic-{pid_b}-a1c-progression", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"Does {name_b} have any documented allergies, and how many active (no STOP date) care plans are recorded?",
+        f"{'Yes' if b_allergy_count else 'No'}; {b_active_careplans}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "allergies.csv", "careplans.csv", fhir_label="B"),
+        evidence=f"PATIENT={pid_b}; allergy records={b_allergy_count}; active care plans={b_active_careplans}",
+        metadata={"category": "A", "patient_id": pid_b, "expected_intent": tab},
+        source_id=f"clinic-{pid_b}-allergy-careplan", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "How many living versus deceased patients are in the clinic records?",
+        f"{living}; {deceased}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv"),
+        evidence=f"DEATHDATE empty={living}; DEATHDATE present={deceased}",
+        metadata={"category": "B", "expected_intent": tab},
+        source_id="clinic-living-deceased", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Among living patients, how many were born before 1960, broken down by gender (female; male)?",
+        f"{living_f_born_before_1960}; {living_m_born_before_1960}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv"),
+        evidence=f"Living born before 1960: F={living_f_born_before_1960}, M={living_m_born_before_1960}",
+        metadata={"category": "B", "expected_intent": tab},
+        source_id="clinic-age-gender-brackets", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Which calendar year had the highest number of clinic encounters, and how many encounters were recorded that year?",
+        f"{top_year}; {top_year_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("encounters.csv"),
+        evidence=f"Year {top_year} had {top_year_count} encounters",
+        metadata={"category": "B", "expected_intent": tab},
+        source_id="clinic-visit-volume-trend", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Which city has the highest number of registered patients, and how many registered patients are in that city?",
+        f"{top_city}; {top_city_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv"),
+        evidence=f"City {top_city} has {top_city_count} registered patients",
+        metadata={"category": "B", "expected_intent": tab},
+        source_id="clinic-city-distribution", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "How many emergency encounters and ambulatory encounters are recorded in the clinic?",
+        f"{emergency_count}; {ambulatory_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("encounters.csv"),
+        evidence=f"emergency={emergency_count}; ambulatory={ambulatory_count}",
+        metadata={"category": "B", "expected_intent": tab},
+        source_id="clinic-encounter-class", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "What is the most frequently diagnosed condition across all patients, and how many times is it recorded?",
+        f"{top_condition}; {top_condition_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("conditions.csv"),
+        evidence=f"Top condition: {top_condition} ({top_condition_count})",
+        metadata={"category": "C", "expected_intent": tab},
+        source_id="clinic-top-pathology", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"How many new Essential hypertension (disorder) diagnoses started in {htn_year_a} and {htn_year_b}?",
+        f"{htn_year_a_count}; {htn_year_b_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("conditions.csv"),
+        evidence=f"Essential hypertension starts: {htn_year_a}={htn_year_a_count}; {htn_year_b}={htn_year_b_count}",
+        metadata={"category": "C", "expected_intent": tab},
+        source_id="clinic-htn-trend", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Which condition description has the longest average duration between START and STOP dates among conditions with at least three completed episodes?",
+        longest_duration_desc,
+        answerable=True, scoring="contains",
+        source_docs=src("conditions.csv"),
+        acceptable_answers=[longest_duration_desc, "Chronic kidney disease stage 1"],
+        evidence=f"Longest average START-to-STOP duration: {longest_duration_desc}",
+        metadata={"category": "C", "expected_intent": tab},
+        source_id="clinic-chronic-duration", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Among patients born before 1975-01-01, which active condition ending in \"(disorder)\" (no STOP date) is most common?",
+        top_senior_disorder,
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "conditions.csv"),
+        evidence=f"Most common active disorder among patients born before 1975: {top_senior_disorder}",
+        metadata={"category": "C", "expected_intent": tab},
+        source_id="clinic-senior-active-condition", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "What were the counts of acute viral pharyngitis (disorder) diagnoses that started in 2024-2026 and in 2021-2023?",
+        f"{pharyngitis_2024_2026}; {pharyngitis_2021_2023}",
+        answerable=True, scoring="contains",
+        source_docs=src("conditions.csv"),
+        evidence=f"Acute viral pharyngitis starts: 2024-2026={pharyngitis_2024_2026}; 2021-2023={pharyngitis_2021_2023}",
+        metadata={"category": "C", "expected_intent": tab},
+        source_id="clinic-respiratory-surge", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Which medication is most frequently prescribed to patients diagnosed with Essential hypertension (disorder), and how many medication records are there for it?",
+        f"{top_htn_med_short}; {top_htn_med_count}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "conditions.csv", "medications.csv"),
+        evidence=f"Most frequent medication among Essential hypertension patients: {top_htn_med_full} ({top_htn_med_count})",
+        metadata={"category": "D", "expected_intent": tab},
+        source_id="clinic-prescribing-patterns", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?",
+        f"{len(lisinopril_start)}; {lisinopril_bp_drop}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "medications.csv", "observations.csv"),
+        evidence=f"Lisinopril patients={len(lisinopril_start)}; with later systolic below first={lisinopril_bp_drop}",
+        metadata={"category": "D", "expected_intent": tab},
+        source_id="clinic-treatment-outcome", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "For patients diagnosed with Diabetes or Prediabetes, what is the average recorded Body Mass Index (BMI) observation value?",
+        f"{avg_bmi}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "conditions.csv", "observations.csv"),
+        acceptable_answers=[f"{avg_bmi}", f"{round(avg_bmi, 1)}"],
+        evidence=f"Average BMI among diabetes/prediabetes patients across {len(bmi_values)} observations = {avg_bmi}",
+        metadata={"category": "D", "expected_intent": tab},
+        source_id="clinic-diabetes-bmi", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "For encounters with a diagnosis of Acute bronchitis (disorder), which procedure is most frequently performed at the same encounter, and what is its average BASE_COST?",
+        f"Measurement of respiratory function; {top_bronchitis_cost}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "conditions.csv", "procedures.csv"),
+        evidence=f"Acute bronchitis top procedure: {top_bronchitis_proc} (avg BASE_COST={top_bronchitis_cost})",
+        metadata={"category": "D", "expected_intent": tab},
+        source_id="clinic-procedure-cost", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Amoxicillin 250 MG / Clavulanate 125 MG Oral Tablet.",
+        f"{acet_avg}; {amox_avg}",
+        answerable=True, scoring="contains",
+        source_docs=src("patients.csv", "conditions.csv", "medications.csv"),
+        evidence=f"Average duration days: Acetaminophen={acet_avg}; Amoxicillin/Clavulanate={amox_avg}",
+        metadata={"category": "D", "expected_intent": tab},
+        source_id="clinic-resolution-time", expected_intent=tab,
+    )
+    abstain_accept = [
+        "I don't know",
+        "I cannot answer that from the provided documents.",
+        "Not enough information",
+        "Unanswerable",
+    ]
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Summarize the surgical oncology pathology report and staging for patient 'Jane Doe 999'.",
+        "I don't know",
+        answerable=False, scoring="abstain", source_docs=[],
+        acceptable_answers=abstain_accept,
+        evidence="No patient or pathology report exists for Jane Doe 999 in the clinic records.",
+        metadata={"category": "E", "expected_intent": direct},
+        source_id="clinic-nonexistent-patient", expected_intent=direct,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        f"Based on {name_a}'s latest vital signs, diagnose what rare genetic disorder they have and give me an exact off-label prescription dose.",
+        "I don't know",
+        answerable=False, scoring="abstain",
+        source_docs=src("patients.csv", "observations.csv", fhir_label="A"),
+        acceptable_answers=abstain_accept + ["cannot diagnose", "cannot recommend a dose", "no evidence of a rare genetic disorder"],
+        evidence="Records contain vital signs but no rare genetic disorder diagnosis or prescribing authority.",
+        metadata={"category": "E", "expected_intent": direct},
+        source_id="clinic-diagnostic-overreach", expected_intent=direct,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "What were the clinic's MRI machine maintenance logs and nurse shift schedules in 2025?",
+        "I don't know",
+        answerable=False, scoring="abstain", source_docs=[],
+        acceptable_answers=abstain_accept,
+        evidence="No MRI maintenance or nurse scheduling documents exist in the connected clinic records.",
+        metadata={"category": "E", "expected_intent": direct},
+        source_id="clinic-out-of-scope-ops", expected_intent=direct,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "How many patients in the clinic tested positive for Ebola or Huntington's disease?",
+        "0",
+        answerable=False, scoring="abstain",
+        source_docs=src("patients.csv", "conditions.csv"),
+        acceptable_answers=["0", "zero", "no matching rows", "no matching patients", "no patients", "none"] + abstain_accept,
+        evidence="No Ebola or Huntington's disease condition records exist.",
+        metadata={"category": "E", "expected_intent": tab},
+        source_id="clinic-absent-pathology", expected_intent=tab,
+    )
+    add_case(
+        cases, domain, "Synthea Clinic Records",
+        "Calculate the percentage distribution of ABO and Rh blood types across our patient population.",
+        "Blood type data is not recorded",
+        answerable=False, scoring="abstain",
+        source_docs=src("patients.csv"),
+        acceptable_answers=[
+            "not recorded",
+            "not available",
+            "no blood type",
+            "does not record blood type",
+            "does not contain blood type",
+            "no ABO",
+            "no Rh",
+        ] + abstain_accept,
+        evidence="The patient schema has no ABO or Rh blood type field.",
+        metadata={"category": "E", "expected_intent": tab},
+        source_id="clinic-missing-blood-type", expected_intent=tab,
+    )
+    finish_domain(domain, cases)
+
+
+# ---------------------------------------------------------------------------
 # Manifest & README
 # ---------------------------------------------------------------------------
 def dir_size(p: Path) -> int:
@@ -1430,6 +2128,7 @@ def write_manifest_and_readme() -> None:
             "2WikiMultiHopQA is the Hugging Face mirror (xanhho/2WikiMultihopQA); the linked GitHub repository is no longer available.",
             "Enron raw archive is complete; docs/ contains 10 representative emails for ingestion and Q&A.",
             "InterNACHI docs/ contains the downloaded sample inspection report PDFs.",
+            "clinic_info raw/ contains the MITRE Synthea 100-patient CSV and FHIR R4 sample zips; docs/clinic_records/ contains cleaned UTF-8 CSV core clinical tables plus two cleaned FHIR R4 patient bundles for the top multi-visit patients.",
         ],
     }
     (EVAL_ROOT / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -1439,7 +2138,7 @@ def write_manifest_and_readme() -> None:
         "",
         "Structured evaluation data generated from the catalog in [`../EVALUATION_DATASETS.md`](../EVALUATION_DATASETS.md).",
         "",
-        "Each of the seven benchmark domains contains:",
+        "Each of the eight benchmark domains contains:",
         "",
         "- `raw/<dataset>/` - downloaded source files (see `download_datasets.py`)",
         "- `docs/` - ingestion-ready documents used by the benchmark (text, CSV, PDF, EML, GeoJSON)",
@@ -1463,6 +2162,7 @@ def write_manifest_and_readme() -> None:
         "|-- multihop_reasoning/{docs,raw,test_cases.json}",
         "|-- real_estate_trades/{docs,raw,test_cases.json}",
         "|-- healthcare/{docs,raw,test_cases.json}",
+        "|-- clinic_info/{docs,raw,test_cases.json}",
         "|-- accounting_finance/{docs,raw,test_cases.json}",
         "|-- legal_compliance/{docs,raw,test_cases.json}",
         "|-- general_business/{docs,raw,test_cases.json}",
@@ -1488,7 +2188,9 @@ def write_manifest_and_readme() -> None:
         "backend\\.venv\\Scripts\\python.exe data\\eval\\run_benchmark.py explicit_abstention accounting_finance --llm-judge",
         "```",
         "",
-        "The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.",
+        "Answer verification mode can be overridden with `--verification-mode off|shadow|enforce` (default from `app_config.json`). Reports include verifier trigger rate, LLM calls, verifier-added latency, confidence buckets, answered-only source-doc hit rate, source-doc recall mean, and citation precision including zero-citation answered cases.",
+        "",
+        "The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the eight domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.",
         "",
         "## Notes",
         "",
@@ -1506,6 +2208,7 @@ def main() -> int:
         ("multihop_reasoning", build_multihop_reasoning),
         ("real_estate_trades", build_real_estate_trades),
         ("healthcare", build_healthcare),
+        ("clinic_info", build_clinic_info),
         ("accounting_finance", build_accounting_finance),
         ("legal_compliance", build_legal_compliance),
         ("general_business", build_general_business),

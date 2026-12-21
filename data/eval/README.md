@@ -2,7 +2,7 @@
 
 Structured evaluation data generated from the catalog in [`../EVALUATION_DATASETS.md`](../EVALUATION_DATASETS.md).
 
-Each of the seven benchmark domains contains:
+Each of the eight benchmark domains contains:
 
 - `raw/<dataset>/` - downloaded source files (see `download_datasets.py`)
 - `docs/` - ingestion-ready documents used by the benchmark (text, CSV, PDF, EML, GeoJSON)
@@ -16,6 +16,7 @@ Each of the seven benchmark domains contains:
 | `multihop_reasoning` | MuSiQue, HotpotQA, 2WikiMultiHopQA | 244 | 25 |
 | `real_estate_trades` | NYC DOB Permits, Open Toronto Permits, SEC-EDGAR REIT Leases, InterNACHI Reports | 19 | 25 |
 | `healthcare` | PubMedQA, BioASQ (Task B), Synthea EHR | 27 | 25 |
+| `clinic_info` | Synthea Clinic Records | 17 | 25 |
 | `accounting_finance` | TAT-QA, FinQA | 25 | 25 |
 | `legal_compliance` | CUAD, ContractNLI, Open Ottawa Portal | 27 | 25 |
 | `general_business` | QMSum, Enron Email Dataset | 12 | 25 |
@@ -28,6 +29,7 @@ data/eval/
 |-- multihop_reasoning/{docs,raw,test_cases.json}
 |-- real_estate_trades/{docs,raw,test_cases.json}
 |-- healthcare/{docs,raw,test_cases.json}
+|-- clinic_info/{docs,raw,test_cases.json}
 |-- accounting_finance/{docs,raw,test_cases.json}
 |-- legal_compliance/{docs,raw,test_cases.json}
 |-- general_business/{docs,raw,test_cases.json}
@@ -55,7 +57,7 @@ backend\.venv\Scripts\python.exe data\eval\run_benchmark.py explicit_abstention 
 
 Answer verification mode can be overridden with `--verification-mode off|shadow|enforce` (default from `app_config.json`). Reports include verifier trigger rate, LLM calls, verifier-added latency, confidence buckets, answered-only source-doc hit rate, source-doc recall mean, and citation precision including zero-citation answered cases.
 
-The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the seven domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.
+The downloader skips already-downloaded files. `build_eval_suite.py` refreshes only the eight domain `docs/` folders and `test_cases.json` files; it does not touch the existing `document_type/` fixtures.
 
 ## Notes
 
@@ -67,3 +69,4 @@ The downloader skips already-downloaded files. `build_eval_suite.py` refreshes o
 - 2WikiMultiHopQA is the Hugging Face mirror (xanhho/2WikiMultihopQA); the linked GitHub repository is no longer available.
 - Enron raw archive is complete; docs/ contains 10 representative emails for ingestion and Q&A.
 - InterNACHI docs/ contains the downloaded sample inspection report PDFs.
+- clinic_info raw/ contains the MITRE Synthea 100-patient CSV and FHIR R4 sample zips; docs/clinic_records/ contains cleaned UTF-8 CSV core clinical tables plus two cleaned FHIR R4 patient bundles for the top multi-visit patients.

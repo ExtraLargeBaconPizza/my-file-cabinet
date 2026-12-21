@@ -59,6 +59,7 @@ DEFAULT_DOMAINS = [
     "multihop_reasoning",
     "real_estate_trades",
     "healthcare",
+    "clinic_info",
     "accounting_finance",
     "legal_compliance",
     "general_business",
