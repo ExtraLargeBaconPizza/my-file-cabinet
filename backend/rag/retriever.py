@@ -217,6 +217,9 @@ class HybridRetriever:
             conn.close()
 
     def _passes_filters(self, row: dict[str, Any], filters: dict[str, Any]) -> bool:
+        header = str(row.get("section_header") or "")
+        if header.startswith("Table Schema:"):
+            return False
         if not filters:
             return True
         ft = filters.get("file_type")

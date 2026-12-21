@@ -69,3 +69,28 @@ def test_group_summary_reports_answer_accuracy_alongside_gold_accuracy():
 def test_refusal_detection_accepts_could_not_be_determined():
     mod = _load_benchmark_module()
     assert mod.is_refusal("The percentage distribution could not be determined from the provided evidence.")
+
+
+def test_build_fresh_eval_stores_ingests_only_selected_domains(tmp_path: Path):
+    from backend.storage.duckdb_store import open_duckdb
+
+    mod = _load_benchmark_module()
+    eval_root = tmp_path / "eval"
+    docs = eval_root / "mini" / "docs" / "data"
+    docs.mkdir(parents=True)
+    (docs / "items.csv").write_text("Id,Name\n1,Alpha\n2,Beta\n", encoding="utf-8")
+    other = eval_root / "other" / "docs" / "data"
+    other.mkdir(parents=True)
+    (other / "other.csv").write_text("Id,Name\n1,Other\n", encoding="utf-8")
+
+    cases = [{"domain": "mini", "question": "How many items?", "source_docs": ["docs/data/items.csv"]}]
+    temp_dir = tmp_path / "sandbox"
+    temp_dir.mkdir()
+    sqlite_path, duckdb_path, lancedb_dir = mod._build_fresh_eval_stores(cases, eval_root, temp_dir)
+    assert sqlite_path.exists() and duckdb_path.exists() and lancedb_dir.exists()
+    with open_duckdb(duckdb_path) as conn:
+        rows = conn.execute("SELECT file_path, dataset_id, table_name FROM tabular_files").fetchall()
+    assert len(rows) == 1
+    assert Path(rows[0][0]).name == "items.csv"
+    assert rows[0][1].startswith("ds:")
+    assert rows[0][2].startswith("tbl_")

@@ -1524,10 +1524,10 @@ class RAGService:
         message: str,
         preset,
         filters: dict[str, Any],
-        candidate_datasets: set[str],
+        candidate_roots: dict[str, str],
     ) -> dict[str, float]:
         tokens = self._disambiguation_tokens(message)
-        if not tokens or not candidate_datasets:
+        if not tokens or not candidate_roots:
             return {}
         try:
             result = await asyncio.to_thread(
@@ -1540,16 +1540,27 @@ class RAGService:
             )
         except Exception:
             return {}
-        from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file
-
+        normalized_roots = [
+            (ds, str(root).replace("\\", "/").rstrip("/").lower())
+            for ds, root in candidate_roots.items()
+            if root
+        ]
         scores: dict[str, float] = {}
         for hit in result.get("chunks", []) or []:
             file_path = str(getattr(hit, "file_path", "") or "")
             if not file_path:
                 continue
-            ds = dataset_id_for_root(dataset_root_for_file(file_path))
-            if ds not in candidate_datasets:
+            hit_path = file_path.replace("\\", "/").lower()
+            matched_ds = None
+            matched_len = -1
+            for ds, root in normalized_roots:
+                if hit_path == root or hit_path.startswith(root + "/"):
+                    if len(root) > matched_len:
+                        matched_ds = ds
+                        matched_len = len(root)
+            if matched_ds is None:
                 continue
+            ds = matched_ds
             haystack = (str(getattr(hit, "text", "") or "") + " " + file_path).lower()
             matched = sum(weight for token, weight in tokens if token in haystack)
             if matched <= 0:
@@ -1600,21 +1611,20 @@ class RAGService:
             groups: dict[str, list[dict[str, Any]]] = {}
             for card in scoped:
                 groups.setdefault(str(card.get("dataset_id") or ""), []).append(card)
+            query_words = set(re.findall(r"[a-z0-9]+", q_lower))
+            generic_dataset_words = {"records", "record", "data", "docs", "document", "documents", "csv", "fhir", "files", "file", "sample"}
             for ds, cards in groups.items():
                 if ds not in positive_datasets:
                     continue
-                labels = set()
+                label_tokens: set[str] = set()
                 for card in cards:
                     label = str(card.get("dataset_label") or "").strip().lower()
-                    root = str(card.get("dataset_root") or "").strip().lower()
-                    if label:
-                        labels.add(label)
-                    if root:
-                        labels.add(root)
-                hits = 0
-                for label in labels:
-                    if len(label) >= 4 and label in q_lower:
-                        hits += 1
+                    if not label and card.get("dataset_root"):
+                        label = Path(str(card.get("dataset_root"))).name.lower()
+                    for token in re.findall(r"[a-z0-9]+", label.replace("_", " ").replace("-", " ")):
+                        if len(token) >= 3 and token not in generic_dataset_words:
+                            label_tokens.add(token)
+                hits = len(label_tokens & query_words)
                 if hits:
                     mention_scores[ds] = hits
             if mention_scores:
@@ -1622,8 +1632,13 @@ class RAGService:
                 tied = [ds for ds, value in mention_scores.items() if value == best]
                 chosen = tied[0] if len(tied) == 1 else None
             if chosen is None:
+                positive_roots: dict[str, str] = {}
+                for card in scoped:
+                    ds = str(card.get("dataset_id") or "")
+                    if ds in positive_datasets and ds not in positive_roots:
+                        positive_roots[ds] = str(card.get("dataset_root") or "")
                 evidence = await self._dataset_evidence_scores(
-                    message, preset, filters, set(positive_datasets)
+                    message, preset, filters, positive_roots
                 )
                 if evidence:
                     best = max(evidence.values())

@@ -493,9 +493,9 @@ def _parse_embedded_archives(parse_result, *, parent_virtual_path: str, registry
 
 
 def ingest_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir: Path | None = None, duckdb_path: Path | None = None,
-                watched_roots: list[str] | None = None, embedder=None, vlm_captioner=None,
+                watched_roots: list[str] | None = None, embedder=None, vlm_captioner=None, folder_id: int | None = None,
                 chunk_batcher: ChunkWriteBatcher | None = None, reason: str = "") -> dict[str, Any]:
-    return index_file(path, sqlite_path=sqlite_path, lancedb_dir=lancedb_dir, duckdb_path=duckdb_path, watched_roots=watched_roots, embedder=embedder, vlm_captioner=vlm_captioner, chunk_batcher=chunk_batcher, reason=reason)
+    return index_file(path, sqlite_path=sqlite_path, lancedb_dir=lancedb_dir, duckdb_path=duckdb_path, watched_roots=watched_roots, embedder=embedder, vlm_captioner=vlm_captioner, folder_id=folder_id, chunk_batcher=chunk_batcher, reason=reason)
 
 
 def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir: Path | None = None, duckdb_path: Path | None = None,
@@ -552,14 +552,6 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             folder_id=folder_id,
             commit=True,
         )
-        # Refresh previous derived data only when this file existed before.
-        if existing is not None:
-            if chunk_batcher is not None:
-                chunk_batcher.stage_delete(file_id)
-            else:
-                delete_chunks_for_file(file_id, lancedb_dir)
-            delete_entity_links_for_file(conn, file_id, commit=True)
-
         resolved_captioner = vlm_captioner if vlm_captioner is not None else get_default_vlm_captioner()
         ocr_ver = ocr_module.ocr_version()
         vlm_ver = vlm_version_for_captioner(resolved_captioner)
@@ -596,6 +588,15 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             b2, t2, w2 = _parse_embedded_archives(parse_result, parent_virtual_path=p.name, registry=registry)
             blocks, tables = b2, tables + t2
             warnings.extend(w2)
+
+        # Replace previous derived rows only after parsing succeeded. DuckDB table
+        # replacement is staged and transactional inside _store_tabular_in_duckdb.
+        if existing is not None:
+            if chunk_batcher is not None:
+                chunk_batcher.stage_delete(file_id)
+            else:
+                delete_chunks_for_file(file_id, lancedb_dir)
+            delete_entity_links_for_file(conn, file_id, commit=True)
 
         if tables:
             try:

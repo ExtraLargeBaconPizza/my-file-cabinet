@@ -36,10 +36,12 @@ def _ingest_pair(tmp_path: Path, sqlite_path: Path, duck_path: Path, lance_dir: 
         (root / "encounters.csv").write_text(
             "Id,Patient,Class\ne1,p1,ambulatory\ne2,p1,emergency\n", encoding="utf-8"
         )
-        (root / "summary.md").write_text(note_text, encoding="utf-8")
-        for name in ("patients.csv", "encounters.csv", "summary.md"):
+        fhir_dir = root / "fhir"
+        fhir_dir.mkdir()
+        (fhir_dir / "summary.md").write_text(note_text, encoding="utf-8")
+        for path in (root / "patients.csv", root / "encounters.csv", fhir_dir / "summary.md"):
             res = ingest_file(
-                root / name,
+                path,
                 sqlite_path=sqlite_path,
                 duckdb_path=duck_path,
                 lancedb_dir=lance_dir,
