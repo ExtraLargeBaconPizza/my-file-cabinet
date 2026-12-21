@@ -437,6 +437,111 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
     assert any("searching local documents instead" in ev for ev in events)
 
 
+class RepairingSQLChatLLM:
+    enabled = True
+
+    def __init__(self):
+        self.calls = 0
+        self.prompts: list[str] = []
+
+    async def chat_completion(self, messages, **kwargs):
+        self.calls += 1
+        self.prompts.append(str(messages[-1].get("content") or ""))
+        if self.calls == 1:
+            content = "SELECT amount AS total FROM tbl_1_sheet1 WHERE vendor = 'Missing'"
+        else:
+            content = "SELECT COUNT(*) AS row_count, SUM(amount) AS total FROM tbl_1_sheet1"
+        class R:
+            pass
+        resp = R()
+        resp.content = content
+        return resp
+
+
+def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0), ('Beta', 50.0)")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "ledger.xlsx"),
+        "section_header": "Table Schema: Sheet1",
+        "text": "Source file: ledger.xlsx\nDuckDB table: tbl_1_sheet1\nTable: Sheet1\nRows: 2\nColumns:\n- vendor (VARCHAR)\n- amount (DOUBLE)",
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+        "column_names": ["vendor", "amount"],
+        "column_headers": ["Vendor", "Amount"],
+        "dataset_id": "ds:test",
+        "dataset_root": str(tmp_path),
+        "dataset_label": tmp_path.name,
+    }
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(service_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
+
+    llm = RepairingSQLChatLLM()
+    svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "How many rows and what is the total amount in the Sheet1 table?",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    joined = "\n".join(events)
+    assert llm.calls == 2
+    assert "Diagnostics:" in llm.prompts[1]
+    assert "row_count=2" in llm.prompts[1]
+    assert '"total": 150.0' in joined
+    assert '"row_count": 2' in joined
+    assert "event: done" in joined
+    assert '"ok": true' in events[-1]
+
+
+def test_sql_result_problem_classification():
+    from backend.rag.sql_tool import classify_result_problem
+
+    assert classify_result_problem(None, "How many rows?") == "execution_error"
+    assert classify_result_problem({"columns": ["n"], "rows": []}, "How many rows?") == "empty_result"
+    assert classify_result_problem({"columns": ["n"], "rows": [{"n": None}]}, "How many rows?") == "all_null_result"
+    assert classify_result_problem(
+        {"columns": ["active", "stopped"], "rows": [{"active": 9, "stopped": None}]},
+        "How many active versus stopped records?",
+    ) == "missing_values"
+    assert classify_result_problem(
+        {"columns": ["active", "stopped"], "rows": [{"active": 9, "stopped": 480}]},
+        "How many active versus stopped records?",
+    ) == ""
+
+
 def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retrieval_fallback(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
     from backend.rag.prompts import get_domain_preset

@@ -14,7 +14,13 @@ from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
 from backend.rag.retriever import HybridRetriever
 from backend.rag.router import IntentRouter
-from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
+from backend.rag.sql_tool import (
+    SQL_SYSTEM_PROMPT,
+    DuckDBSQLTool,
+    classify_result_problem,
+    relationships_prompt,
+    validate_read_only_sql,
+)
 from backend.storage.lancedb_store import open_chunks_table, table_to_rows
 from backend.storage.sqlite_store import get_chat_session, get_connection, list_chat_messages, update_chat_session_title
 
@@ -1725,20 +1731,17 @@ class RAGService:
         })
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
-        sys = (
-            "You are a SQL generator for DuckDB. Return ONLY one read-only SELECT/WITH query with no explanation or markdown. "
-            "Never modify data. Prefer exact aggregates and include grouping columns when asked. "
-            "You may join multiple provided tables when a question spans them. Use explicit JOIN ... ON clauses and match shared identifier columns such as patient IDs, encounter IDs, provider IDs, organization IDs, and payer IDs. Qualify columns with table aliases when joining. "
-            "Use the exact DuckDB table identifier shown after 'DuckDB table:' and only columns listed for that table. "
-            "Dates and timestamps are stored as ISO text values; compare with ISO date strings or cast when needed. "
-            "Use the sample rows to match value formats. When a question gives a compound value (for example an address or identifier) that is stored across separate columns, compare each component with its own column instead of assigning the whole string to one column. "
-            "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
-            "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
+        rel_text = relationships_prompt(schema_cards)
+        sys = SQL_SYSTEM_PROMPT
+        user = (
+            f"Question:\n{message}\n\nSelected dataset: {selected_dataset_root or 'unknown'}\n\n"
+            f"Available table schemas:\n{schema_text}"
+            + (f"\n\nLikely joins (only use joins implied by the question):\n{rel_text}" if rel_text else "")
+            + "\n\nSQL:"
         )
-        user = f"Question:\n{message}\n\nAvailable table schemas:\n{schema_text}\n\nSQL:"
         sql_text = ""
         if self.llm.enabled:
-            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=500, enable_thinking=False)
+            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -1759,7 +1762,7 @@ class RAGService:
         validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
         if not validation.ok and self.llm.enabled:
             repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only, or NO_MATCH if no table fits."
-            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
+            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -1793,15 +1796,41 @@ class RAGService:
             result = await asyncio.to_thread(tool.execute_read_only, sql, allowed_tables=allowed_tables)
         except Exception as exc:
             exec_error = str(exc)
-        if (result is None or not result.get("rows")) and self.llm.enabled and not cancel_check():
-            problem = f"execution error: {exec_error}" if result is None else f"the query returned 0 rows: {sql}"
+        problem = "" if result is None else classify_result_problem(result, message)
+        if result is None:
+            problem = "execution_error"
+        if problem and self.llm.enabled and not cancel_check():
+            diagnostics = ""
+            try:
+                diagnostics = await asyncio.to_thread(
+                    tool.diagnose_result,
+                    sql,
+                    schema_cards,
+                    result=result,
+                    allowed_tables=allowed_tables,
+                )
+            except Exception:
+                diagnostics = ""
+            if problem == "execution_error":
+                problem_detail = f"execution error: {exec_error}"
+            elif problem == "empty_result":
+                problem_detail = "the query returned 0 rows"
+            elif problem == "all_null_result":
+                problem_detail = "the query returned rows but every result value was NULL"
+            elif problem == "missing_values":
+                problem_detail = "a multi-part question returned NULL for one or more requested values"
+            else:
+                problem_detail = problem
             fix_user = (
                 user
-                + f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem}\n"
-                "Return corrected SQL only, or NO_MATCH if no table fits. "
-                "Verify exact table and column names and value formats against the sample rows; when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately."
+                + f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem_detail}\n"
+                + (f"\nDiagnostics:\n{diagnostics}\n" if diagnostics else "")
+                + "\nReturn corrected SQL only, or NO_MATCH if no table fits. "
+                "Verify exact table and column names, null handling, join keys, and value formats against the profiles and diagnostics; "
+                "when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately. "
+                "Return all requested facts in one row when possible."
             )
-            resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=500, enable_thinking=False)
+            resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -1819,7 +1848,8 @@ class RAGService:
             if fixed_validation.ok:
                 try:
                     fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
-                    if fixed_result.get("rows") or result is None:
+                    fixed_problem = classify_result_problem(fixed_result, message)
+                    if not fixed_problem or result is None:
                         result = fixed_result
                         sql = fixed_validation.normalized_sql
                 except Exception:
@@ -1831,6 +1861,12 @@ class RAGService:
                 return
             yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                yield ev
+            return
+        post_problem = classify_result_problem(result, message)
+        if post_problem and _is_analytical_question(message):
+            reason = "execution_failed" if post_problem == "execution_error" else post_problem
+            async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason=reason):
                 yield ev
             return
         result_sql = str(result.get("sql") or sql)
@@ -1846,10 +1882,6 @@ class RAGService:
             except Exception:
                 strong_matches = []
             if not strong_matches:
-                if _is_analytical_question(message):
-                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="empty_result"):
-                        yield ev
-                    return
                 yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
