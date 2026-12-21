@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceLabel, confidenceTooltip, type ChatMessage } from "../../lib/chat";
+import { confidenceLabel, confidenceTooltip, type ChatMessage, type ClarificationInfo } from "../../lib/chat";
+import type { ClarificationCandidate } from "../../lib/api";
 import { CitationText } from "./CitationText";
 import { LoaderIcon, MyFileCabiNetMark, cx } from "../ui";
 
@@ -10,9 +11,10 @@ type Props = {
   statusLine: string;
   devMode: boolean;
   onOpenCitation: (citation: Citation) => void;
+  onClarify: (clarification: ClarificationInfo, candidate: ClarificationCandidate) => void;
 };
 
-export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation }: Props) {
+export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation, onClarify }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -40,6 +42,25 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                     </div>
                   ) : null}
                   <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
+                  {message.clarification && !message.streaming ? (
+                    <div className="mt-3 space-y-2">
+                      {(message.clarification.candidates || []).map((candidate) => (
+                        <button
+                          key={candidate.dataset_id}
+                          type="button"
+                          disabled={busy}
+                          title={candidate.dataset_root || candidate.label}
+                          onClick={() => onClarify(message.clarification!, candidate)}
+                          className="block w-full rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-muted disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <div className="text-sm text-ink">{candidate.label}</div>
+                          {candidate.description ? (
+                            <div className="mt-0.5 break-words font-mono text-[10px] leading-4 text-muted">{candidate.description}</div>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                   {message.confidence ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <div

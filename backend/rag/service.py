@@ -24,7 +24,14 @@ from backend.rag.sql_tool import (
     validate_read_only_sql,
 )
 from backend.storage.lancedb_store import open_chunks_table, table_to_rows
-from backend.storage.sqlite_store import get_chat_session, get_connection, list_chat_messages, update_chat_session_title
+from backend.storage.sqlite_store import (
+    get_chat_session,
+    get_chat_session_scope,
+    get_connection,
+    list_chat_messages,
+    set_chat_session_scope,
+    update_chat_session_title,
+)
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -68,7 +75,12 @@ def _profile_summary(profile: dict[str, Any]) -> str:
 def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True) -> list[dict[str, Any]]:
     """Return schema, provenance, and profile metadata for indexed DuckDB tables."""
     from backend.storage.duckdb_store import open_duckdb
-    from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file, legacy_table_name
+    from backend.storage.tabular_catalog import (
+        collection_label_for_root,
+        dataset_id_for_root,
+        dataset_root_for_file,
+        legacy_table_name,
+    )
 
     cards: list[dict[str, Any]] = []
     try:
@@ -195,7 +207,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                             sample_lines.append(json.dumps(record, ensure_ascii=False, default=str)[:500])
                     except Exception:
                         sample_lines = []
-                dataset_label = Path(dataset_root).name or dataset_root
+                dataset_label = collection_label_for_root(dataset_root)
                 table_relationships = [
                     rel for rel in all_relationships
                     if str(rel.get("from_table") or "").lower() == table_name.lower()
@@ -217,6 +229,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     "text": text,
                     "table_name": table_name,
                     "sheet_name": str(sheet_name),
+                    "row_count": int(row_count or 0),
                     "dataset_id": dataset_id,
                     "dataset_root": dataset_root,
                     "dataset_label": dataset_label,
@@ -543,8 +556,10 @@ def _normalize_card_scope(card: dict[str, Any]) -> dict[str, Any]:
     file_path = str(out.get("file_path") or "")
     root = str(out.get("dataset_root") or dataset_root_for_file(file_path) if file_path else out.get("dataset_root") or "")
     if root:
+        from backend.storage.tabular_catalog import collection_label_for_root
+
         out["dataset_root"] = root
-        out["dataset_label"] = str(out.get("dataset_label") or Path(root).name or root)
+        out["dataset_label"] = str(out.get("dataset_label") or collection_label_for_root(root))
         out["dataset_id"] = str(out.get("dataset_id") or dataset_id_for_root(root))
     else:
         out.setdefault("dataset_id", f"file:{out.get('file_id')}")
@@ -672,9 +687,10 @@ def select_tabular_schema_cards(
     limit: int = 24,
     filters: dict[str, Any] | None = None,
     dataset_id: str | None = None,
+    use_provided_cards: bool = False,
 ) -> list[dict[str, Any]]:
     """Select tables from one coherent dataset, never mixing unrelated sources."""
-    cards = list_indexed_table_cards(
+    cards = [] if use_provided_cards else list_indexed_table_cards(
         duckdb_path=duckdb_path,
         limit=max(int(limit), 500),
         include_samples=True,
@@ -1068,7 +1084,17 @@ class RAGService:
                         if route.reason
                         else f"indexed table metadata: {matched_names}"
                     )
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": route.filters, "reason": route.reason, "meta_kind": route.meta_kind})
+            if (
+                route.intent == "TABULAR_ANALYTICS"
+                and session_id
+                and not route.filters.get("dataset_id")
+                and not route.filters.get("folder")
+            ):
+                session_scope = self._load_session_scope(session_id)
+                if session_scope and session_scope.get("dataset_id"):
+                    route.filters["_session_dataset_id"] = str(session_scope["dataset_id"])
+                    route.filters["_session_dataset_label"] = str(session_scope.get("label") or "")
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind})
 
             if route.intent == "META":
                 async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):
@@ -1492,34 +1518,51 @@ class RAGService:
 
     @staticmethod
     def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
-        raw_tokens = re.findall(r"[A-Za-z0-9_][A-Za-z0-9_.-]{2,}", str(query or ""))
-        quoted = re.findall(r'"([^"]+)"|\'([^\']+)\'', str(query or ""))
+        q = str(query or "")
         out: dict[str, float] = {}
-        for group in quoted:
+        for group in re.findall(r'"([^"]+)"|\'([^\']+)\'', q):
             phrase = (group[0] or group[1] or "").strip().lower()
-            if len(phrase) >= 4:
+            if 4 <= len(phrase) <= 120:
                 out[phrase] = 4.0
-        stop = _FILTER_STOPWORDS | {
+        # Capitalized multi-word sequences provide a stronger signal than single
+        # common words (for example "Park Hill Avenue" as a complete phrase).
+        for match in re.finditer(
+            r"\b[A-Z][A-Za-z0-9'_-]*(?:\s+[A-Z][A-Za-z0-9'_-]*)+\b",
+            q,
+        ):
+            phrase = match.group(0).strip().lower()
+            if 4 <= len(phrase) <= 120:
+                out[phrase] = max(out.get(phrase, 0.0), 2.0)
+        skip = _FILTER_STOPWORDS | {
             "clinical", "patient", "patients", "record", "records", "table", "tables",
             "total", "count", "date", "most", "recent", "latest", "earliest", "what",
             "which", "many", "from", "with", "have", "were", "their", "there", "about",
             "between", "during", "value", "values", "number", "percent", "average",
         }
-        for idx, token in enumerate(raw_tokens):
+        for token in re.findall(r"[A-Za-z0-9_][A-Za-z0-9_.-]{2,}", q):
             low = token.lower().strip("._-")
-            if len(low) < 4 or low in stop:
+            if len(low) < 4 or low in skip:
                 continue
-            has_digit = any(ch.isdigit() for ch in low)
             if re.fullmatch(r"\d{4}", low) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", low):
                 continue
-            internal_caps = any(ch.isupper() for ch in token[1:])
-            starts_upper = token[0].isupper()
+            has_digit = any(ch.isdigit() for ch in low)
+            internal_caps = any(ch.isupper() for ch in token[1:]) and not token.isupper()
             if has_digit:
                 out[low] = max(out.get(low, 0.0), 3.0)
-            elif (starts_upper and idx > 0) or internal_caps:
-                out[low] = max(out.get(low, 0.0), 1.0)
+            elif internal_caps:
+                out[low] = max(out.get(low, 0.0), 1.5)
         ranked = sorted(out.items(), key=lambda item: item[1], reverse=True)
         return ranked[:12]
+
+    @staticmethod
+    def _phrase_present(haystack: str, phrase: str) -> bool:
+        needle = str(phrase or "").strip().lower()
+        if not needle or not haystack:
+            return False
+        return bool(re.search(
+            rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])",
+            haystack,
+        ))
 
     async def _dataset_evidence_scores(
         self,
@@ -1564,20 +1607,95 @@ class RAGService:
                 continue
             ds = matched_ds
             haystack = (str(getattr(hit, "text", "") or "") + " " + file_path).lower()
-            matched = sum(weight for token, weight in tokens if token in haystack)
+            matched = sum(
+                weight for token, weight in tokens
+                if self._phrase_present(haystack, token)
+            )
             if matched <= 0:
                 continue
             rank_signal = 0.5 + max(0.0, min(1.0, float(getattr(hit, "rerank_score", 0.0) or 0.0)))
             scores[ds] = scores.get(ds, 0.0) + matched * rank_signal
         return scores
 
-    async def _resolve_tabular_selection(
+    @staticmethod
+    def _collection_mention_scores(
+        query: str,
+        groups: dict[str, list[dict[str, Any]]],
+    ) -> dict[str, float]:
+        from backend.storage.tabular_catalog import collection_label_tokens
+
+        query_tokens = _query_tokens(query)
+        query_words = set(re.findall(r"[a-z0-9]+", str(query or "").lower()))
+        scores: dict[str, float] = {}
+        for ds, cards in groups.items():
+            score = 0.0
+            labels = {str(c.get("dataset_label") or "") for c in cards if c.get("dataset_label")}
+            for label in labels:
+                score += 2.0 * len(collection_label_tokens(label) & query_words)
+            best_table_hit = 0
+            for card in cards:
+                identity = " ".join([
+                    Path(str(card.get("file_path") or "")).stem,
+                    str(card.get("sheet_name") or ""),
+                ])
+                identity_tokens = _distinctive_schema_tokens(identity)
+                overlap = len(query_tokens & identity_tokens)
+                if _references_table_identity(query, card):
+                    score += 4.0
+                elif overlap >= 2:
+                    best_table_hit = max(best_table_hit, overlap)
+                filename = Path(str(card.get("file_path") or "")).name.lower()
+                if len(filename) >= 6 and re.search(
+                    rf"(?<![a-z0-9]){re.escape(filename)}(?![a-z0-9])",
+                    str(query or "").lower(),
+                ):
+                    score += 4.0
+            score += min(4.0, float(best_table_hit))
+            scores[ds] = score
+        return scores
+
+    @staticmethod
+    def _collection_candidate(
+        dataset_id: str,
+        cards: list[dict[str, Any]],
+        *,
+        duplicate_of: tuple[str, str] | None = None,
+        same_schema_label: str | None = None,
+        fingerprint: str = "",
+    ) -> dict[str, Any]:
+        label = str(next((c.get("dataset_label") for c in cards if c.get("dataset_label")), "") or dataset_id)
+        tables = []
+        for card in cards:
+            sheet = str(card.get("sheet_name") or "").strip()
+            if sheet and sheet not in tables:
+                tables.append(sheet)
+        row_count = sum(int(c.get("row_count") or 0) for c in cards)
+        description = f"{len(tables)} table(s) · {row_count:,} rows"
+        if tables:
+            description += " · " + ", ".join(tables[:6]) + ("…" if len(tables) > 6 else "")
+        if duplicate_of or same_schema_label:
+            description += f" · same schema as {duplicate_of[1] if duplicate_of else same_schema_label}"
+        result = {
+            "dataset_id": dataset_id,
+            "label": label,
+            "description": description,
+            "dataset_root": str(cards[0].get("dataset_root") or ""),
+            "table_count": len(tables),
+            "row_count": row_count,
+            "tables": tables[:10],
+            "schema_fingerprint": fingerprint,
+        }
+        if duplicate_of:
+            result["duplicate_of"] = duplicate_of[0]
+            result["duplicate_of_label"] = duplicate_of[1]
+        return result
+
+    async def _resolve_tabular_scope(
         self,
         message: str,
         preset,
         filters: dict[str, Any],
-    ) -> tuple[list[dict[str, Any]], str | None, bool]:
-        """Resolve one coherent dataset and return its candidate tables."""
+    ) -> dict[str, Any]:
         found = await asyncio.to_thread(
             find_schema_cards,
             message,
@@ -1591,83 +1709,210 @@ class RAGService:
             limit=2000,
             include_samples=True,
         )
-        source_cards = all_cards or list(found or [])
+        found_cards = list(found or [])
+        catalog_matches_found = False
+        if found_cards and all_cards:
+            catalog_keys = {
+                (str(c.get("dataset_id") or ""), str(c.get("table_name") or ""))
+                for c in all_cards
+            }
+            catalog_matches_found = any(
+                (str(c.get("dataset_id") or ""), str(c.get("table_name") or "")) in catalog_keys
+                for c in found_cards
+            )
+        if found_cards and not catalog_matches_found:
+            source_cards = found_cards
+        else:
+            source_cards = all_cards or found_cards
         scoped = _apply_card_scope(source_cards, filters=filters)
         if not scoped:
-            return [], None, False
+            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_tables"}
 
-        scores = {id(card): _tabular_card_score(message, card) for card in scoped}
-        positive_datasets: dict[str, int] = {}
+        groups: dict[str, list[dict[str, Any]]] = {}
         for card in scoped:
-            score = scores.get(id(card), 0)
-            if score > 0:
-                ds = str(card.get("dataset_id") or "")
-                positive_datasets[ds] = positive_datasets.get(ds, 0) + score
-        has_cue = _has_tabular_cue(message)
-        chosen: str | None = None
-        if len(positive_datasets) == 1:
-            chosen = next(iter(positive_datasets))
-        elif len(positive_datasets) > 1:
-            q_lower = message.lower()
-            mention_scores: dict[str, int] = {}
-            groups: dict[str, list[dict[str, Any]]] = {}
-            for card in scoped:
-                groups.setdefault(str(card.get("dataset_id") or ""), []).append(card)
-            query_words = set(re.findall(r"[a-z0-9]+", q_lower))
-            generic_dataset_words = {"records", "record", "data", "docs", "document", "documents", "csv", "fhir", "files", "file", "sample"}
-            for ds, cards in groups.items():
-                if ds not in positive_datasets:
-                    continue
-                label_tokens: set[str] = set()
-                for card in cards:
-                    label = str(card.get("dataset_label") or "").strip().lower()
-                    if not label and card.get("dataset_root"):
-                        label = Path(str(card.get("dataset_root"))).name.lower()
-                    for token in re.findall(r"[a-z0-9]+", label.replace("_", " ").replace("-", " ")):
-                        if len(token) >= 3 and token not in generic_dataset_words:
-                            label_tokens.add(token)
-                hits = len(label_tokens & query_words)
-                if hits:
-                    mention_scores[ds] = hits
-            if mention_scores:
-                best = max(mention_scores.values())
-                tied = [ds for ds, value in mention_scores.items() if value == best]
-                chosen = tied[0] if len(tied) == 1 else None
-            if chosen is None:
-                positive_roots: dict[str, str] = {}
-                for card in scoped:
-                    ds = str(card.get("dataset_id") or "")
-                    if ds in positive_datasets and ds not in positive_roots:
-                        positive_roots[ds] = str(card.get("dataset_root") or "")
-                evidence = await self._dataset_evidence_scores(
-                    message, preset, filters, positive_roots
-                )
-                if evidence:
-                    best = max(evidence.values())
-                    tied = [ds for ds, value in evidence.items() if value == best]
-                    if len(tied) == 1:
-                        chosen = tied[0]
-            if chosen is None:
-                return [], None, True
-        elif has_cue:
-            all_datasets = {str(card.get("dataset_id") or "") for card in scoped}
-            if len(all_datasets) == 1:
-                chosen = next(iter(all_datasets))
+            groups.setdefault(str(card.get("dataset_id") or ""), []).append(card)
 
+        forced_dataset = str((filters or {}).get("dataset_id") or "")
+        if forced_dataset:
+            if forced_dataset in groups:
+                selected = select_tabular_schema_cards(
+                    message,
+                    schema_cards=found_cards,
+                    duckdb_path=self.duckdb_path,
+                    limit=24,
+                    filters=filters,
+                    dataset_id=forced_dataset,
+                    use_provided_cards=bool(found_cards and not catalog_matches_found),
+                )
+                if selected:
+                    return {
+                        "cards": selected,
+                        "dataset_root": str(selected[0].get("dataset_root") or "") or None,
+                        "ambiguous": False,
+                        "candidates": [],
+                        "reason": "explicit_dataset",
+                    }
+            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "explicit_dataset_missing"}
+
+        query_distinct = _distinctive_schema_tokens(message)
+        schema_scores: dict[str, float] = {}
+        positive_cards_by_ds: dict[str, int] = {}
+        for card in scoped:
+            ds = str(card.get("dataset_id") or "")
+            identity = " ".join([
+                Path(str(card.get("file_path") or "")).stem,
+                str(card.get("sheet_name") or ""),
+                str(card.get("table_name") or ""),
+            ])
+            id_tokens = _distinctive_schema_tokens(identity)
+            columns = [str(x) for x in (card.get("column_names") or [])] + [
+                str(x) for x in (card.get("column_headers") or [])
+            ]
+            col_tokens = _distinctive_schema_tokens(" ".join(columns))
+            dist_score = 3 * len(query_distinct & id_tokens) + len(query_distinct & col_tokens)
+            if _references_table_identity(message, card):
+                dist_score += 5
+            broad_score = _tabular_card_score(message, card)
+            rank_score = dist_score * 3.0 + broad_score
+            if rank_score > 0:
+                schema_scores[ds] = schema_scores.get(ds, 0.0) + rank_score
+                positive_cards_by_ds[ds] = positive_cards_by_ds.get(ds, 0) + (1 if dist_score > 0 else 0)
+
+        has_cue = _has_tabular_cue(message)
+        candidate_ids = [ds for ds, score in schema_scores.items() if score > 0]
+        if not candidate_ids and has_cue and len(groups) == 1:
+            candidate_ids = list(groups.keys())
+        if not candidate_ids and has_cue and _has_tabular_cue(message):
+            candidate_ids = list(groups.keys())
+
+        if not candidate_ids:
+            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_match"}
+
+        mention_scores = self._collection_mention_scores(message, {ds: groups[ds] for ds in candidate_ids})
+        candidate_roots = {
+            ds: str(groups[ds][0].get("dataset_root") or "")
+            for ds in candidate_ids
+            if groups[ds]
+        }
+        evidence_scores = await self._dataset_evidence_scores(
+            message, preset, filters, candidate_roots
+        ) if len(candidate_ids) > 1 else {}
+
+        def rank_value(ds: str) -> float:
+            return (
+                float(schema_scores.get(ds, 0.0))
+                + float(mention_scores.get(ds, 0.0)) * 5.0
+                + float(evidence_scores.get(ds, 0.0)) * 3.0
+            )
+
+        ranked = sorted(candidate_ids, key=lambda ds: (-rank_value(ds), ds))
+        chosen: str | None = None
+        if len(ranked) == 1:
+            chosen = ranked[0]
+        else:
+            top_mention = max(mention_scores.values()) if mention_scores else 0.0
+            mention_leaders = [ds for ds in ranked if mention_scores.get(ds, 0.0) == top_mention]
+            if top_mention > 0 and len(mention_leaders) == 1 and mention_scores.get(mention_leaders[0], 0.0) >= 2.0:
+                chosen = mention_leaders[0]
+            if chosen is None and evidence_scores:
+                top_evidence = max(evidence_scores.values())
+                evidence_leaders = [ds for ds in ranked if evidence_scores.get(ds, 0.0) == top_evidence]
+                second_evidence = sorted(evidence_scores.values(), reverse=True)
+                second_val = second_evidence[1] if len(second_evidence) > 1 else 0.0
+                if (
+                    len(evidence_leaders) == 1
+                    and top_evidence >= 3.0
+                    and (second_val == 0.0 or top_evidence >= second_val * 1.5)
+                ):
+                    chosen = evidence_leaders[0]
+            if chosen is None:
+                first_score = rank_value(ranked[0])
+                second_score = rank_value(ranked[1])
+                if (
+                    first_score >= 6.0
+                    and (second_score <= 0.0 or first_score >= second_score * 1.6)
+                ):
+                    chosen = ranked[0]
         if chosen is None:
-            return [], None, False
+            session_ds = str((filters or {}).get("_session_dataset_id") or "")
+            if session_ds and session_ds in groups:
+                chosen = session_ds
+        if chosen is None:
+            from backend.storage.tabular_catalog import (
+                collection_schema_fingerprint,
+                duplicate_collection_map,
+            )
+
+            duplicate_map = duplicate_collection_map({ds: groups[ds] for ds in ranked})
+            candidate_groups = {ds: groups[ds] for ds in ranked[:6]}
+            fingerprints = {
+                ds: collection_schema_fingerprint(candidate_groups[ds])
+                for ds in candidate_groups
+            }
+            members_by_fp: dict[str, list[str]] = {}
+            for ds, fp in fingerprints.items():
+                if fp:
+                    members_by_fp.setdefault(fp, []).append(ds)
+            candidates = []
+            for ds in ranked[:6]:
+                dup = duplicate_map.get(ds)
+                same_schema_label = None
+                fp = fingerprints.get(ds) or ""
+                if not dup and fp and len(members_by_fp.get(fp, [])) > 1:
+                    sibling = next((x for x in members_by_fp[fp] if x != ds), None)
+                    if sibling is not None:
+                        same_schema_label = str(
+                            next(
+                                (c.get("dataset_label") for c in groups[sibling] if c.get("dataset_label")),
+                                sibling,
+                            )
+                        )
+                candidates.append(
+                    self._collection_candidate(
+                        ds,
+                        candidate_groups[ds],
+                        duplicate_of=dup,
+                        same_schema_label=same_schema_label,
+                        fingerprint=fp,
+                    )
+                )
+            return {
+                "cards": [],
+                "dataset_root": None,
+                "ambiguous": True,
+                "candidates": candidates,
+                "reason": "ambiguous_dataset",
+            }
+
         selected = select_tabular_schema_cards(
             message,
-            schema_cards=found,
+            schema_cards=found_cards,
             duckdb_path=self.duckdb_path,
             limit=24,
             filters=filters,
             dataset_id=chosen,
+            use_provided_cards=bool(found_cards and not catalog_matches_found),
         )
         if not selected:
-            return [], None, False
-        dataset_root = str(selected[0].get("dataset_root") or "") or None
-        return selected, dataset_root, False
+            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_match"}
+        reason = "only_candidate" if len(ranked) == 1 else "ranked_candidate"
+        return {
+            "cards": selected,
+            "dataset_root": str(selected[0].get("dataset_root") or "") or None,
+            "ambiguous": False,
+            "candidates": [],
+            "reason": reason,
+        }
+
+    async def _resolve_tabular_selection(
+        self,
+        message: str,
+        preset,
+        filters: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None, bool]:
+        """Resolve one coherent dataset and return its candidate tables."""
+        result = await self._resolve_tabular_scope(message, preset, filters)
+        return result["cards"], result["dataset_root"], result["ambiguous"]
 
     async def _stream_tabular_unavailable(
         self,
@@ -1722,12 +1967,105 @@ class RAGService:
             "session_id": ctx.session_id,
         })
 
+    async def _stream_tabular_clarification(
+        self,
+        message: str,
+        preset,
+        *,
+        session_id: int | None,
+        candidates: list[dict[str, Any]],
+    ) -> AsyncIterator[str]:
+        option_lines = []
+        for candidate in candidates:
+            option_lines.append(
+                f"- **{candidate.get('label') or candidate.get('dataset_id')}** — {candidate.get('description') or ''}"
+            )
+        answer = (
+            "I found matching data in more than one collection:\n\n"
+            + "\n".join(option_lines)
+            + "\n\nWhich collection should I use?"
+        )
+        clarification = {
+            "question": message,
+            "candidates": candidates,
+        }
+        yield _sse("status", {"message": "Multiple matching data collections found; asking which to use..."})
+        yield _sse("clarification", clarification)
+        yield _sse("token", {"text": answer})
+        yield _sse("citations", {"citations": []})
+        yield _sse("confidence", compute_answer_confidence(
+            route="sql",
+            outcome=None,
+            supporting_citations=0,
+            total_citations=0,
+            answer=answer,
+            sql_rows=None,
+            refused=True,
+            question=message,
+        ))
+        ctx = await self.context_manager.build_prompt_messages(
+            system_prompt=build_system_prompt(preset),
+            user_message=message,
+            session_id=session_id,
+            domain_profile=preset.key,
+            n_ctx=self._n_ctx(),
+            evidence_hits=[],
+        )
+        self.context_manager.persist_turn(
+            session_id=ctx.session_id,
+            user_message=message,
+            assistant_message=answer,
+            citations=[],
+        )
+        yield _sse("done", {
+            "ok": True,
+            "clarification": True,
+            "clarification_data": clarification,
+            "candidates": candidates,
+            "refused": False,
+            "citations": [],
+            "session_id": ctx.session_id,
+        })
+
+    def _save_session_scope(self, session_id: int | None, dataset_id: str, dataset_root: str, label: str) -> None:
+        if not session_id or not dataset_id:
+            return
+        try:
+            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+            try:
+                set_chat_session_scope(conn, int(session_id), {
+                    "dataset_id": dataset_id,
+                    "dataset_root": dataset_root,
+                    "label": label,
+                })
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    def _load_session_scope(self, session_id: int | None) -> dict[str, Any] | None:
+        if not session_id:
+            return None
+        try:
+            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+            try:
+                return get_chat_session_scope(conn, int(session_id))
+            finally:
+                conn.close()
+        except Exception:
+            return None
+
     async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
-        schema_cards, dataset_root, ambiguous = await self._resolve_tabular_selection(message, preset, filters)
-        if ambiguous:
-            async for ev in self._stream_tabular_unavailable(
-                message, preset, session_id=session_id, reason="ambiguous_dataset"
+        scope = await self._resolve_tabular_scope(message, preset, filters)
+        schema_cards = scope.get("cards") or []
+        dataset_root = scope.get("dataset_root")
+        if scope.get("ambiguous"):
+            async for ev in self._stream_tabular_clarification(
+                message,
+                preset,
+                session_id=session_id,
+                candidates=list(scope.get("candidates") or []),
             ):
                 yield ev
             return
@@ -1741,6 +2079,7 @@ class RAGService:
             return
         selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
         selected_dataset_root = str(schema_cards[0].get("dataset_root") or dataset_root or "")
+        selected_dataset_label = str(schema_cards[0].get("dataset_label") or selected_dataset_root or selected_dataset_id)
         entity_names = filters.get("entity_names") if isinstance(filters, dict) else None
         entity_hints = ""
         try:
@@ -1756,6 +2095,8 @@ class RAGService:
         yield _sse("scope", {
             "dataset_id": selected_dataset_id,
             "dataset_root": selected_dataset_root,
+            "dataset_label": selected_dataset_label,
+            "selection_reason": str(scope.get("reason") or ""),
             "tables": [str(c.get("table_name") or "") for c in schema_cards],
             "entity_hints": entity_hints,
         })
@@ -2026,7 +2367,15 @@ class RAGService:
         # Persist only Q/A citation IDs (no raw rows/chunks in history)
         ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        yield _sse("done", {"ok": True, "citations": citations, "sql": result_sql, "session_id": ctx.session_id})
+        self._save_session_scope(ctx.session_id, selected_dataset_id, selected_dataset_root, selected_dataset_label)
+        yield _sse("done", {
+            "ok": True,
+            "citations": citations,
+            "sql": result_sql,
+            "session_id": ctx.session_id,
+            "dataset_id": selected_dataset_id,
+            "dataset_label": selected_dataset_label,
+        })
 
     def _format_sql_answer(self, question: str, columns: list[str], rows: list[dict[str, Any]], citations: list[dict[str, Any]]) -> str:
         cite = ""

@@ -1,4 +1,9 @@
-import type { Citation } from "./api";
+import type { Citation, ClarificationCandidate } from "./api";
+
+export type ClarificationInfo = {
+  question: string;
+  candidates: ClarificationCandidate[];
+};
 
 export type RouteMeta = {
   intent?: string;
@@ -36,6 +41,7 @@ export type ChatMessage = {
   streaming?: boolean;
   confidence?: ConfidenceInfo;
   route?: RouteMeta;
+  clarification?: ClarificationInfo;
 };
 
 export function confidenceLabel(confidence: ConfidenceInfo): string {

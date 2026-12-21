@@ -46,11 +46,10 @@ export function useChatController(backendOk: boolean) {
     chatAbortRef.current?.abort();
   };
 
-  const onSend = async () => {
-    const text = input.trim();
-    if (!text || busy) return;
-    setInput("");
-    const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text };
+  const runChat = async (text: string, options?: { displayText?: string; filters?: Record<string, any> }) => {
+    const cleanText = text.trim();
+    if (!cleanText || busy) return;
+    const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: options?.displayText || cleanText };
     const assistantId = crypto.randomUUID();
     setMessages((current) => [...current, userMsg, { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true }]);
     const controller = new AbortController();
@@ -64,9 +63,10 @@ export function useChatController(backendOk: boolean) {
     let citations: Citation[] = [];
     let routeMeta: RouteMeta | undefined;
     let confidence: ConfidenceInfo | undefined;
+    let clarification: ChatMessage["clarification"];
     let cancelled = false;
     try {
-      for await (const event of streamChat({ message: text, session_id: sessionId, request_id: requestId }, controller.signal)) {
+      for await (const event of streamChat({ message: cleanText, session_id: sessionId, filters: options?.filters, request_id: requestId }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
           cancelled = true;
           break;
@@ -87,6 +87,12 @@ export function useChatController(backendOk: boolean) {
         }
         if (event.type === "token") { answer += event.data.text || ""; setStatusLine("Writing your answer..."); }
         if (event.type === "citations") { citations = event.data.citations || []; }
+        if (event.type === "clarification") {
+          clarification = {
+            question: String(event.data.question || cleanText),
+            candidates: Array.isArray(event.data.candidates) ? event.data.candidates : [],
+          };
+        }
         if (event.type === "sql") { setStatusLine("Calculating exact numbers..."); }
         if (event.type === "verification") {
           if (event.data?.stage && event.data.stage !== "skipped") setStatusLine("Checking your answer against the sources...");
@@ -95,11 +101,18 @@ export function useChatController(backendOk: boolean) {
         if (event.type === "done") {
           if (event.data?.session_id) setSessionId(event.data.session_id);
           if (event.data?.title) setChatTitle(String(event.data.title));
+          if (event.data?.clarification_data && !clarification) {
+            const data = event.data.clarification_data;
+            clarification = {
+              question: String(data.question || cleanText),
+              candidates: Array.isArray(data.candidates) ? data.candidates : [],
+            };
+          }
           if (event.data?.cancelled) cancelled = true;
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta, clarification } : message));
       }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -120,6 +133,21 @@ export function useChatController(backendOk: boolean) {
         streaming: false,
       } : message));
     }
+  };
+
+  const onSend = async () => {
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput("");
+    await runChat(text);
+  };
+
+  const onClarificationSelect = async (clarification: NonNullable<ChatMessage["clarification"]>, candidate: NonNullable<ChatMessage["clarification"]>["candidates"][number]) => {
+    if (busy) return;
+    await runChat(clarification.question, {
+      displayText: `Use collection: ${candidate.label}`,
+      filters: { dataset_id: candidate.dataset_id },
+    });
   };
 
   const handleTestCaseSelect = (question: string) => {
@@ -163,6 +191,10 @@ export function useChatController(backendOk: boolean) {
         citations: message.citations || [],
         confidence: message.metadata?.confidence,
         route: message.metadata?.route,
+        clarification: message.metadata?.clarification ? {
+          question: String(message.metadata.clarification.question || ""),
+          candidates: Array.isArray(message.metadata.clarification.candidates) ? message.metadata.clarification.candidates : [],
+        } : undefined,
       })));
     } catch {
       /* keep current chat if history could not be loaded */
@@ -206,6 +238,7 @@ export function useChatController(backendOk: boolean) {
     composerRef,
     stopChat,
     onSend,
+    onClarificationSelect,
     handleTestCaseSelect,
     startNewChat,
     openChat,

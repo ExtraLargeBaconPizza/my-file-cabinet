@@ -140,7 +140,21 @@ export type ChatMessageMetadata = {
     abstained?: boolean;
     signals?: Record<string, any>;
   };
+  clarification?: {
+    question?: string;
+    candidates?: ClarificationCandidate[];
+  };
   refused?: boolean;
+};
+
+export type ClarificationCandidate = {
+  dataset_id: string;
+  label: string;
+  description?: string;
+  dataset_root?: string;
+  table_count?: number;
+  row_count?: number;
+  tables?: string[];
 };
 
 export type ChatSessionMessage = {

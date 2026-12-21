@@ -8,6 +8,101 @@ from pathlib import Path
 from typing import Any
 
 
+_GENERIC_DIR_NAMES = {
+    "docs", "doc", "documents", "document", "data", "dataset", "datasets", "files", "file",
+    "csv", "csvs", "xlsx", "excel", "spreadsheets", "sheets", "tables", "table", "exports",
+    "export", "downloads", "download", "uploads", "upload", "input", "inputs", "output", "outputs",
+    "new folder", "folder", "temp", "tmp", "misc", "shared", "public", "home", "desktop",
+}
+_GENERIC_COLLECTION_LABEL_TOKENS = {
+    "docs", "doc", "documents", "document", "data", "dataset", "datasets", "files", "file",
+    "csv", "csvs", "xlsx", "excel", "spreadsheets", "sheets", "tables", "table", "exports",
+    "export", "downloads", "download", "uploads", "upload", "input", "inputs", "output", "outputs",
+    "folder", "temp", "tmp", "misc", "shared", "public", "record", "records", "fhir", "sample",
+}
+
+
+def _is_generic_label(name: str) -> bool:
+    low = re.sub(r"[\s_-]+", " ", str(name or "").strip().lower())
+    if not low or low in _GENERIC_DIR_NAMES:
+        return True
+    if re.fullmatch(r"[\d\s_-]+", low):
+        return True
+    if low.startswith("new folder"):
+        return True
+    return False
+
+
+def collection_label_for_root(root: str | Path) -> str:
+    """Return a human-meaningful collection label even for generic folder names."""
+    try:
+        path = Path(str(root))
+    except Exception:
+        return str(root or "collection")
+    leaf = path.name or str(root)
+    if not _is_generic_label(leaf):
+        return leaf
+    parent = path.parent
+    for _ in range(4):
+        if not parent or parent == parent.parent:
+            break
+        name = parent.name or ""
+        if name and not _is_generic_label(name):
+            return name
+        parent = parent.parent
+    return leaf or "collection"
+
+
+def collection_label_tokens(label: str) -> set[str]:
+    tokens = set(re.findall(r"[a-z0-9]+", str(label or "").lower().replace("_", " ").replace("-", " ")))
+    return {tok for tok in tokens if len(tok) >= 3 and tok not in _GENERIC_COLLECTION_LABEL_TOKENS}
+
+
+def collection_schema_fingerprint(cards: list[dict[str, Any]]) -> str:
+    """Hash the normalized table/column structure of a collection."""
+    table_signatures: list[str] = []
+    for card in cards:
+        columns = [
+            str(c).strip().lower()
+            for c in (card.get("column_names") or [])
+            if str(c).strip()
+        ]
+        if not columns:
+            continue
+        sheet = re.sub(r"[^a-z0-9]+", "_", str(card.get("sheet_name") or "").strip().lower()).strip("_")
+        table_signatures.append(f"{sheet}:{','.join(sorted(set(columns)))}")
+    if not table_signatures:
+        return ""
+    payload = "\n".join(sorted(table_signatures))
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:20]
+
+
+def duplicate_collection_map(
+    groups: dict[str, list[dict[str, Any]]],
+) -> dict[str, tuple[str, str]]:
+    """Return dataset_id -> (duplicate_of_dataset_id, canonical_label)."""
+    by_fingerprint: dict[str, list[str]] = {}
+    fingerprints: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    for ds, cards in groups.items():
+        fp = collection_schema_fingerprint(cards)
+        if not fp:
+            continue
+        fingerprints[ds] = fp
+        label = str(next((c.get("dataset_label") for c in cards if c.get("dataset_label")), "") or ds)
+        labels[ds] = label
+        by_fingerprint.setdefault(fp, []).append(ds)
+    duplicates: dict[str, tuple[str, str]] = {}
+    for fp, datasets in by_fingerprint.items():
+        if len(datasets) < 2:
+            continue
+        ordered = sorted(datasets, key=lambda ds: (labels.get(ds, ds).lower(), ds))
+        canonical = ordered[0]
+        for ds in ordered[1:]:
+            duplicates[ds] = (canonical, labels.get(canonical, canonical))
+    return duplicates
+
+
 GENERIC_RELATION_BASES = {
     "id", "name", "date", "time", "value", "code", "description", "desc", "type",
     "status", "address", "city", "state", "zip", "country", "created", "updated",
