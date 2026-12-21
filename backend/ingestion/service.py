@@ -11,7 +11,14 @@ from typing import Any
 
 import pandas as pd
 
-from backend.storage.duckdb_store import open_duckdb
+from backend.storage.duckdb_store import ensure_duckdb_schema, open_duckdb
+from backend.storage.tabular_catalog import (
+    dataset_id_for_root,
+    dataset_root_for_file,
+    decode_table_columns,
+    infer_relationships,
+    make_table_name,
+)
 from backend.storage.sqlite_store import (
     _utc_now,
     delete_entity_links_for_file,
@@ -103,21 +110,40 @@ def _folder_tag_for(path: str, watched_roots: list[str]) -> str:
     return Path(best).name if best else ""
 
 
-def _table_name(file_id: int, sheet_name: str) -> str:
-    import re
-    safe = re.sub(r"[^a-zA-Z0-9_]+", "_", sheet_name).strip("_").lower() or "sheet"
-    return f"tbl_{file_id}_{safe[:40]}"
+def _table_name(file_id: int, sheet_name: str, ordinal: int = 0) -> str:
+    return make_table_name(file_id, sheet_name, ordinal)
 
 
 def _purge_file_duckdb_rows(conn, file_id: int) -> None:
+    old_rows = []
+    try:
+        old_rows = conn.execute(
+            "SELECT table_name, sheet_name FROM tabular_files WHERE file_id = ?",
+            (file_id,),
+        ).fetchall()
+    except Exception:
+        old_rows = []
+    old_names: set[str] = set()
+    for stored_name, sheet_name in old_rows:
+        if stored_name:
+            old_names.add(str(stored_name))
+        elif sheet_name is not None:
+            old_names.add(make_table_name(file_id, str(sheet_name), 0))
     rows = conn.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?",
         (f"tbl_{file_id}_%",),
     ).fetchall()
     for (tname,) in rows:
+        old_names.add(str(tname))
         safe = str(tname).replace('"', '""')
         conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
     existing = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
+    if "tabular_relationships" in existing and old_names:
+        for tname in old_names:
+            conn.execute(
+                "DELETE FROM tabular_relationships WHERE lower(from_table) = lower(?) OR lower(to_table) = lower(?)",
+                (tname, tname),
+            )
     if "tabular_rows" in existing:
         conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (file_id,))
     if "tabular_files" in existing:
@@ -188,59 +214,240 @@ def _cleanup_file_tables(conn, file_id: int) -> None:
         pass
 
 
-def _store_tabular_in_duckdb(*, duckdb_path: Path | None, file_id: int, file_path: str, tables: list[dict[str, Any]]) -> None:
+def _table_column_metadata(table: dict[str, Any], actual_types: dict[str, str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    cols = list(table.get("columns") or [])
+    original_columns = table.get("original_columns") or {c: c for c in cols}
+    profiles_in = table.get("profiles") or {}
+    columns_meta: dict[str, Any] = {}
+    profiles_out: dict[str, Any] = {}
+    for c in cols:
+        col_type = (actual_types or {}).get(c) or _duckdb_column_type(table, c)
+        columns_meta[c] = {
+            "name": c,
+            "header": str(original_columns.get(c, c)),
+            "type": col_type,
+        }
+        prof = dict(profiles_in.get(c) or {}) if isinstance(profiles_in.get(c), dict) else {}
+        prof["type"] = col_type
+        profiles_out[c] = prof
+    return columns_meta, profiles_out
+
+
+def _store_tabular_in_duckdb(
+    *,
+    duckdb_path: Path | None,
+    file_id: int,
+    file_path: str,
+    tables: list[dict[str, Any]],
+    dataset_id: str | None = None,
+    dataset_root: str | None = None,
+    folder_id: int | None = None,
+    content_hash: str = "",
+    extractor_version: str = "",
+) -> None:
     if not tables:
         return
+    from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file
+
+    effective_root = str(dataset_root or dataset_root_for_file(file_path))
+    effective_dataset_id = str(dataset_id or dataset_id_for_root(effective_root))
     with open_duckdb(duckdb_path) as conn:
+        ensure_duckdb_schema(conn)
+        old_rows = conn.execute(
+            "SELECT sheet_name, table_name FROM tabular_files WHERE file_id = ?",
+            (file_id,),
+        ).fetchall()
+        old_names: set[str] = set()
+        for sheet_name, stored_name in old_rows:
+            if sheet_name is None and stored_name is None:
+                continue
+            old_names.add(str(stored_name or make_table_name(file_id, str(sheet_name or ""), 0)))
+        for (tname,) in conn.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?",
+            (f"tbl_{file_id}_%",),
+        ).fetchall():
+            old_names.add(str(tname))
+
+        staged: list[dict[str, Any]] = []
         try:
-            try:
-                conn.execute("ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS column_headers_json TEXT")
-            except Exception:
-                pass
-            for table in tables:
-                tname = _table_name(file_id, table["sheet_name"])
-                rows = table.get("rows", [])
-                cols = table.get("columns", [])
+            # Build replacement tables under staging names first. If typed insertion
+            # fails, retry as VARCHAR without disturbing existing live tables.
+            for idx, table in enumerate(tables):
+                final_name = make_table_name(file_id, table["sheet_name"], idx)
+                stage_name = f"__mfc_stage_{file_id}_{idx}"
+                rows = list(table.get("rows", []) or [])
+                cols = list(table.get("columns", []) or [])
+                actual_types: dict[str, str] = {}
+                conn.execute(f'DROP TABLE IF EXISTS "{stage_name}"')
                 if cols:
                     typed_defs = ", ".join(f'"{c}" {_duckdb_column_type(table, c)}' for c in cols)
                     try:
-                        conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({typed_defs})')
+                        conn.execute(f'CREATE TABLE "{stage_name}" ({typed_defs})')
                         if rows:
                             frame = pd.DataFrame(
                                 [{c: _duckdb_bind_value(row.get(c)) for c in cols} for row in rows],
                                 columns=cols,
                             ).astype(object)
-                            _insert_registered_frame(conn, tname, frame)
+                            _insert_registered_frame(conn, stage_name, frame)
+                        actual_types = {c: _duckdb_column_type(table, c) for c in cols}
                     except Exception:
-                        # Preserve ingestion even when a column contains mixed or
-                        # malformed values: fall back to the legacy all-VARCHAR table.
-                        conn.execute(f'DROP TABLE IF EXISTS "{tname}"')
+                        conn.execute(f'DROP TABLE IF EXISTS "{stage_name}"')
                         col_defs = ", ".join(f'"{c}" VARCHAR' for c in cols)
-                        conn.execute(f'CREATE OR REPLACE TABLE "{tname}" ({col_defs})')
+                        conn.execute(f'CREATE TABLE "{stage_name}" ({col_defs})')
                         if rows:
                             bind_rows = [
                                 [None if (value := _duckdb_bind_value(row.get(c))) is None else str(value) for c in cols]
                                 for row in rows
                             ]
                             frame = pd.DataFrame(bind_rows, columns=cols).astype(object)
-                            _insert_registered_frame(conn, tname, frame)
+                            _insert_registered_frame(conn, stage_name, frame)
+                        actual_types = {c: "VARCHAR" for c in cols}
                 else:
-                    conn.execute(f'CREATE OR REPLACE TABLE "{tname}" (value VARCHAR)')
-                original_columns = table.get("original_columns") or {c: c for c in cols}
-                conn.execute("DELETE FROM tabular_files WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-                conn.execute(
-                    "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
-                    (file_id, file_path, table["sheet_name"], int(table.get("row_count", len(rows))), json_dumps(original_columns)),
-                )
-                conn.execute("DELETE FROM tabular_rows WHERE file_id=? AND sheet_name=?", (file_id, table["sheet_name"]))
-                if rows:
-                    row_frame = pd.DataFrame(
-                        [(file_id, table["sheet_name"], i, json_dumps(row)) for i, row in enumerate(rows)],
-                        columns=["file_id", "sheet_name", "row_index", "row_json"],
+                    conn.execute(f'CREATE TABLE "{stage_name}" (value VARCHAR)')
+                columns_meta, profiles_out = _table_column_metadata(table, actual_types)
+                staged.append({
+                    "stage_name": stage_name,
+                    "final_name": final_name,
+                    "table": table,
+                    "rows": rows,
+                    "cols": cols,
+                    "columns_meta": columns_meta,
+                    "profiles_out": profiles_out,
+                })
+
+            existing_descriptors: list[dict[str, Any]] = []
+            existing_table_names: set[str] = set()
+            try:
+                existing_rows = conn.execute(
+                    """
+                    SELECT table_name, sheet_name, row_count, columns_json, profiles_json
+                    FROM tabular_files
+                    WHERE dataset_id = ? AND file_id <> ?
+                    """,
+                    (effective_dataset_id, file_id),
+                ).fetchall()
+            except Exception:
+                existing_rows = []
+            for tname, sheet, row_count, columns_json, profiles_json in existing_rows:
+                if not tname:
+                    continue
+                existing_table_names.add(str(tname).lower())
+                columns = decode_table_columns({
+                    "columns_json": columns_json,
+                    "profiles_json": profiles_json,
+                })
+                existing_descriptors.append({
+                    "table_name": str(tname),
+                    "sheet_name": str(sheet or ""),
+                    "row_count": int(row_count or 0),
+                    "columns": columns,
+                })
+            new_descriptors: list[dict[str, Any]] = []
+            for item in staged:
+                table = item["table"]
+                columns_for_rel: dict[str, Any] = {}
+                for c, meta in item["columns_meta"].items():
+                    prof = item["profiles_out"].get(c) or {}
+                    columns_for_rel[c] = {**meta, **prof}
+                new_descriptors.append({
+                    "table_name": item["final_name"],
+                    "sheet_name": str(table["sheet_name"]),
+                    "row_count": int(table.get("row_count", len(item["rows"]))),
+                    "columns": columns_for_rel,
+                })
+            relationships = infer_relationships(
+                dataset_id=effective_dataset_id,
+                descriptors=existing_descriptors + new_descriptors,
+                existing_table_names=existing_table_names,
+            )
+            new_names = {item["final_name"] for item in staged}
+
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                all_removed_names = old_names | new_names
+                for tname in old_names:
+                    safe = str(tname).replace('"', '""')
+                    conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
+                for item in staged:
+                    final_safe = item["final_name"].replace('"', '""')
+                    conn.execute(f'DROP TABLE IF EXISTS "{final_safe}"')
+                    stage_safe = item["stage_name"].replace('"', '""')
+                    conn.execute(f'ALTER TABLE "{stage_safe}" RENAME TO "{final_safe}"')
+
+                conn.execute("DELETE FROM tabular_files WHERE file_id = ?", (file_id,))
+                conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (file_id,))
+                for tname in all_removed_names:
+                    conn.execute(
+                        "DELETE FROM tabular_relationships WHERE lower(from_table)=lower(?) OR lower(to_table)=lower(?)",
+                        (tname, tname),
                     )
-                    _insert_registered_frame(conn, "tabular_rows", row_frame)
+                for item in staged:
+                    table = item["table"]
+                    rows = item["rows"]
+                    cols = item["cols"]
+                    sheet_name = str(table["sheet_name"])
+                    original_columns = table.get("original_columns") or {c: c for c in cols}
+                    conn.execute(
+                        """
+                        INSERT INTO tabular_files(
+                            file_id, file_path, sheet_name, row_count, column_headers_json,
+                            table_name, dataset_id, dataset_root, folder_id, content_hash,
+                            extractor_version, columns_json, profiles_json, catalog_version
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            int(file_id),
+                            file_path,
+                            sheet_name,
+                            int(table.get("row_count", len(rows))),
+                            json_dumps(original_columns),
+                            item["final_name"],
+                            effective_dataset_id,
+                            effective_root,
+                            int(folder_id) if folder_id is not None else None,
+                            str(content_hash or ""),
+                            str(extractor_version or ""),
+                            json_dumps(item["columns_meta"]),
+                            json_dumps(item["profiles_out"]),
+                            1,
+                        ),
+                    )
+                    if rows:
+                        row_frame = pd.DataFrame(
+                            [(int(file_id), sheet_name, i, json_dumps(row)) for i, row in enumerate(rows)],
+                            columns=["file_id", "sheet_name", "row_index", "row_json"],
+                        )
+                        _insert_registered_frame(conn, "tabular_rows", row_frame)
+                for edge in relationships:
+                    conn.execute(
+                        """
+                        INSERT INTO tabular_relationships(
+                            dataset_id, from_table, from_column, to_table, to_column, confidence, reason
+                        ) VALUES (?,?,?,?,?,?,?)
+                        """,
+                        (
+                            edge["dataset_id"],
+                            edge["from_table"],
+                            edge["from_column"],
+                            edge["to_table"],
+                            edge["to_column"],
+                            float(edge.get("confidence") or 0.0),
+                            str(edge.get("reason") or ""),
+                        ),
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
         except Exception:
-            _cleanup_file_tables(conn, file_id)
+            for item in staged:
+                try:
+                    conn.execute(f'DROP TABLE IF EXISTS "{item["stage_name"]}"')
+                except Exception:
+                    pass
             raise
 
 
@@ -308,6 +515,8 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
     file_type = _file_type_from_path(p.name)
     watched_roots = watched_roots or []
     folder_tag = _folder_tag_for(path_str, watched_roots)
+    dataset_root = dataset_root_for_file(path_str)
+    dataset_id = dataset_id_for_root(dataset_root)
     mtime_epoch = float(stat.st_mtime) if mtime_epoch is None else float(mtime_epoch)
     file_size_bytes = int(stat.st_size) if file_size_bytes is None else int(file_size_bytes)
     modified_at = datetime.fromtimestamp(mtime_epoch, tz=timezone.utc).isoformat()
@@ -350,7 +559,6 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             else:
                 delete_chunks_for_file(file_id, lancedb_dir)
             delete_entity_links_for_file(conn, file_id, commit=True)
-            _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
         resolved_captioner = vlm_captioner if vlm_captioner is not None else get_default_vlm_captioner()
         ocr_ver = ocr_module.ocr_version()
@@ -391,9 +599,21 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
 
         if tables:
             try:
-                _store_tabular_in_duckdb(duckdb_path=duckdb_path, file_id=file_id, file_path=path_str, tables=tables)
+                _store_tabular_in_duckdb(
+                    duckdb_path=duckdb_path,
+                    file_id=file_id,
+                    file_path=path_str,
+                    tables=tables,
+                    dataset_id=dataset_id,
+                    dataset_root=dataset_root,
+                    folder_id=folder_id,
+                    content_hash=file_hash,
+                    extractor_version=EXTRACTOR_VERSION,
+                )
             except Exception as e:
                 warnings.append(f"Table data could not be stored and was skipped: {e}")
+        elif existing is not None:
+            _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
         # chunk/index into LanceDB and entities into SQLite
         drafts, entities = chunk_parse_blocks(

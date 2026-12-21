@@ -24,12 +24,43 @@ def _sse(event: str, data: dict[str, Any]) -> str:
 
 
 def _table_name_for(file_id: Any, sheet_name: Any) -> str:
-    return f"tbl_{int(file_id)}_{re.sub(r'[^a-zA-Z0-9_]+', '_', str(sheet_name)).strip('_').lower()[:40]}"
+    from backend.storage.tabular_catalog import legacy_table_name
+
+    return legacy_table_name(file_id, sheet_name)
+
+
+def _profile_summary(profile: dict[str, Any]) -> str:
+    if not isinstance(profile, dict) or not profile:
+        return ""
+    parts: list[str] = []
+    distinct = profile.get("distinct_count")
+    if distinct is not None:
+        parts.append(f"distinct={int(distinct)}")
+    nulls = profile.get("null_count")
+    if nulls:
+        parts.append(f"nulls={int(nulls)}")
+    top_values = profile.get("top_values")
+    if isinstance(top_values, list) and top_values:
+        rendered = []
+        for item in top_values[:6]:
+            if isinstance(item, dict):
+                rendered.append(f"{str(item.get('value'))[:40]}({item.get('count')})")
+            else:
+                rendered.append(str(item)[:40])
+        parts.append("values=[" + ", ".join(rendered) + "]")
+    else:
+        samples = profile.get("sample_values")
+        if isinstance(samples, list) and samples:
+            parts.append("sample=[" + ", ".join(str(v)[:40] for v in samples[:3]) + "]")
+    if profile.get("min") is not None and profile.get("max") is not None:
+        parts.append(f"range=[{str(profile.get('min'))[:30]}..{str(profile.get('max'))[:30]}]")
+    return ("; " + "; ".join(parts)) if parts else ""
 
 
 def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True) -> list[dict[str, Any]]:
-    """Return schema metadata for all indexed DuckDB tables."""
+    """Return schema, provenance, and profile metadata for indexed DuckDB tables."""
     from backend.storage.duckdb_store import open_duckdb
+    from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file, legacy_table_name
 
     cards: list[dict[str, Any]] = []
     try:
@@ -37,7 +68,9 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
             try:
                 rows = conn.execute(
                     """
-                    SELECT file_id, file_path, sheet_name, row_count, column_headers_json
+                    SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
+                           table_name, dataset_id, dataset_root, folder_id,
+                           content_hash, columns_json, profiles_json
                     FROM tabular_files
                     ORDER BY file_path, sheet_name
                     LIMIT ?
@@ -45,37 +78,102 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     (max(1, int(limit)),),
                 ).fetchall()
             except Exception:
-                legacy_rows = conn.execute(
+                try:
+                    legacy_rows = conn.execute(
+                        """
+                        SELECT file_id, file_path, sheet_name, row_count, column_headers_json
+                        FROM tabular_files
+                        ORDER BY file_path, sheet_name
+                        LIMIT ?
+                        """,
+                        (max(1, int(limit)),),
+                    ).fetchall()
+                except Exception:
+                    legacy_rows = conn.execute(
+                        """
+                        SELECT file_id, file_path, sheet_name, row_count
+                        FROM tabular_files
+                        ORDER BY file_path, sheet_name
+                        LIMIT ?
+                        """,
+                        (max(1, int(limit)),),
+                    ).fetchall()
+                rows = [tuple(r) + (None, None, None, None, None, None, None) for r in legacy_rows]
+            all_relationships: list[dict[str, Any]] = []
+            try:
+                rel_rows = conn.execute(
                     """
-                    SELECT file_id, file_path, sheet_name, row_count
-                    FROM tabular_files
-                    ORDER BY file_path, sheet_name
-                    LIMIT ?
-                    """,
-                    (max(1, int(limit)),),
+                    SELECT dataset_id, from_table, from_column, to_table, to_column, confidence, reason
+                    FROM tabular_relationships
+                    """
                 ).fetchall()
-                rows = [tuple(r) + (None,) for r in legacy_rows]
-            for file_id, file_path, sheet_name, row_count, headers_json in rows:
+                for row in rel_rows:
+                    all_relationships.append({
+                        "dataset_id": row[0],
+                        "from_table": row[1],
+                        "from_column": row[2],
+                        "to_table": row[3],
+                        "to_column": row[4],
+                        "confidence": float(row[5] or 0.0),
+                        "reason": str(row[6] or ""),
+                    })
+            except Exception:
+                all_relationships = []
+            for (file_id, file_path, sheet_name, row_count, headers_json,
+                 stored_table_name, stored_dataset_id, stored_dataset_root, folder_id,
+                 content_hash, columns_json, profiles_json) in rows:
                 if file_id is None:
                     continue
-                table_name = _table_name_for(file_id, sheet_name)
+                table_name = str(stored_table_name or legacy_table_name(file_id, sheet_name))
+                dataset_root = str(stored_dataset_root or dataset_root_for_file(str(file_path or "")))
+                dataset_id = str(stored_dataset_id or dataset_id_for_root(dataset_root))
                 try:
                     header_map = json.loads(headers_json or "{}") or {}
                 except Exception:
                     header_map = {}
+                try:
+                    profiles = json.loads(profiles_json or "{}") or {}
+                except Exception:
+                    profiles = {}
+                if not isinstance(profiles, dict):
+                    profiles = {}
+                try:
+                    stored_columns = json.loads(columns_json or "{}") or {}
+                except Exception:
+                    stored_columns = {}
+                if isinstance(stored_columns, list):
+                    stored_column_types = {
+                        str(item.get("name")): str(item.get("type"))
+                        for item in stored_columns
+                        if isinstance(item, dict) and item.get("name")
+                    }
+                elif isinstance(stored_columns, dict):
+                    stored_column_types = {
+                        str(name): str(meta.get("type"))
+                        for name, meta in stored_columns.items()
+                        if isinstance(meta, dict) and meta.get("type")
+                    }
+                else:
+                    stored_column_types = {}
                 display_cols: list[str] = []
                 column_names: list[str] = []
                 column_headers: list[str] = []
+                column_types: dict[str, str] = {}
                 try:
                     safe_table = table_name.replace('"', '""')
                     col_rows = conn.execute(f'PRAGMA table_info("{safe_table}")').fetchall()
                     for col in col_rows[:200]:
                         name = str(col[1])
+                        col_type = str(col[2] or stored_column_types.get(name) or "VARCHAR").upper()
                         column_names.append(name)
+                        column_types[name] = col_type
                         original = header_map.get(name) if isinstance(header_map, dict) else None
                         if original is not None and str(original).strip():
                             column_headers.append(str(original))
-                        display_cols.append(f"{original} [{name}]" if original and str(original) != name else name)
+                        label = f"{original} [{name}]" if original and str(original) != name else name
+                        display_cols.append(
+                            f"{label} ({col_type}){_profile_summary(profiles.get(name) or {})}"
+                        )
                 except Exception:
                     pass
                 sample_lines: list[str] = []
@@ -89,8 +187,15 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                             sample_lines.append(json.dumps(record, ensure_ascii=False, default=str)[:500])
                     except Exception:
                         sample_lines = []
+                dataset_label = Path(dataset_root).name or dataset_root
+                table_relationships = [
+                    rel for rel in all_relationships
+                    if str(rel.get("from_table") or "").lower() == table_name.lower()
+                    or str(rel.get("to_table") or "").lower() == table_name.lower()
+                ]
                 text = (
                     f"Source file: {file_path}\n"
+                    f"Dataset: {dataset_label} ({dataset_root})\n"
                     f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
                 )
                 if display_cols:
@@ -104,8 +209,16 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     "text": text,
                     "table_name": table_name,
                     "sheet_name": str(sheet_name),
+                    "dataset_id": dataset_id,
+                    "dataset_root": dataset_root,
+                    "dataset_label": dataset_label,
+                    "folder_id": folder_id,
                     "column_names": column_names,
                     "column_headers": column_headers,
+                    "column_types": column_types,
+                    "profiles": profiles,
+                    "relationships": table_relationships,
+                    "sample_rows": sample_lines,
                 })
     except Exception:
         pass
@@ -190,7 +303,7 @@ _TABULAR_KEYWORDS = ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workb
 _TABULAR_QUESTION_CUE_RE = re.compile(
     r"\b(total|sum|average|avg|mean|count|how many|number of|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
     r"highest|lowest|largest|smallest|percent(?:age)?|ratio|proportion|rate|increase|decrease|change|"
-    r"difference|rank|order|sort|compare|most recent|latest|earliest|first|last|aggregate|combined|"
+    r"difference|rank|order|sort|compare|most recent|latest|earliest|aggregate|combined|"
     r"summ?(?:ed|ing)?|median|mode|stddev|variance|trend|breakdown|distribution)\b",
     re.IGNORECASE,
 )

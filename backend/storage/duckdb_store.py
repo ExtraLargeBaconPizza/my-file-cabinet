@@ -29,31 +29,66 @@ def open_duckdb(db_path: Path | None = None, *, read_only: bool = False) -> Iter
             conn.close()
 
 
-def init_duckdb(db_path: Path = DUCKDB_PATH) -> None:
-    with open_duckdb(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tabular_files (
-                file_id BIGINT,
-                file_path TEXT,
-                sheet_name TEXT,
-                row_count BIGINT,
-                column_headers_json TEXT,
-                ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
+def ensure_duckdb_schema(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tabular_files (
+            file_id BIGINT,
+            file_path TEXT,
+            sheet_name TEXT,
+            row_count BIGINT,
+            column_headers_json TEXT,
+            ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
+        """
+    )
+    for col, ddl in [
+        ("column_headers_json", "column_headers_json TEXT"),
+        ("table_name", "table_name TEXT"),
+        ("dataset_id", "dataset_id TEXT"),
+        ("dataset_root", "dataset_root TEXT"),
+        ("folder_id", "folder_id BIGINT"),
+        ("content_hash", "content_hash TEXT"),
+        ("extractor_version", "extractor_version TEXT"),
+        ("columns_json", "columns_json TEXT"),
+        ("profiles_json", "profiles_json TEXT"),
+        ("catalog_version", "catalog_version INTEGER DEFAULT 0"),
+    ]:
         try:
-            conn.execute("ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS column_headers_json TEXT")
+            conn.execute(f"ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS {ddl}")
         except Exception:
             pass
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tabular_rows (
-                file_id BIGINT,
-                sheet_name TEXT,
-                row_index BIGINT,
-                row_json JSON
-            )
-            """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tabular_rows (
+            file_id BIGINT,
+            sheet_name TEXT,
+            row_index BIGINT,
+            row_json JSON
         )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tabular_relationships (
+            dataset_id TEXT,
+            from_table TEXT,
+            from_column TEXT,
+            to_table TEXT,
+            to_column TEXT,
+            confidence DOUBLE,
+            reason TEXT
+        )
+        """
+    )
+    try:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tabular_relationships_dataset ON tabular_relationships(dataset_id)"
+        )
+    except Exception:
+        pass
+
+
+def init_duckdb(db_path: Path = DUCKDB_PATH) -> None:
+    with open_duckdb(db_path) as conn:
+        ensure_duckdb_schema(conn)

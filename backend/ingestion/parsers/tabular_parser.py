@@ -161,15 +161,49 @@ class TabularParser(BaseParser):
                 dt_range = infer_datetime_range(series)
                 if dt_range is not None:
                     ranges[c] = dt_range
+        profiles: dict[str, dict[str, Any]] = {}
+        total_rows = int(len(out))
+        for c in out.columns:
+            values = out[c].dropna()
+            null_count = max(0, total_rows - int(len(values)))
+            profile: dict[str, Any] = {
+                "type": duckdb_types.get(c, "VARCHAR"),
+                "null_count": null_count,
+                "null_ratio": round(null_count / total_rows, 4) if total_rows else 0.0,
+            }
+            if values.empty:
+                profile.update({"distinct_count": 0, "sample_values": []})
+            else:
+                distinct_source = values if len(values) <= 200000 else values.sample(50000, random_state=0)
+                try:
+                    distinct_count = int(distinct_source.nunique(dropna=True))
+                except Exception:
+                    distinct_count = 0
+                profile["distinct_count"] = distinct_count
+                profile["sample_values"] = [str(v)[:120] for v in values.head(5).tolist()]
+                if distinct_count and distinct_count <= 25:
+                    try:
+                        counts = values.value_counts(dropna=True).head(20)
+                        profile["top_values"] = [
+                            {"value": str(idx)[:120], "count": int(cnt)}
+                            for idx, cnt in counts.items()
+                        ]
+                    except Exception:
+                        pass
+            if c in ranges:
+                profile["min"] = ranges[c].get("min")
+                profile["max"] = ranges[c].get("max")
+            profiles[c] = profile
         return {
             "sheet_name": sheet_name,
             "columns": safe_cols,
             "original_columns": original_columns,
             "column_types": col_types,
             "duckdb_types": duckdb_types,
-            "row_count": int(len(out)),
+            "row_count": total_rows,
             "sample_rows": sample_rows,
             "ranges": ranges,
+            "profiles": profiles,
             "rows": out.to_dict(orient="records"),
         }
 

@@ -57,6 +57,11 @@ def _purge_duckdb_tables(duckdb_path: Path | None, file_ids: list[int]) -> list[
                         safe = tname.replace('"', '""')
                         conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
                         dropped.append(tname)
+                        if "tabular_relationships" in existing_set:
+                            conn.execute(
+                                "DELETE FROM tabular_relationships WHERE lower(from_table)=lower(?) OR lower(to_table)=lower(?)",
+                                (tname, tname),
+                            )
                 if "tabular_rows" in existing_set:
                     for fid in ids:
                         conn.execute("DELETE FROM tabular_rows WHERE file_id = ?", (fid,))

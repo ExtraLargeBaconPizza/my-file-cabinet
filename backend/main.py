@@ -16,6 +16,7 @@ from backend.hardware.watchdog import get_spillover_watchdog
 from backend.ingestion.manager import get_ingestion_manager
 from backend.inference.manager import get_inference_manager
 from backend.storage.duckdb_store import init_duckdb
+from backend.storage.tabular_catalog import reconcile_tabular_catalog
 from backend.storage.lancedb_store import ensure_chunks_table_healthy, init_lancedb, open_chunks_table, recreate_chunks_table
 from backend.storage.sqlite_store import get_connection, get_setting, init_sqlite, reset_inventory_for_reindex, set_setting
 
@@ -59,6 +60,10 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     init_duckdb()
+    try:
+        reconcile_tabular_catalog()
+    except Exception:
+        pass
     if FORCE_ONBOARDING_ON_LAUNCH:
         conn = get_connection()
         try:
