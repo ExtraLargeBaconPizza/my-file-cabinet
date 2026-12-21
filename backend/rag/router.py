@@ -114,9 +114,19 @@ def _looks_like_bridge_question(query: str) -> bool:
     return any(pattern.search(query or "") for pattern in _BRIDGE_PATTERNS)
 
 
-_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many|top\s+\d+|group by|max|min|trend|monthly|quarterly)\b")
-_TABULAR_TERM_RE = re.compile(r"\b(sheet|spreadsheet|xlsx|csv|jsonl|record|records|dataset|ledger|invoice|table|rows?|columns?|entries)\b")
-_BY_PER_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|count|how many)\b.*\b(by|per)\b")
+_AGGREGATE_RE = re.compile(
+    r"\b(total|sum|average|avg|mean|counts?|how many|top\s+\d+|group by|max(?:imum)?|min(?:imum)?|trend|monthly|quarterly|"
+    r"most\s+(?:common|frequent(?:ly)?)|highest|lowest|largest|smallest|percent(?:age)?|ratio|proportion|distribution|"
+    r"breakdown|year-over-year|most\s+recent|latest|earliest|change|increase|decrease|compare|comparison|difference)\b",
+    re.IGNORECASE,
+)
+_TABULAR_TERM_RE = re.compile(
+    r"\b(sheet|spreadsheet|xlsx|csv|jsonl|record|records|dataset|ledger|invoice|table|rows?|columns?|entries|"
+    r"patients?|encounters?|conditions?|medications?|prescriptions?|observations?|procedures?|allergies|careplans?|"
+    r"immunizations?|diagnos(?:is|es)|labs?|vitals?|visits?)\b",
+    re.IGNORECASE,
+)
+_BY_PER_AGGREGATE_RE = re.compile(r"\b(total|sum|average|avg|mean|count|how many)\b.*\b(by|per)\b")
 
 
 def _heuristic_route(query: str) -> RouteDecision | None:

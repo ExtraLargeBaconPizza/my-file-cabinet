@@ -293,6 +293,94 @@ def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_tabl
     assert events[-1][1]["ok"] is True
 
 
+def test_rag_service_tabular_stream_joins_multiple_clinic_tables(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService, select_tabular_schema_cards
+    from backend.storage.duckdb_store import init_duckdb
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute('CREATE TABLE "tbl_1_patients" ("id" VARCHAR, "first" VARCHAR, "last" VARCHAR)')
+        conn.execute('CREATE TABLE "tbl_2_encounters" ("id" VARCHAR, "patient" VARCHAR, "encounterclass" VARCHAR)')
+        conn.execute('CREATE TABLE "tbl_3_conditions" ("patient" VARCHAR, "encounter" VARCHAR, "description" VARCHAR)')
+        conn.execute('CREATE TABLE "tbl_4_medications" ("patient" VARCHAR, "encounter" VARCHAR, "description" VARCHAR)')
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES "
+            "(1, 'C:/clinic/patients.csv', 'patients', 2, '{}'), "
+            "(2, 'C:/clinic/encounters.csv', 'encounters', 2, '{}'), "
+            "(3, 'C:/clinic/conditions.csv', 'conditions', 2, '{}'), "
+            "(4, 'C:/clinic/medications.csv', 'medications', 2, '{}')"
+        )
+        conn.execute("INSERT INTO tbl_1_patients VALUES ('p1', 'Jane', 'Doe'), ('p2', 'John', 'Smith')")
+        conn.execute("INSERT INTO tbl_2_encounters VALUES ('e1', 'p1', 'ambulatory'), ('e2', 'p2', 'emergency')")
+        conn.execute(
+            "INSERT INTO tbl_3_conditions VALUES "
+            "('p1', 'e1', 'Essential hypertension (disorder)'), ('p2', 'e2', 'Essential hypertension (disorder)')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_4_medications VALUES "
+            "('p1', 'e1', 'lisinopril 10 MG Oral Tablet'), ('p2', 'e2', 'lisinopril 10 MG Oral Tablet')"
+        )
+    finally:
+        conn.close()
+
+    cards = select_tabular_schema_cards(
+        "What are the most common medications prescribed to patients diagnosed with Essential hypertension?",
+        duckdb_path=duck_path,
+    )
+    assert {"patients", "encounters", "conditions", "medications"}.issubset({c["sheet_name"] for c in cards})
+
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [])
+    sql = (
+        "SELECT m.description, COUNT(*) AS n "
+        "FROM tbl_4_medications m JOIN tbl_3_conditions c ON c.patient = m.patient "
+        "WHERE c.description = 'Essential hypertension (disorder)' "
+        "GROUP BY m.description ORDER BY n DESC"
+    )
+    svc = RAGService(
+        llm=FakeSQLChatLLM(sql),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+    )
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "What are the most common medications prescribed to patients diagnosed with Essential hypertension?",
+                get_domain_preset("healthcare"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = [_parse_sse_event(ev) for ev in asyncio.run(run())]
+    sql_result = next(data for name, data in events if name == "sql_result")
+    assert sql_result["rows"] == [{"description": "lisinopril 10 MG Oral Tablet", "n": 2}]
+    citations = next(data for name, data in events if name == "citations")["citations"]
+    cited_names = {Path(c["file_path"]).name for c in citations}
+    assert {"medications.csv", "conditions.csv"}.issubset(cited_names)
+    assert events[-1][0] == "done"
+    assert events[-1][1]["ok"] is True
+
+
 def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_match(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
     from backend.rag.prompts import get_domain_preset

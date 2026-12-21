@@ -404,6 +404,54 @@ def _pick_relevant_schema_cards(query: str, schema_cards: list[dict[str, Any]]) 
     return []
 
 
+def select_tabular_schema_cards(
+    query: str,
+    *,
+    schema_cards: list[dict[str, Any]] | None = None,
+    duckdb_path=None,
+    limit: int = 24,
+) -> list[dict[str, Any]]:
+    cards = list_indexed_table_cards(
+        duckdb_path=duckdb_path,
+        limit=max(int(limit), 200),
+        include_samples=True,
+    )
+    if not cards:
+        cards = list(schema_cards or [])
+    if not cards:
+        return []
+    query_tokens = _query_tokens(query)
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for idx, card in enumerate(cards):
+        identity = " ".join(
+            [
+                Path(str(card.get("file_path") or "")).stem,
+                str(card.get("sheet_name") or ""),
+                str(card.get("table_name") or ""),
+            ]
+        )
+        id_tokens = _query_tokens(identity)
+        columns = [str(x) for x in (card.get("column_names") or [])] + [
+            str(x) for x in (card.get("column_headers") or [])
+        ]
+        col_tokens = _query_tokens(" ".join(columns))
+        score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
+        scored.append((score, idx, card))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    if len(scored) <= max(1, int(limit)):
+        return [card for _, _, card in scored]
+    selected = [card for score, _, card in scored if score > 0][: max(1, int(limit))]
+    seen = {id(card) for card in selected}
+    for _, _, card in scored:
+        if len(selected) >= max(1, int(limit)):
+            break
+        if id(card) in seen:
+            continue
+        selected.append(card)
+        seen.add(id(card))
+    return selected
+
+
 _DOC_QUOTE_EXT_RE = re.compile(r"\.(?:pdf|docx?|txt|csv|tsv|xlsx?|jsonl?|ndjson|geojson|eml|md)\b", re.IGNORECASE)
 
 
@@ -1194,15 +1242,15 @@ class RAGService:
 
     async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
-        schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=8)
+        schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=24)
+        schema_cards = select_tabular_schema_cards(
+            message,
+            schema_cards=schema_cards,
+            duckdb_path=self.duckdb_path,
+            limit=24,
+        )
         if not schema_cards:
             yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
-                yield ev
-            return
-        schema_cards = _pick_relevant_schema_cards(message, schema_cards)
-        if not schema_cards:
-            yield _sse("status", {"message": "No relevant tabular schemas matched; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
@@ -1211,7 +1259,9 @@ class RAGService:
         sys = (
             "You are a SQL generator for DuckDB. Return ONLY one read-only SELECT/WITH query with no explanation or markdown. "
             "Never modify data. Prefer exact aggregates and include grouping columns when asked. "
+            "You may join multiple provided tables when a question spans them. Use explicit JOIN ... ON clauses and match shared identifier columns such as patient IDs, encounter IDs, provider IDs, organization IDs, and payer IDs. Qualify columns with table aliases when joining. "
             "Use the exact DuckDB table identifier shown after 'DuckDB table:' and only columns listed for that table. "
+            "Dates and timestamps are stored as ISO text values; compare with ISO date strings or cast when needed. "
             "Use the sample rows to match value formats. When a question gives a compound value (for example an address or identifier) that is stored across separate columns, compare each component with its own column instead of assigning the whole string to one column. "
             "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
             "If none of the provided table schemas can answer the question, return exactly NO_MATCH."

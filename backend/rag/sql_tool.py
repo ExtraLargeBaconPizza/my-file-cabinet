@@ -241,7 +241,8 @@ class DuckDBSQLTool:
     async def answer_with_sql(self, *, question: str, schema_cards: list[dict[str, Any]], llm_client) -> dict[str, Any]:
         prompt = (
             "Generate a single read-only DuckDB SQL query (SELECT/WITH only) to answer the question. "
-            "Use only the listed tables/columns. Return SQL only.\n\n"
+            "Use only the listed tables/columns. Join tables with explicit JOIN ... ON clauses when a question spans multiple tables. "
+            "Return SQL only.\n\n"
             f"Question: {question}\n\nTables:\n{_schema_cards_to_prompt(schema_cards)}\n\nSQL:"
         )
         resp = await llm_client.chat_completion(

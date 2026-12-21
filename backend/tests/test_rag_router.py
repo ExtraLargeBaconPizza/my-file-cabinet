@@ -203,6 +203,22 @@ def test_sanitize_route_filters_drops_content_period_dates_but_keeps_file_date_f
     assert "date_range" not in invalid
 
 
+def test_router_routes_clinical_analytics_to_tabular_but_keeps_summaries_direct():
+    router = IntentRouter(llm_client=None)
+    for q in (
+        "What are the most common medications prescribed to patients diagnosed with Essential hypertension?",
+        "Which city has the highest number of registered patients?",
+        "What were the counts of acute viral pharyngitis diagnoses in 2024-2026 and 2021-2023?",
+        "Among patients prescribed lisinopril, how many had a later systolic blood pressure observation?",
+    ):
+        d = asyncio.run(router.route(q, use_llm=False))
+        assert d.intent == "TABULAR_ANALYTICS", q
+    direct = asyncio.run(
+        router.route("Summarize the last clinical encounter for patient Jane Doe.", use_llm=False)
+    )
+    assert direct.intent == "DIRECT_LOOKUP"
+
+
 def test_router_uses_general_quantitative_cues_for_tabular_intent():
     router = IntentRouter(llm_client=None)
     for q in (
