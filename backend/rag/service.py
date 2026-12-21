@@ -226,7 +226,17 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
 
 
 def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
-    table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
+    """Return canonical DuckDB catalog cards, falling back to legacy LanceDB cards."""
+    db_cards = list_indexed_table_cards(duckdb_path=duckdb_path, limit=max(int(limit), 500))
+    if db_cards:
+        relevant = _pick_relevant_schema_cards(query, db_cards)
+        if relevant:
+            return relevant[:limit]
+        return db_cards[:limit]
+    try:
+        table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
+    except Exception:
+        return []
     cards: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     ql = (query or "").lower()
@@ -250,7 +260,7 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
         file_type = str(r.get("file_type", "") or "").lower()
         fpath = str(r.get("file_path") or "")
         ext = Path(fpath).suffix.lower().lstrip(".")
-        looks_like_schema = header.startswith("Table Schema:") or "Table Schema:" in text[:60] or (file_type in {"xlsx", "xls", "ods", "csv", "tsv", "parquet", "json", "jsonl", "schema_card"} and ("Columns:" in text and "Rows:" in text)) or (ext in {"xlsx","xls","ods","csv","tsv","parquet"} and ("Columns:" in text and "Rows:" in text))
+        looks_like_schema = header.startswith("Table Schema:") or "Table Schema:" in text[:60] or (file_type in {"xlsx", "xls", "ods", "csv", "tsv", "parquet", "json", "jsonl", "schema_card"} and ("Columns:" in text and "Rows:" in text)) or (ext in {"xlsx", "xls", "ods", "csv", "tsv", "parquet"} and ("Columns:" in text and "Rows:" in text))
         if not looks_like_schema:
             continue
         key = (r.get("file_id"), header or Path(fpath).name or text[:120])
@@ -264,7 +274,9 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
                 sheet_name = m_table.group(1).strip()
         table_name = _infer_table_name(text)
         if r.get("file_id") is not None and sheet_name:
-            table_name = f"tbl_{int(r.get('file_id'))}_{re.sub(r'[^a-zA-Z0-9_]+', '_', sheet_name).strip('_').lower()[:40]}"
+            from backend.storage.tabular_catalog import legacy_table_name
+
+            table_name = legacy_table_name(r.get("file_id"), sheet_name)
         card_text = f"DuckDB table: {table_name}\n{text}" if table_name else text
         if fpath and fpath not in card_text:
             card_text = f"Source file: {fpath}\n{card_text}"
@@ -276,21 +288,7 @@ def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: 
             "table_name": table_name,
             "sheet_name": sheet_name,
         })
-    # Always merge DuckDB metadata so indexed tables without a retrievable
-    # LanceDB schema chunk (or with FTS misses) remain available for SQL.
-    db_cards = list_indexed_table_cards(duckdb_path=duckdb_path, limit=max(int(limit), 500))
-    seen_db = {(c.get("file_id"), str(c.get("table_name") or "")) for c in cards}
-    for card in db_cards:
-        key = (card.get("file_id"), str(card.get("table_name") or ""))
-        if key not in seen_db:
-            cards.append(card)
-            seen_db.add(key)
-    if cards:
-        relevant = _pick_relevant_schema_cards(query, cards)
-        if relevant:
-            return relevant[:limit]
-        return cards[:limit]
-    return cards
+    return cards[: max(1, int(limit))]
 
 
 _FILTER_STOPWORDS = {
@@ -530,52 +528,180 @@ def _pick_relevant_schema_cards(query: str, schema_cards: list[dict[str, Any]]) 
     return []
 
 
+def _normalize_card_scope(card: dict[str, Any]) -> dict[str, Any]:
+    from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file
+
+    out = dict(card)
+    file_path = str(out.get("file_path") or "")
+    root = str(out.get("dataset_root") or dataset_root_for_file(file_path) if file_path else out.get("dataset_root") or "")
+    if root:
+        out["dataset_root"] = root
+        out["dataset_label"] = str(out.get("dataset_label") or Path(root).name or root)
+        out["dataset_id"] = str(out.get("dataset_id") or dataset_id_for_root(root))
+    else:
+        out.setdefault("dataset_id", f"file:{out.get('file_id')}")
+        out.setdefault("dataset_root", "")
+        out.setdefault("dataset_label", Path(file_path).name if file_path else "dataset")
+    return out
+
+
+def _card_matches_file_type(card: dict[str, Any], file_type: str) -> bool:
+    normalized = str(file_type or "").strip().lower().lstrip(".")
+    if not normalized:
+        return True
+    ext = Path(str(card.get("file_path") or "")).suffix.lower().lstrip(".")
+    aliases = {
+        "excel": {"xlsx", "xls", "ods"},
+        "spreadsheet": {"xlsx", "xls", "ods"},
+        "workbook": {"xlsx", "xls", "ods"},
+        "csv": {"csv"},
+        "tsv": {"tsv"},
+    }
+    allowed = aliases.get(normalized, {normalized})
+    return ext in allowed
+
+
+def _apply_card_scope(
+    cards: list[dict[str, Any]],
+    *,
+    filters: dict[str, Any] | None = None,
+    dataset_id: str | None = None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    filters = filters or {}
+    folder = str(filters.get("folder") or "").strip().lower()
+    file_type = str(filters.get("file_type") or "").strip().lower()
+    for raw in cards:
+        card = _normalize_card_scope(raw)
+        if dataset_id and str(card.get("dataset_id")) != str(dataset_id):
+            continue
+        if folder:
+            root = str(card.get("dataset_root") or "").lower()
+            fpath = str(card.get("file_path") or "").lower()
+            label = str(card.get("dataset_label") or "").lower()
+            if folder not in root and folder not in fpath and folder not in label:
+                continue
+        if file_type and not _card_matches_file_type(card, file_type):
+            continue
+        out.append(card)
+    return out
+
+
+def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
+    query_tokens = _query_tokens(query)
+    identity = " ".join(
+        [
+            Path(str(card.get("file_path") or "")).stem,
+            str(card.get("sheet_name") or ""),
+            str(card.get("table_name") or ""),
+            str(card.get("dataset_label") or ""),
+        ]
+    )
+    id_tokens = _query_tokens(identity)
+    columns = [str(x) for x in (card.get("column_names") or [])] + [
+        str(x) for x in (card.get("column_headers") or [])
+    ]
+    col_tokens = _query_tokens(" ".join(columns))
+    score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
+    if _references_table_identity(query, card):
+        score += 5
+    return score
+
+
+def _order_cards_in_dataset(
+    cards: list[dict[str, Any]],
+    scores: dict[int, int],
+    *,
+    has_cue: bool,
+    limit: int,
+) -> list[dict[str, Any]]:
+    limit = max(1, int(limit))
+    if not cards:
+        return []
+    positive = sorted((c for c in cards if scores.get(id(c), 0) > 0), key=lambda c: (-scores.get(id(c), 0), str(c.get("file_path") or ""), str(c.get("sheet_name") or "")))
+    if not positive:
+        if has_cue and len(cards) <= limit:
+            return sorted(cards, key=lambda c: (str(c.get("file_path") or ""), str(c.get("sheet_name") or "")))
+        return []
+    if len(cards) <= limit:
+        # A single dataset is joinable as a unit; include all of its tables but keep
+        # the positively matched tables first for citations and prompt attention.
+        ordered = list(positive)
+        seen = {id(c) for c in ordered}
+        for c in sorted(cards, key=lambda c: (str(c.get("file_path") or ""), str(c.get("sheet_name") or ""))):
+            if id(c) not in seen:
+                ordered.append(c)
+                seen.add(id(c))
+        return ordered
+    by_table = {str(c.get("table_name") or "").lower(): c for c in cards if c.get("table_name")}
+    selected: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    queue = list(positive)
+    while queue and len(selected) < limit:
+        card = queue.pop(0)
+        if id(card) in seen:
+            continue
+        seen.add(id(card))
+        selected.append(card)
+        for rel in card.get("relationships") or []:
+            other_name = ""
+            if str(rel.get("from_table") or "").lower() == str(card.get("table_name") or "").lower():
+                other_name = str(rel.get("to_table") or "").lower()
+            elif str(rel.get("to_table") or "").lower() == str(card.get("table_name") or "").lower():
+                other_name = str(rel.get("from_table") or "").lower()
+            other = by_table.get(other_name)
+            if other is not None and id(other) not in seen:
+                queue.append(other)
+    # Only join-connected/positively matching tables are included when over budget.
+    return selected
+
+
 def select_tabular_schema_cards(
     query: str,
     *,
     schema_cards: list[dict[str, Any]] | None = None,
     duckdb_path=None,
     limit: int = 24,
+    filters: dict[str, Any] | None = None,
+    dataset_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Select tables from one coherent dataset, never mixing unrelated sources."""
     cards = list_indexed_table_cards(
         duckdb_path=duckdb_path,
-        limit=max(int(limit), 200),
+        limit=max(int(limit), 500),
         include_samples=True,
     )
     if not cards:
         cards = list(schema_cards or [])
     if not cards:
         return []
-    query_tokens = _query_tokens(query)
-    scored: list[tuple[int, int, dict[str, Any]]] = []
-    for idx, card in enumerate(cards):
-        identity = " ".join(
-            [
-                Path(str(card.get("file_path") or "")).stem,
-                str(card.get("sheet_name") or ""),
-                str(card.get("table_name") or ""),
-            ]
-        )
-        id_tokens = _query_tokens(identity)
-        columns = [str(x) for x in (card.get("column_names") or [])] + [
-            str(x) for x in (card.get("column_headers") or [])
-        ]
-        col_tokens = _query_tokens(" ".join(columns))
-        score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
-        scored.append((score, idx, card))
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    if len(scored) <= max(1, int(limit)):
-        return [card for _, _, card in scored]
-    selected = [card for score, _, card in scored if score > 0][: max(1, int(limit))]
-    seen = {id(card) for card in selected}
-    for _, _, card in scored:
-        if len(selected) >= max(1, int(limit)):
-            break
-        if id(card) in seen:
-            continue
-        selected.append(card)
-        seen.add(id(card))
-    return selected
+    cards = _apply_card_scope(cards, filters=filters, dataset_id=dataset_id)
+    if not cards:
+        return []
+    scores = {id(card): _tabular_card_score(query, card) for card in cards}
+    has_cue = _has_tabular_cue(query)
+    if not dataset_id:
+        positive_datasets: dict[str, int] = {}
+        for card in cards:
+            score = scores.get(id(card), 0)
+            if score <= 0:
+                continue
+            ds = str(card.get("dataset_id") or "")
+            positive_datasets[ds] = positive_datasets.get(ds, 0) + score
+        if positive_datasets:
+            best_score = max(positive_datasets.values())
+            tied = sorted(ds for ds, score in positive_datasets.items() if score == best_score)
+            dataset_id = tied[0]
+        elif has_cue:
+            all_datasets = {str(c.get("dataset_id") or "") for c in cards}
+            if len(all_datasets) == 1:
+                dataset_id = next(iter(all_datasets))
+            else:
+                return []
+        else:
+            return []
+    dataset_cards = [c for c in cards if str(c.get("dataset_id") or "") == str(dataset_id)]
+    return _order_cards_in_dataset(dataset_cards, scores, has_cue=has_cue, limit=limit)
 
 
 _DOC_QUOTE_EXT_RE = re.compile(r"\.(?:pdf|docx?|txt|csv|tsv|xlsx?|jsonl?|ndjson|geojson|eml|md)\b", re.IGNORECASE)
@@ -1110,16 +1236,6 @@ class RAGService:
                 result = scoped_result
                 hits = scoped_result["chunks"]
         hits = _scope_hits_to_named_document(message, hits)
-        ql = retrieval_query.lower()
-        if any(k in ql for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular")):
-            schema_hits = self._tabular_schema_hits(retrieval_query, limit=6)
-            seen = {str(getattr(h, "chunk_id", "")) for h in hits}
-            for sh in schema_hits:
-                if str(sh.chunk_id) not in seen:
-                    hits.append(sh)
-                    seen.add(str(sh.chunk_id))
-            if schema_hits:
-                result["refused"] = False
         citations = self._citations_from_hits(hits, 16)
         best_rerank = result.get("best_rerank_score")
         if best_rerank is None and hits:
@@ -1366,6 +1482,170 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
 
+    @staticmethod
+    def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
+        raw_tokens = re.findall(r"[A-Za-z0-9_][A-Za-z0-9_.-]{2,}", str(query or ""))
+        quoted = re.findall(r'"([^"]+)"|\'([^\']+)\'', str(query or ""))
+        out: dict[str, float] = {}
+        for group in quoted:
+            phrase = (group[0] or group[1] or "").strip().lower()
+            if len(phrase) >= 4:
+                out[phrase] = 4.0
+        stop = _FILTER_STOPWORDS | {
+            "clinical", "patient", "patients", "record", "records", "table", "tables",
+            "total", "count", "date", "most", "recent", "latest", "earliest", "what",
+            "which", "many", "from", "with", "have", "were", "their", "there", "about",
+            "between", "during", "value", "values", "number", "percent", "average",
+        }
+        for idx, token in enumerate(raw_tokens):
+            low = token.lower().strip("._-")
+            if len(low) < 4 or low in stop:
+                continue
+            has_digit = any(ch.isdigit() for ch in low)
+            if re.fullmatch(r"\d{4}", low) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", low):
+                continue
+            internal_caps = any(ch.isupper() for ch in token[1:])
+            starts_upper = token[0].isupper()
+            if has_digit:
+                out[low] = max(out.get(low, 0.0), 3.0)
+            elif (starts_upper and idx > 0) or internal_caps:
+                out[low] = max(out.get(low, 0.0), 1.0)
+        ranked = sorted(out.items(), key=lambda item: item[1], reverse=True)
+        return ranked[:12]
+
+    async def _dataset_evidence_scores(
+        self,
+        message: str,
+        preset,
+        filters: dict[str, Any],
+        candidate_datasets: set[str],
+    ) -> dict[str, float]:
+        tokens = self._disambiguation_tokens(message)
+        if not tokens or not candidate_datasets:
+            return {}
+        try:
+            result = await asyncio.to_thread(
+                self.retriever.retrieve,
+                message,
+                filters=filters,
+                preset=preset,
+                top_k=24,
+                candidate_k=60,
+            )
+        except Exception:
+            return {}
+        from backend.storage.tabular_catalog import dataset_id_for_root, dataset_root_for_file
+
+        scores: dict[str, float] = {}
+        for hit in result.get("chunks", []) or []:
+            file_path = str(getattr(hit, "file_path", "") or "")
+            if not file_path:
+                continue
+            ds = dataset_id_for_root(dataset_root_for_file(file_path))
+            if ds not in candidate_datasets:
+                continue
+            haystack = (str(getattr(hit, "text", "") or "") + " " + file_path).lower()
+            matched = sum(weight for token, weight in tokens if token in haystack)
+            if matched <= 0:
+                continue
+            rank_signal = 0.5 + max(0.0, min(1.0, float(getattr(hit, "rerank_score", 0.0) or 0.0)))
+            scores[ds] = scores.get(ds, 0.0) + matched * rank_signal
+        return scores
+
+    async def _resolve_tabular_selection(
+        self,
+        message: str,
+        preset,
+        filters: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None, bool]:
+        """Resolve one coherent dataset and return its candidate tables."""
+        found = await asyncio.to_thread(
+            find_schema_cards,
+            message,
+            lancedb_dir=self.lancedb_dir,
+            duckdb_path=self.duckdb_path,
+            limit=24,
+        )
+        all_cards = await asyncio.to_thread(
+            list_indexed_table_cards,
+            duckdb_path=self.duckdb_path,
+            limit=2000,
+            include_samples=True,
+        )
+        source_cards = all_cards or list(found or [])
+        scoped = _apply_card_scope(source_cards, filters=filters)
+        if not scoped:
+            return [], None, False
+
+        scores = {id(card): _tabular_card_score(message, card) for card in scoped}
+        positive_datasets: dict[str, int] = {}
+        for card in scoped:
+            score = scores.get(id(card), 0)
+            if score > 0:
+                ds = str(card.get("dataset_id") or "")
+                positive_datasets[ds] = positive_datasets.get(ds, 0) + score
+        has_cue = _has_tabular_cue(message)
+        chosen: str | None = None
+        if len(positive_datasets) == 1:
+            chosen = next(iter(positive_datasets))
+        elif len(positive_datasets) > 1:
+            q_lower = message.lower()
+            mention_scores: dict[str, int] = {}
+            groups: dict[str, list[dict[str, Any]]] = {}
+            for card in scoped:
+                groups.setdefault(str(card.get("dataset_id") or ""), []).append(card)
+            for ds, cards in groups.items():
+                if ds not in positive_datasets:
+                    continue
+                labels = set()
+                for card in cards:
+                    label = str(card.get("dataset_label") or "").strip().lower()
+                    root = str(card.get("dataset_root") or "").strip().lower()
+                    if label:
+                        labels.add(label)
+                    if root:
+                        labels.add(root)
+                hits = 0
+                for label in labels:
+                    if len(label) >= 4 and label in q_lower:
+                        hits += 1
+                if hits:
+                    mention_scores[ds] = hits
+            if mention_scores:
+                best = max(mention_scores.values())
+                tied = [ds for ds, value in mention_scores.items() if value == best]
+                chosen = tied[0] if len(tied) == 1 else None
+            if chosen is None:
+                evidence = await self._dataset_evidence_scores(
+                    message, preset, filters, set(positive_datasets)
+                )
+                if evidence:
+                    best = max(evidence.values())
+                    tied = [ds for ds, value in evidence.items() if value == best]
+                    if len(tied) == 1:
+                        chosen = tied[0]
+            if chosen is None:
+                return [], None, True
+        elif has_cue:
+            all_datasets = {str(card.get("dataset_id") or "") for card in scoped}
+            if len(all_datasets) == 1:
+                chosen = next(iter(all_datasets))
+
+        if chosen is None:
+            return [], None, False
+        selected = select_tabular_schema_cards(
+            message,
+            schema_cards=found,
+            duckdb_path=self.duckdb_path,
+            limit=24,
+            filters=filters,
+            dataset_id=chosen,
+        )
+        if not selected:
+            return [], None, False
+        dataset_root = str(selected[0].get("dataset_root") or "") or None
+        return selected, dataset_root, False
+
     async def _stream_tabular_unavailable(
         self,
         message: str,
@@ -1374,10 +1654,16 @@ class RAGService:
         session_id: int | None,
         reason: str = "sql_unavailable",
     ) -> AsyncIterator[str]:
-        answer = (
-            "I could not compute that from the connected tabular data, so I cannot provide "
-            "a reliable answer. Try naming the file, sheet, or column to narrow the query."
-        )
+        if reason == "ambiguous_dataset":
+            answer = (
+                "I could not determine which dataset this question refers to because multiple "
+                "datasets have matching tables. Name the folder or file so I can choose one source."
+            )
+        else:
+            answer = (
+                "I could not compute that from the connected tabular data, so I cannot provide "
+                "a reliable answer. Try naming the file, sheet, or column to narrow the query."
+            )
         yield _sse("token", {"text": answer})
         yield _sse("citations", {"citations": []})
         yield _sse("confidence", compute_answer_confidence(
@@ -1415,18 +1701,28 @@ class RAGService:
 
     async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
-        schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=24)
-        schema_cards = select_tabular_schema_cards(
-            message,
-            schema_cards=schema_cards,
-            duckdb_path=self.duckdb_path,
-            limit=24,
-        )
-        if not schema_cards:
-            yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+        schema_cards, dataset_root, ambiguous = await self._resolve_tabular_selection(message, preset, filters)
+        if ambiguous:
+            async for ev in self._stream_tabular_unavailable(
+                message, preset, session_id=session_id, reason="ambiguous_dataset"
+            ):
                 yield ev
             return
+        fallback_filters = dict(filters or {})
+        if dataset_root:
+            fallback_filters["dataset_root"] = dataset_root
+        if not schema_cards:
+            yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                yield ev
+            return
+        selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
+        selected_dataset_root = str(schema_cards[0].get("dataset_root") or dataset_root or "")
+        yield _sse("scope", {
+            "dataset_id": selected_dataset_id,
+            "dataset_root": selected_dataset_root,
+            "tables": [str(c.get("table_name") or "") for c in schema_cards],
+        })
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
         sys = (
@@ -1453,7 +1749,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
             sql_text = _extract_sql_from_text(resp.content)
@@ -1473,7 +1769,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
             validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
@@ -1483,7 +1779,7 @@ class RAGService:
                     yield ev
                 return
             yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
         sql = validation.normalized_sql
@@ -1516,7 +1812,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
             fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
@@ -1534,7 +1830,7 @@ class RAGService:
                     yield ev
                 return
             yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
             return
         result_sql = str(result.get("sql") or sql)
@@ -1555,7 +1851,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
         row_count = int(result.get("row_count") or len(rows))

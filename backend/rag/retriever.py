@@ -229,6 +229,12 @@ class HybridRetriever:
             needle = str(folder).lower()
             if needle not in ftags and needle not in fpath:
                 return False
+        dataset_root = filters.get("dataset_root")
+        if dataset_root:
+            root = str(dataset_root).replace("\\", "/").rstrip("/").lower()
+            fpath = str(row.get("file_path", "")).replace("\\", "/").lower()
+            if root and not (fpath == root or fpath.startswith(root + "/")):
+                return False
         start, end = parse_date_range(filters.get("date_range"))
         if start or end:
             eff = str(row.get("effective_date") or "")
@@ -258,6 +264,12 @@ class HybridRetriever:
         if folder:
             needle = self._sql_literal(f"%{str(folder).strip().lower()}%")
             clauses.append(f"(lower(folder_tag) LIKE {needle} OR lower(file_path) LIKE {needle})")
+        dataset_root = filters.get("dataset_root")
+        if dataset_root:
+            root = str(dataset_root).replace("\\", "/").rstrip("/").lower()
+            if root:
+                needle = self._sql_literal(f"{root}%")
+                clauses.append(f"replace(lower(file_path), '\\\\', '/') LIKE {needle}")
         start, end = parse_date_range(filters.get("date_range"))
         if start or end:
             date_clauses = ["effective_date IS NOT NULL", "effective_date <> ''"]

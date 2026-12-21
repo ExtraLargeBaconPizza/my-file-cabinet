@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from backend.ingestion.indexer import LocalEmbedder
+from backend.ingestion.service import ingest_file
+from backend.rag.prompts import get_domain_preset
+from backend.rag.retriever import HybridRetriever
+from backend.rag.service import RAGService, select_tabular_schema_cards
+from backend.storage.duckdb_store import init_duckdb
+from backend.storage.lancedb_store import init_lancedb
+from backend.storage.sqlite_store import init_sqlite
+
+
+def _setup(tmp_path: Path):
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    lance_dir = tmp_path / "lancedb"
+    init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    init_lancedb(lance_dir)
+    return sqlite_path, duck_path, lance_dir
+
+
+def _ingest_pair(tmp_path: Path, sqlite_path: Path, duck_path: Path, lance_dir: Path, embedder: LocalEmbedder):
+    dataset_a = tmp_path / "clinic_a"
+    dataset_b = tmp_path / "clinic_b"
+    dataset_a.mkdir()
+    dataset_b.mkdir()
+    for root, first_name, note_text in (
+        (dataset_a, "Adelaide981", "Patient Adelaide981 Blick895 encounter summary with 550 encounters."),
+        (dataset_b, "Domingo513", "Patient Domingo513 Hayes766 encounter summary with 12 encounters."),
+    ):
+        (root / "patients.csv").write_text(f"Id,First,Last\np1,{first_name},Blick895\n", encoding="utf-8")
+        (root / "encounters.csv").write_text(
+            "Id,Patient,Class\ne1,p1,ambulatory\ne2,p1,emergency\n", encoding="utf-8"
+        )
+        (root / "summary.md").write_text(note_text, encoding="utf-8")
+        for name in ("patients.csv", "encounters.csv", "summary.md"):
+            res = ingest_file(
+                root / name,
+                sqlite_path=sqlite_path,
+                duckdb_path=duck_path,
+                lancedb_dir=lance_dir,
+                watched_roots=[str(root)],
+                embedder=embedder,
+            )
+            assert res["status"] in {"indexed", "warning"}, res
+    return dataset_a, dataset_b
+
+
+def test_select_tabular_schema_cards_scopes_to_one_dataset_without_filler(tmp_path: Path):
+    sqlite_path, duck_path, lance_dir = _setup(tmp_path)
+    embedder = LocalEmbedder()
+    dataset_a, dataset_b = _ingest_pair(tmp_path, sqlite_path, duck_path, lance_dir, embedder)
+
+    all_cards = select_tabular_schema_cards(
+        "How many patients are recorded in patients.csv?",
+        duckdb_path=duck_path,
+    )
+    assert all_cards
+    assert len({c["dataset_root"] for c in all_cards}) == 1
+
+    from backend.storage.tabular_catalog import dataset_id_for_root
+
+    chosen_id = dataset_id_for_root(str(dataset_a.resolve()))
+    scoped = select_tabular_schema_cards(
+        "How many patients are recorded in patients.csv?",
+        duckdb_path=duck_path,
+        dataset_id=chosen_id,
+    )
+    assert scoped
+    assert {c["dataset_id"] for c in scoped} == {chosen_id}
+    assert {Path(c["dataset_root"]).name for c in scoped} == {dataset_a.name}
+
+    # A folder filter restricts candidates before scoring.
+    filtered = select_tabular_schema_cards(
+        "How many patients are recorded in patients.csv?",
+        duckdb_path=duck_path,
+        filters={"folder": dataset_b.name},
+    )
+    assert filtered
+    assert {Path(c["dataset_root"]).name for c in filtered} == {dataset_b.name}
+
+
+def test_resolve_tabular_selection_uses_entity_evidence(tmp_path: Path):
+    sqlite_path, duck_path, lance_dir = _setup(tmp_path)
+    embedder = LocalEmbedder()
+    dataset_a, _dataset_b = _ingest_pair(tmp_path, sqlite_path, duck_path, lance_dir, embedder)
+    svc = RAGService(
+        llm=type("_Disabled", (), {"enabled": False})(),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+        lancedb_dir=lance_dir,
+    )
+    svc.retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+    )
+    cards, root, ambiguous = asyncio.run(svc._resolve_tabular_selection(
+        "For patient Adelaide981 Blick895, how many clinical encounters are recorded?",
+        get_domain_preset("general_business"),
+        {},
+    ))
+    assert ambiguous is False
+    assert cards
+    assert Path(root).name == dataset_a.name
+    assert {Path(c["dataset_root"]).name for c in cards} == {dataset_a.name}
+
+
+def test_resolve_tabular_selection_refuses_ambiguous_datasets(tmp_path: Path):
+    sqlite_path, duck_path, lance_dir = _setup(tmp_path)
+    embedder = LocalEmbedder()
+    _dataset_a, _dataset_b = _ingest_pair(tmp_path, sqlite_path, duck_path, lance_dir, embedder)
+    svc = RAGService(
+        llm=type("_Disabled", (), {"enabled": False})(),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+        lancedb_dir=lance_dir,
+    )
+    svc.retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+    )
+    cards, root, ambiguous = asyncio.run(svc._resolve_tabular_selection(
+        "How many encounters are recorded?",
+        get_domain_preset("general_business"),
+        {},
+    ))
+    assert ambiguous is True
+    assert cards == []
+    assert root is None
