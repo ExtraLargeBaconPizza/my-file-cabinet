@@ -6,6 +6,7 @@ service and records per-case results plus aggregate research metrics.
 
 Primary metrics (see reports/*_summary.md for definitions):
   - Gold-Answer Accuracy (%)
+  - Accuracy on answerable/non-negative cases (%)
   - Hallucination Rate (%)
   - Intent Routing Accuracy (%)
   - TTFT and Total Response Time (mean/median/P90/P95)
@@ -86,6 +87,7 @@ REFUSAL_PATTERNS = [
     r"\bno evidence\b",
     r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned)\b",
     r"\bcould not be found\b",
+    r"\bcould not be determined\b",
     r"\bnot found in the (?:provided )?evidence\b",
 ]
 
@@ -799,6 +801,7 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     non_negative = [r for r in records if not r.get("negative_case")]
     negative_correct = sum(1 for r in negative if r["gold_correct"])
     negative_halluc = sum(1 for r in negative if r["hallucination"])
+    non_negative_correct = sum(1 for r in non_negative if r["gold_correct"])
     over_abstain = sum(1 for r in non_negative if r.get("refused"))
     errors = sum(1 for r in records if r.get("error"))
     refused = sum(1 for r in records if r.get("refused"))
@@ -853,6 +856,9 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "cases": n,
         "gold_answer_accuracy_pct": pct(gold, n),
+        "answer_accuracy_pct": pct(non_negative_correct, len(non_negative)),
+        "answerable_cases": len(non_negative),
+        "answerable_correct_cases": non_negative_correct,
         "effective_answer_accuracy_pct": pct(effective, n),
         "llm_judge_cases": len(judged),
         "llm_judge_accuracy_pct": pct(sum(1 for r in judged if r.get("judge_correct")), len(judged)),
@@ -969,6 +975,7 @@ def write_markdown_report(
     lines.append("| :--- | ---: |")
     lines.append(f"| Cases | {overall.get('cases')} |")
     lines.append(f"| Gold-Answer Accuracy (%) | {_fmt(overall.get('gold_answer_accuracy_pct'))} |")
+    lines.append(f"| Accuracy (answerable cases, %) | {_fmt(overall.get('answer_accuracy_pct'))} |")
     lines.append(f"| Effective Answer Accuracy incl. LLM judge (%) | {_fmt(overall.get('effective_answer_accuracy_pct'))} |")
     lines.append(f"| LLM Judged Cases / Accuracy (%) | {overall.get('llm_judge_cases')} / {_fmt(overall.get('llm_judge_accuracy_pct'))} |")
     lines.append(f"| Hallucination Rate (%) | {_fmt(overall.get('hallucination_rate_pct'))} |")
@@ -1011,14 +1018,15 @@ def write_markdown_report(
     lines.append("")
     lines.append("## Per-Domain Metrics")
     lines.append("")
-    lines.append("| Domain | Cases | Gold Acc % | Halluc % | Intent Acc % | Top-1 Source Hit % | TTFT mean s | Total mean s |")
-    lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    lines.append("| Domain | Cases | Gold Acc % | Answer Acc % | Halluc % | Intent Acc % | Top-1 Source Hit % | TTFT mean s | Total mean s |")
+    lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for domain, m in summary.get("by_domain", {}).items():
         lines.append(
-            "| `{d}` | {n} | {g} | {h} | {i} | {s} | {t} | {r} |".format(
+            "| `{d}` | {n} | {g} | {a} | {h} | {i} | {s} | {t} | {r} |".format(
                 d=domain,
                 n=m.get("cases"),
                 g=_fmt(m.get("gold_answer_accuracy_pct")),
+                a=_fmt(m.get("answer_accuracy_pct")),
                 h=_fmt(m.get("hallucination_rate_pct")),
                 i=_fmt(m.get("intent_routing_accuracy_pct")),
                 s=_fmt(m.get("source_doc_hit_rate_pct")),
@@ -1069,6 +1077,7 @@ def write_markdown_report(
     lines.append("## Metric Definitions")
     lines.append("")
     lines.append("- **Gold-Answer Accuracy (%)**: cases graded correct by deterministic rubric (`acceptable_answers` / `expected_answer`, scoring modes `contains`, `exact`, `numeric`, `abstain`); `semantic` cases use the LLM judge when `--llm-judge` is enabled.")
+    lines.append("- **Accuracy (answerable cases, %)**: correct answers on non-negative/non-abstention cases only; complements Gold-Answer Accuracy, which includes unanswerable/refusal cases.")
     lines.append("- **Hallucination Rate (%)**: incorrect answers that do not abstain/refuse (after semantic judge when enabled); for negative/unanswerable cases this is the false-answer rate.")
     lines.append("- **Intent Routing Accuracy (%)**: route intent equals `expected_intent` (case field when present; otherwise documented domain/source/scoring fallback in `run_benchmark.py`).")
     lines.append("- **TTFT**: seconds from question submission to first emitted answer token. **Total Response Time**: seconds to final `done` event.")
@@ -1252,6 +1261,7 @@ async def main_async(args: argparse.Namespace) -> int:
     print(
         f"Completed {len(records)}/{len(all_cases)} cases | "
         f"Gold-Answer Accuracy {overall.get('gold_answer_accuracy_pct')}% | "
+        f"Accuracy (answerable) {overall.get('answer_accuracy_pct')}% | "
         f"Effective Accuracy {overall.get('effective_answer_accuracy_pct')}% | "
         f"Hallucination Rate {overall.get('hallucination_rate_pct')}% | "
         f"Intent Routing Accuracy {overall.get('intent_routing_accuracy_pct')}%",
