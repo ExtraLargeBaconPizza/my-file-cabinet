@@ -526,6 +526,38 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
     assert '"ok": true' in events[-1]
 
 
+def test_sql_semantic_issues_catch_temporal_aliases_and_identical_comparisons():
+    from backend.rag.sql_tool import sql_semantic_issue
+
+    temporal_max = (
+        "SELECT MAX(CASE WHEN description='Systolic Blood Pressure' THEN CAST(value AS DOUBLE) END) AS bp "
+        "FROM tbl_10_observations"
+    )
+    assert "temporal measurement" in sql_semantic_issue(
+        temporal_max, "What were the most recent systolic blood pressure observations?"
+    )
+    temporal_first = (
+        "SELECT patient, FIRST(systolic_value) AS earliest FROM tbl_10_observations GROUP BY patient"
+    )
+    assert "FIRST" in sql_semantic_issue(
+        temporal_first, "What was the earliest recorded systolic reading?"
+    )
+    duplicate_alias = (
+        "WITH x AS (SELECT COUNT(*) AS c, (SELECT COUNT(*) FROM t) AS c FROM t) "
+        "SELECT c FROM x"
+    )
+    assert "duplicate" in sql_semantic_issue(duplicate_alias, "How many rows started in 2024 and 2021?")
+    identical_comparison = (
+        "SELECT AVG(CASE WHEN duration_days IS NOT NULL THEN duration_days END) AS avg_a, "
+        "AVG(CASE WHEN duration_days IS NOT NULL THEN duration_days END) AS avg_b FROM t"
+    )
+    assert "identical" in sql_semantic_issue(
+        identical_comparison, "Compare average duration for drug A versus drug B."
+    )
+    normal = "SELECT COUNT(*) AS n FROM tbl_1_sheet1 WHERE vendor = 'Acme'"
+    assert sql_semantic_issue(normal, "How many rows for Acme?") == ""
+
+
 def test_sql_result_problem_classification():
     from backend.rag.sql_tool import classify_result_problem
 

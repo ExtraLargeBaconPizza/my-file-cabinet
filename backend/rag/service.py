@@ -9,6 +9,7 @@ from typing import Any, AsyncIterator, Callable
 
 from backend.rag.agent import AgenticMultihop
 from backend.rag.context_manager import ContextManager
+from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.grounding import AnswerVerifier, compute_answer_confidence, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
@@ -19,6 +20,7 @@ from backend.rag.sql_tool import (
     DuckDBSQLTool,
     classify_result_problem,
     relationships_prompt,
+    sql_semantic_issue,
     validate_read_only_sql,
 )
 from backend.storage.lancedb_store import open_chunks_table, table_to_rows
@@ -305,9 +307,9 @@ _FILTER_STOPWORDS = {
 }
 _TABULAR_KEYWORDS = ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table")
 _TABULAR_QUESTION_CUE_RE = re.compile(
-    r"\b(total|sum|average|avg|mean|count|how many|number of|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
-    r"highest|lowest|largest|smallest|percent(?:age)?|ratio|proportion|rate|increase|decrease|change|"
-    r"difference|rank|order|sort|compare|most recent|latest|earliest|aggregate|combined|"
+    r"\b(totals?|sums?|averages?|avg|means?|counts?|how many|number of|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
+    r"highest|lowest|largest|smallest|percent(?:age)?|ratios?|proportions?|rates?|increases?|decreases?|changes?|"
+    r"differences?|rank|order|sort|compare|most recent|latest|earliest|aggregate|combined|"
     r"summ?(?:ed|ing)?|median|mode|stddev|variance|trend|breakdown|distribution)\b",
     re.IGNORECASE,
 )
@@ -1739,10 +1741,23 @@ class RAGService:
             return
         selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
         selected_dataset_root = str(schema_cards[0].get("dataset_root") or dataset_root or "")
+        entity_names = filters.get("entity_names") if isinstance(filters, dict) else None
+        entity_hints = ""
+        try:
+            entity_hints = await asyncio.to_thread(
+                build_entity_hints,
+                duckdb_path=self.duckdb_path,
+                schema_cards=schema_cards,
+                query=message,
+                entity_names=entity_names,
+            )
+        except Exception:
+            entity_hints = ""
         yield _sse("scope", {
             "dataset_id": selected_dataset_id,
             "dataset_root": selected_dataset_root,
             "tables": [str(c.get("table_name") or "") for c in schema_cards],
+            "entity_hints": entity_hints,
         })
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
@@ -1752,6 +1767,7 @@ class RAGService:
             f"Question:\n{message}\n\nSelected dataset: {selected_dataset_root or 'unknown'}\n\n"
             f"Available table schemas:\n{schema_text}"
             + (f"\n\nLikely joins (only use joins implied by the question):\n{rel_text}" if rel_text else "")
+            + (f"\n\nResolved entity matches (authoritative; use these exact stored values):\n{entity_hints}" if entity_hints else "")
             + "\n\nSQL:"
         )
         sql_text = ""
@@ -1775,8 +1791,23 @@ class RAGService:
             t = schema_cards[0]["table_name"]
             sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
         validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
-        if not validation.ok and self.llm.enabled:
-            repair_user = user + f"\n\nPrevious SQL was invalid: {validation.reason}\nReturn corrected SQL only, or NO_MATCH if no table fits."
+        semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
+        if (not validation.ok or semantic_issue) and self.llm.enabled:
+            repair_reason = validation.reason if not validation.ok else semantic_issue
+            yield _sse("sql_attempt", {
+                "attempt": 0,
+                "stage": "preflight",
+                "sql": sql_text,
+                "problem": repair_reason,
+                "columns": [],
+                "rows": [],
+                "error": "",
+            })
+            repair_user = (
+                user
+                + f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
+                "Return corrected SQL only, or NO_MATCH if no table fits."
+            )
             resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
@@ -1790,8 +1821,20 @@ class RAGService:
                 async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
-            validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
-        if not validation.ok:
+            repaired_sql_text = _extract_sql_from_text(resp2.content)
+            validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
+            semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
+            if not validation.ok or semantic_issue:
+                yield _sse("sql_attempt", {
+                    "attempt": 0,
+                    "stage": "preflight_repair",
+                    "sql": repaired_sql_text,
+                    "problem": validation.reason if not validation.ok else semantic_issue,
+                    "columns": [],
+                    "rows": [],
+                    "error": "",
+                })
+        if not validation.ok or semantic_issue:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="invalid_sql"):
                     yield ev
@@ -1814,6 +1857,14 @@ class RAGService:
         problem = "" if result is None else classify_result_problem(result, message)
         if result is None:
             problem = "execution_error"
+        yield _sse("sql_attempt", {
+            "attempt": 1,
+            "sql": sql,
+            "problem": problem,
+            "columns": list((result or {}).get("columns") or []),
+            "rows": list((result or {}).get("rows") or [])[:5],
+            "error": exec_error,
+        })
         if problem and self.llm.enabled and not cancel_check():
             diagnostics = ""
             try:
@@ -1826,12 +1877,16 @@ class RAGService:
                 )
             except Exception:
                 diagnostics = ""
+            if diagnostics:
+                yield _sse("sql_diagnostics", {"attempt": 1, "diagnostics": diagnostics})
             if problem == "execution_error":
                 problem_detail = f"execution error: {exec_error}"
             elif problem == "empty_result":
                 problem_detail = "the query returned 0 rows"
             elif problem == "all_null_result":
                 problem_detail = "the query returned rows but every result value was NULL"
+            elif problem == "zero_result":
+                problem_detail = "every requested aggregate/result value was zero or NULL; check that filters and joins actually matched rows"
             elif problem == "missing_values":
                 problem_detail = "a multi-part question returned NULL for one or more requested values"
             else:
@@ -1864,11 +1919,26 @@ class RAGService:
                 try:
                     fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
                     fixed_problem = classify_result_problem(fixed_result, message)
-                    if not fixed_problem or result is None:
+                    yield _sse("sql_attempt", {
+                        "attempt": 2,
+                        "sql": fixed_validation.normalized_sql,
+                        "problem": fixed_problem,
+                        "columns": list(fixed_result.get("columns") or []),
+                        "rows": list(fixed_result.get("rows") or [])[:5],
+                        "error": "",
+                    })
+                    if fixed_problem in ("", "zero_result") or result is None:
                         result = fixed_result
                         sql = fixed_validation.normalized_sql
-                except Exception:
-                    pass
+                except Exception as exc:
+                    yield _sse("sql_attempt", {
+                        "attempt": 2,
+                        "sql": fixed_validation.normalized_sql,
+                        "problem": "execution_error",
+                        "columns": [],
+                        "rows": [],
+                        "error": str(exc),
+                    })
         if result is None:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):
@@ -1879,7 +1949,7 @@ class RAGService:
                 yield ev
             return
         post_problem = classify_result_problem(result, message)
-        if post_problem and _is_analytical_question(message):
+        if post_problem and post_problem != "zero_result" and _is_analytical_question(message):
             reason = "execution_failed" if post_problem == "execution_error" else post_problem
             async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason=reason):
                 yield ev

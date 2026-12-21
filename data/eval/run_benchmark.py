@@ -699,7 +699,12 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     thinking = ""
     citations: list[dict[str, Any]] = []
     route: dict[str, Any] = {}
+    scope: dict[str, Any] = {}
     retrieval: dict[str, Any] = {}
+    sql_queries: list[str] = []
+    sql_attempts: list[dict[str, Any]] = []
+    sql_diagnostics: list[dict[str, Any]] = []
+    sql_result: dict[str, Any] = {}
     statuses: list[str] = []
     done: dict[str, Any] = {}
     verification: dict[str, Any] = {}
@@ -726,8 +731,20 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
             if event == "route":
                 route = data
                 route_at = now
+            elif event == "scope":
+                scope = dict(data)
             elif event == "retrieval":
                 retrieval = dict(data)
+            elif event == "sql":
+                sql = str(data.get("sql") or "").strip()
+                if sql:
+                    sql_queries.append(sql)
+            elif event == "sql_attempt":
+                sql_attempts.append(dict(data))
+            elif event == "sql_diagnostics":
+                sql_diagnostics.append(dict(data))
+            elif event == "sql_result":
+                sql_result = dict(data)
             elif event == "status":
                 statuses.append(str(data.get("message") or ""))
             elif event == "thinking":
@@ -835,6 +852,11 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "answer": answer,
         "thinking": thinking[:4000],
         "route": route,
+        "scope": scope,
+        "sql_queries": sql_queries,
+        "sql_attempts": sql_attempts,
+        "sql_diagnostics": sql_diagnostics,
+        "sql_result": sql_result,
         "retrieval": retrieval,
         "retrieval_present": retrieval_present,
         "retrieval_source_hit": retrieval_source_hit,

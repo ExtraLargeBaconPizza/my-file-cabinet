@@ -172,8 +172,22 @@ SQL_SYSTEM_PROMPT = (
     "Use explicit JOIN ... ON clauses and the provided likely join hints or shared identifier columns, matching value types and formats shown in profiles and sample rows. "
     "Use column types, min/max ranges, null counts, distinct counts, and low-cardinality values to choose filters and handle NULLs correctly. "
     "Dates are stored as ISO text values; compare with ISO date strings or cast when needed. "
+    "In DuckDB compute day differences with date_diff('day', CAST(start AS DATE), CAST(stop AS DATE)) or CAST(stop AS DATE) - CAST(start AS DATE); do not use TO_TIMESTAMP with a format string. "
+    "Return every requested fact and value, not only dates or labels: when asked for earliest/latest measurements and dates, select both the measured values and the dates with clear aliases. "
+    "The most recent value is the measurement on the row with the latest date (ORDER BY date DESC LIMIT 1, a correlated subquery, or a window function), not MAX(value); likewise the earliest value is the value on the earliest-date row, not MIN(value). Do not use FIRST(), LAST(), ANY_VALUE(), or MIN(value)/MAX(value) to select temporal measurement values. "
+    "For independent facts combined into one row (such as two separate counts or a yes/no check plus a count), compute each fact with its own scalar subquery or CTE; do not use one join chain that multiplies or zeroes out rows, and put optional-join filters in the ON clause rather than WHERE. Apply every categorical value mentioned in the question to its own filter/count. "
+    "For multiple counts of the same table under different filters or date ranges, use one SELECT with conditional aggregation: COUNT(CASE WHEN <filter> THEN 1 END) AS <distinct_alias> for each bucket. Never reuse the same column alias twice in one SELECT list, and ensure each compared group has its own distinct aggregation expression. "
+    "For a duration or measure belonging to a named entity (for example condition duration for encounters where a medication was prescribed), compute it from the table that stores that entity's fields (for example conditions.start and conditions.stop, joined to encounters/medications through shared patient or encounter identifiers), rather than substituting a different table's timestamps such as encounter start/stop. "
+    "Use the dedicated table for an entity (for example a conditions/diagnosis table for diagnoses or a medications table for prescriptions) instead of denormalized reason/description columns on another table. "
+    "When the question asks for an observation/measurement value, use the dedicated observations/measurement table and its value field; do not treat a diagnosis/condition whose description mentions a measurement as the measurement source, and do not include unrelated measurement codes/descriptions such as percentile variants unless requested. "
+    "For comparisons against an earliest reading or baseline, partition by entity (for example patient), order by date, and compare later readings against that same entity's earliest reading using CTEs or window functions. "
+    "Use related fields shown with resolved matches (such as code, category, units, or type) as consistent filters when needed. "
+    "If the question asks for an attribute or measurement that is not present in any provided table schema, return exactly NO_MATCH; never derive it by substringing, hashing, or transforming an unrelated column. "
+    "If a filter value or category is absent from the data, a count/filter over the existing column may legitimately return 0; do not substitute a similar-looking value or unrelated category to produce non-zero rows. "
     "When a question gives a compound value stored across separate columns, compare each component with its own column. "
     "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
+    "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. "
+    "If multiple entity mentions are alternatives in the question (for example joined by 'or'), combine them with OR; if they are parts of one name or identifier, combine the matched columns with AND. "
     "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
 )
 
@@ -237,11 +251,240 @@ def relationships_prompt(schema_cards: list[dict[str, Any]]) -> str:
     return "\n".join(lines[:40])
 
 
+def _scan_word(sql: str, start: int, words: tuple[str, ...]) -> tuple[int, str] | None:
+    n = len(sql)
+    i = start
+    quote: str | None = None
+    depth = 0
+    while i < n:
+        ch = sql[i]
+        if quote:
+            if ch == quote:
+                if quote == "'" and i + 1 < n and sql[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            depth -= 1
+            i += 1
+            continue
+        if ch.isalpha() or ch == "_":
+            j = i
+            while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                j += 1
+            word = sql[i:j].lower()
+            if word in words:
+                return i, word
+            i = j
+            continue
+        i += 1
+    return None
+
+
+def _split_top_level(text: str) -> list[str]:
+    items: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
+                    buf.append(text[i + 1])
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth -= 1
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            items.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    if "".join(buf).strip():
+        items.append("".join(buf).strip())
+    return items
+
+
+def _select_lists(sql: str) -> list[list[str]]:
+    lists: list[list[str]] = []
+    lower = sql.lower()
+    pos = 0
+    while True:
+        idx = lower.find("select", pos)
+        if idx < 0:
+            break
+        before = lower[idx - 1] if idx > 0 else " "
+        after = lower[idx + 6] if idx + 6 < len(lower) else " "
+        if (before.isalnum() or before == "_") or (after.isalnum() or after == "_"):
+            pos = idx + 6
+            continue
+        # Determine the parenthesis depth at this SELECT.
+        prefix = sql[:idx]
+        quote: str | None = None
+        depth = 0
+        for ch in prefix:
+            if quote:
+                if ch == quote:
+                    quote = None
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+        # Find the FROM at this SELECT's depth.
+        i = idx + 6
+        q: str | None = None
+        d = depth
+        end = len(sql)
+        while i < len(sql):
+            ch = sql[i]
+            if q:
+                if ch == q:
+                    if q == "'" and i + 1 < len(sql) and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    q = None
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                q = ch
+            elif ch == "(":
+                d += 1
+            elif ch == ")":
+                if d == depth:
+                    end = i
+                    break
+                d -= 1
+            elif d == depth and ch.isalpha():
+                j = i
+                while j < len(sql) and (sql[j].isalnum() or sql[j] == "_"):
+                    j += 1
+                if sql[i:j].lower() in {"from", "union", "intersect", "except"}:
+                    end = i
+                    break
+                i = j
+                continue
+            i += 1
+        select_text = sql[idx + 6:end].strip()
+        if select_text and select_text != "*":
+            lists.append(_split_top_level(select_text))
+        pos = idx + 6
+    return lists
+
+
+def _strip_select_alias(item: str) -> tuple[str, str]:
+    text = item.strip()
+    m = re.search(r"\s+AS\s+(\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*)\s*$", text, re.IGNORECASE)
+    if m:
+        alias = m.group(1).strip('"')
+        return text[: m.start()].strip(), alias
+    # Trailing bare alias (only when preceded by whitespace and not an operator).
+    m2 = re.search(r"\s+(\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*)\s*$", text)
+    if m2:
+        candidate = m2.group(1).strip('"')
+        if candidate.lower() not in {"end", "null", "true", "false"}:
+            return text[: m2.start()].strip(), candidate
+    return text, ""
+
+
+def sql_semantic_issue(sql: str, question: str) -> str:
+    """Return a short issue description for common semantic SQL generation errors."""
+    q = str(question or "").lower()
+    select_lists = _select_lists(sql)
+    for items in select_lists:
+        aliases: dict[str, int] = {}
+        for item in items:
+            _, alias = _strip_select_alias(item)
+            if alias:
+                key = alias.lower()
+                aliases[key] = aliases.get(key, 0) + 1
+        dupes = sorted(name for name, count in aliases.items() if count > 1)
+        if dupes:
+            return (
+                "duplicate output/column aliases in one SELECT list: "
+                + ", ".join(dupes[:3])
+                + "; use distinct aliases and separate expressions for each requested fact"
+            )
+    final_items = select_lists[-1] if select_lists else []
+    if len(final_items) >= 2 and re.search(
+        r"\b(compare|comparison|versus|vs\.?|difference|higher|lower|greater|smaller)\b", q
+    ):
+        normalized: dict[str, int] = {}
+        for item in final_items:
+            expr, _ = _strip_select_alias(item)
+            norm = re.sub(r"\s+", " ", expr).strip().lower()
+            if norm:
+                normalized[norm] = normalized.get(norm, 0) + 1
+        if any(count > 1 for count in normalized.values()):
+            return (
+                "the compared result columns use identical expressions; compute each "
+                "compared group with its own distinct filter/aggregation"
+            )
+    if re.search(r"\b(most recent|latest|earliest)\b", q) and re.search(
+        r"\b(observation|observations|reading|readings|measurement|measurements|value|values)\b", q
+    ):
+        lowered_sql = sql.lower()
+        if re.search(r"\b(?:first|last|any_value)\s*\(", lowered_sql):
+            return (
+                "temporal measurement selection uses FIRST/LAST/ANY_VALUE; select the value "
+                "from the row with the earliest/latest date using a join or window function"
+            )
+        if re.search(
+            r"\b(?:max|min)\s*\(\s*(?:case\b[\s\S]{0,160}?\bthen\s*)?(?:cast\s*\(\s*)?[\w.\"]*\b(?:values?|readings?|measurements?)\b",
+            lowered_sql,
+        ):
+            return (
+                "temporal measurement selection aggregates the value with MIN/MAX(value); "
+                "select the measurement value on the row with the earliest/latest date using "
+                "a correlated subquery, join-back, or window function instead"
+            )
+    return ""
+
+
 def question_expects_multiple_values(question: str) -> bool:
     q = str(question or "")
     if len(q) < 12:
         return False
     return bool(re.search(r"\b(?:and|versus|vs\.?|both)\b", q, re.IGNORECASE))
+
+
+def _is_zeroish_result_value(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        try:
+            return float(value) == 0.0
+        except Exception:
+            return False
+    return str(value).strip().lower() in {"", "0", "0.0", "none", "null"}
 
 
 def classify_result_problem(result: dict[str, Any] | None, question: str = "") -> str:
@@ -253,6 +496,11 @@ def classify_result_problem(result: dict[str, Any] | None, question: str = "") -
         return "empty_result"
     if columns and all(all(row.get(col) is None for row in rows) for col in columns):
         return "all_null_result"
+    if columns and all(
+        all(_is_zeroish_result_value(row.get(col)) for col in columns)
+        for row in rows
+    ):
+        return "zero_result"
     if len(rows) == 1 and len(columns) >= 2 and question_expects_multiple_values(question):
         if any(rows[0].get(col) is None for col in columns):
             return "missing_values"
