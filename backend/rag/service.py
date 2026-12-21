@@ -188,11 +188,21 @@ _FILTER_STOPWORDS = {
 }
 _TABULAR_KEYWORDS = ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table")
 _TABULAR_QUESTION_CUE_RE = re.compile(
-    r"\b(total|sum|average|avg|mean|count|how many|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
+    r"\b(total|sum|average|avg|mean|count|how many|number of|max(?:imum)?|min(?:imum)?|group by|top\s+\d+|"
     r"highest|lowest|largest|smallest|percent(?:age)?|ratio|proportion|rate|increase|decrease|change|"
-    r"difference|rank|order|sort|compare)\b",
+    r"difference|rank|order|sort|compare|most recent|latest|earliest|first|last|aggregate|combined|"
+    r"summ?(?:ed|ing)?|median|mode|stddev|variance|trend|breakdown|distribution)\b",
     re.IGNORECASE,
 )
+
+
+def _is_analytical_question(question: str) -> bool:
+    """Return True when a prose-only fallback must not stand in for SQL."""
+    from backend.rag.answer_policy import detect_question_shape
+
+    if detect_question_shape(question) == "quantitative":
+        return True
+    return bool(_TABULAR_QUESTION_CUE_RE.search(str(question or "")))
 _SCHEMA_BOILERPLATE_TOKENS = {
     "duckdb", "table", "tables", "source", "header", "headers", "rows", "columns", "column",
     "sample", "schema", "min", "max", "object", "int64", "float64", "unknown",
@@ -1243,6 +1253,53 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
 
+    async def _stream_tabular_unavailable(
+        self,
+        message: str,
+        preset,
+        *,
+        session_id: int | None,
+        reason: str = "sql_unavailable",
+    ) -> AsyncIterator[str]:
+        answer = (
+            "I could not compute that from the connected tabular data, so I cannot provide "
+            "a reliable answer. Try naming the file, sheet, or column to narrow the query."
+        )
+        yield _sse("token", {"text": answer})
+        yield _sse("citations", {"citations": []})
+        yield _sse("confidence", compute_answer_confidence(
+            route="sql",
+            outcome=None,
+            supporting_citations=0,
+            total_citations=0,
+            answer=answer,
+            sql_rows=None,
+            refused=True,
+            question=message,
+        ))
+        ctx = await self.context_manager.build_prompt_messages(
+            system_prompt=build_system_prompt(preset),
+            user_message=message,
+            session_id=session_id,
+            domain_profile=preset.key,
+            n_ctx=self._n_ctx(),
+            evidence_hits=[],
+        )
+        self.context_manager.persist_turn(
+            session_id=ctx.session_id,
+            user_message=message,
+            assistant_message=answer,
+            citations=[],
+        )
+        yield _sse("done", {
+            "ok": True,
+            "refused": True,
+            "fallback_blocked": True,
+            "reason": reason,
+            "citations": [],
+            "session_id": ctx.session_id,
+        })
+
     async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
         schema_cards = find_schema_cards(message, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=24)
@@ -1278,6 +1335,10 @@ class RAGService:
                 return
             raw_sql = (resp.content or "").strip()
             if raw_sql.upper().startswith("NO_MATCH"):
+                if _is_analytical_question(message):
+                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                        yield ev
+                    return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
@@ -1294,12 +1355,20 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
             if (resp2.content or "").strip().upper().startswith("NO_MATCH"):
+                if _is_analytical_question(message):
+                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                        yield ev
+                    return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
             validation = validate_read_only_sql(_extract_sql_from_text(resp2.content), allowed_tables=allowed_tables)
         if not validation.ok:
+            if _is_analytical_question(message):
+                async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="invalid_sql"):
+                    yield ev
+                return
             yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
@@ -1329,6 +1398,10 @@ class RAGService:
                 return
             raw_fixed = (resp3.content or "").strip()
             if raw_fixed.upper().startswith("NO_MATCH"):
+                if _is_analytical_question(message):
+                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                        yield ev
+                    return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
@@ -1343,6 +1416,10 @@ class RAGService:
                 except Exception:
                     pass
         if result is None:
+            if _is_analytical_question(message):
+                async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):
+                    yield ev
+                return
             yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                 yield ev
@@ -1360,6 +1437,10 @@ class RAGService:
             except Exception:
                 strong_matches = []
             if not strong_matches:
+                if _is_analytical_question(message):
+                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="empty_result"):
+                        yield ev
+                    return
                 yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev

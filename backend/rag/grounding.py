@@ -29,6 +29,7 @@ _STRONG_REFUSAL_PATTERNS = [
         r"\bno information\b",
         r"\bno evidence\b",
         r"\bcould not be found\b",
+        r"\bcould not (?:compute|calculate|determine)\b",
         r"\bnot found in the (?:provided )?evidence\b",
     )
 ]

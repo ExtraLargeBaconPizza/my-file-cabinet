@@ -104,7 +104,7 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
         return [
             chunk
             async for chunk in svc._stream_tabular(
-                "total rows",
+                "What is the vendor row in Sheet1?",
                 get_domain_preset("general_business"),
                 {},
                 session_id=None,

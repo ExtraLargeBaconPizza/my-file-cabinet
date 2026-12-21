@@ -435,3 +435,71 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
     assert called["fallback"] is True
     assert all("event: sql_result" not in ev for ev in events)
     assert any("searching local documents instead" in ev for ev in events)
+
+
+def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retrieval_fallback(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0)")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "ledger.xlsx"),
+        "section_header": "Table Schema: Sheet1",
+        "text": "Table: Sheet1\nRows: 1\nColumns:\nvendor, amount",
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+    }
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
+
+    svc = RAGService(
+        llm=FakeSQLChatLLM("DROP TABLE tbl_1_sheet1"),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+    )
+    called = {"fallback": False}
+
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+        called["fallback"] = True
+        yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+    svc._stream_direct_lookup = fake_direct
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "How many rows are in the Sheet1 table?",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert called["fallback"] is False
+    assert all("event: sql_result" not in ev for ev in events)
+    assert any("could not compute" in ev for ev in events)
+    assert "fallback_blocked" in events[-1]

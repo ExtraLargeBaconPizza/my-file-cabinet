@@ -89,6 +89,7 @@ REFUSAL_PATTERNS = [
     r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned)\b",
     r"\bcould not be found\b",
     r"\bcould not be determined\b",
+    r"\bcould not (?:compute|calculate)\b",
     r"\bnot found in the (?:provided )?evidence\b",
 ]
 
