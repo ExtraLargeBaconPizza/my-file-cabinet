@@ -199,7 +199,67 @@ _SCHEMA_META_STOPTOKENS = {
     "xlsx", "xls", "json", "jsonl", "parquet", "source", "docs", "document", "documents",
     "index", "export", "report", "reports", "tbl",
 }
+_SCHEMA_GENERIC_TOKENS = {
+    "address", "addres", "city", "state", "county", "zip", "country",
+    "date", "dates", "day", "month", "year", "time", "recorded", "contained",
+    "id", "ids", "code", "codes", "type", "types", "status", "description", "desc",
+    "value", "values", "number", "numbers", "num", "name", "names", "first", "last", "middle",
+    "gender", "birthdate", "deathdate", "subject", "sender", "recipient", "email", "mail",
+    "patient", "patients", "person", "people", "condition", "conditions",
+    "medication", "medications", "encounter", "encounters", "entry", "entries",
+    "record", "records", "row", "rows", "item", "items", "data", "info",
+    "detail", "details", "note", "notes", "total", "count", "amount", "price",
+    "open", "sample", "report", "reports", "document", "documents", "doc", "docs",
+    "file", "files", "table", "tables", "sheet", "sheets", "list", "field", "fields",
+}
 _CHUNK_TAG_RE = re.compile(r"^\[[^\]]+\]\s*", re.MULTILINE)
+
+
+def _is_distinctive_schema_token(token: str) -> bool:
+    token = str(token or "").lower()
+    return (
+        len(token) >= 2
+        and token not in _SCHEMA_GENERIC_TOKENS
+        and token not in _SCHEMA_META_STOPTOKENS
+        and token not in _SCHEMA_BOILERPLATE_TOKENS
+        and not any(ch.isdigit() for ch in token)
+    )
+
+
+def _distinctive_schema_tokens(text: str) -> set[str]:
+    return {tok for tok in _query_tokens(text) if _is_distinctive_schema_token(tok)}
+
+
+def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
+    q = str(query or "").lower()
+    file_path = str(card.get("file_path") or "")
+    candidates = [
+        Path(file_path).name.lower(),
+        Path(file_path).stem.lower(),
+        str(card.get("table_name") or "").lower(),
+        str(card.get("sheet_name") or "").lower(),
+    ]
+    for name in candidates:
+        name = name.strip()
+        if len(name) >= 4 and re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", q):
+            return True
+    return False
+
+
+_UNCOUNTABLE_SCHEMA_TOKENS = {"series", "species", "news", "analysis", "basis", "thesis", "axis"}
+
+
+def _canonical_schema_token(token: str) -> str:
+    tok = str(token or "").lower()
+    if tok in _UNCOUNTABLE_SCHEMA_TOKENS:
+        return tok
+    if len(tok) > 4 and tok.endswith("ies"):
+        return tok[:-3] + "y"
+    if len(tok) > 4 and tok.endswith(("sses", "ches", "shes", "xes", "zes")):
+        return tok[:-2]
+    if len(tok) > 3 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
+        return tok[:-1]
+    return tok
 
 
 def _query_tokens(text: str) -> set[str]:
@@ -207,11 +267,9 @@ def _query_tokens(text: str) -> set[str]:
     for tok in re.findall(r"[a-z0-9]+", str(text or "").lower()):
         if len(tok) < 2 or tok in _FILTER_STOPWORDS or tok.isdigit():
             continue
-        out.add(tok)
-        if len(tok) > 3 and tok.endswith("es"):
-            out.add(tok[:-2])
-        elif len(tok) > 3 and tok.endswith("s"):
-            out.add(tok[:-1])
+        canonical = _canonical_schema_token(tok)
+        if len(canonical) >= 2:
+            out.add(canonical)
     return out
 
 
@@ -255,21 +313,26 @@ def _card_column_metadata(card: dict[str, Any]) -> tuple[list[str], list[str], s
 
 
 def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | None:
-    q_tokens = _query_tokens(query)
+    q_tokens = _distinctive_schema_tokens(query)
     if not q_tokens:
         return None
     q_lower = str(query or "").lower()
     file_name = Path(str(card.get("file_path") or "")).name
-    meta_tokens = _query_tokens(
+    meta_tokens = _distinctive_schema_tokens(
         " ".join([file_name, str(card.get("table_name") or ""), str(card.get("sheet_name") or "")])
-    ) - _SCHEMA_BOILERPLATE_TOKENS - _SCHEMA_META_STOPTOKENS
+    )
     names, headers, column_tokens = _card_column_metadata(card)
+    column_tokens = {
+        tok
+        for tok in column_tokens
+        if _is_distinctive_schema_token(tok)
+    }
     meta_overlap = q_tokens & meta_tokens
     col_overlap = q_tokens & (column_tokens - meta_tokens)
     phrase_hits: set[str] = set()
     for label in [*names, *headers]:
         value = str(label).strip().lower()
-        if len(value) < 3:
+        if len(value) < 3 or not _distinctive_schema_tokens(value):
             continue
         if re.search(rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])", q_lower):
             phrase_hits.add(value)
@@ -303,10 +366,16 @@ def match_indexed_tabular_tables(
         details = _card_match_details(query, card)
         if not details:
             continue
+        meta_overlap = details["meta_overlap"]
+        col_overlap = details["col_overlap"]
+        phrase_hits = details["phrase_hits"]
+        explicit_ref = _references_table_identity(query, card)
         accepted = bool(
-            details["meta_overlap"]
-            or len(details["col_overlap"]) >= 2
-            or (details["col_overlap"] and has_cue)
+            explicit_ref
+            or (has_cue and (meta_overlap or col_overlap or phrase_hits))
+            or len(meta_overlap) >= 2
+            or (meta_overlap and col_overlap)
+            or len(col_overlap) >= 2
         )
         if accepted and details["score"] > 0:
             matches.append((int(details["score"]), card))

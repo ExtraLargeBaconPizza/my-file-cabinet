@@ -81,6 +81,67 @@ def test_match_indexed_tabular_tables_uses_file_and_column_metadata(tmp_path: Pa
     assert generic_column_word == []
 
 
+def test_match_indexed_tabular_tables_rejects_generic_collisions_and_keeps_permit_tables(tmp_path: Path):
+    db = tmp_path / "tabular.duckdb"
+    init_duckdb(db)
+    with open_duckdb(db) as conn:
+        conn.execute(
+            'CREATE TABLE "tbl_10_patients" '
+            '("id" VARCHAR, "address" VARCHAR, "city" VARCHAR, "state" VARCHAR, "gender" VARCHAR, "birthdate" VARCHAR)'
+        )
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (10, "C:/docs/synthea_csv/patients.csv", "patients", 1, "{}"),
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_11_open_toronto_permits" '
+            '("permit_num" VARCHAR, "permit_status" VARCHAR, "issued_date" VARCHAR, "builder_name" VARCHAR)'
+        )
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (11, "C:/docs/open_toronto_permits.csv", "open_toronto_permits", 1, "{}"),
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_12_nyc_dob_permits_sample" '
+            '("job_number" VARCHAR, "permit_status" VARCHAR, "issuance_date" VARCHAR, "work_type" VARCHAR, "borough" VARCHAR)'
+        )
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (12, "C:/docs/nyc_dob_permits_sample.csv", "nyc_dob_permits_sample", 1, "{}"),
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_13_patient_40d21d8c_entry" '
+            '("recorded" VARCHAR, "series" VARCHAR, "code" VARCHAR, "description" VARCHAR)'
+        )
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (13, "C:/docs/synthea_fhir/Sharyl439_40d21d8c-1b90-ff08-b28e2da96950.json", "patient_40d21d8c_entry", 1, "{}"),
+        )
+
+    false_positive_queries = [
+        "What property address is inspected in the Sean Fogarty sample report?",
+        "What is the email address of the sender of the Enron message with subject \"Winter Ops Meeting\"?",
+        "In the Open Ottawa zoning sample, what is the CONS_DATE value for the feature with UNIQUEID ZN00001632?",
+        "Does HER2 immunoreactivity provide prognostic information in locally advanced urothelial carcinoma patients receiving adjuvant M-VEC chemotherapy?",
+        "For Synthea patient 40d21d8c-1b90-ff08-b28e2da96950, what is the recorded date of birth (YYYY-MM-DD)?",
+        "What science fantasy young adult series, told in first person, has a set of companion books?",
+    ]
+    for query in false_positive_queries:
+        assert match_indexed_tabular_tables(query, duckdb_path=db) == [], query
+
+    nyc_matches = match_indexed_tabular_tables(
+        "In the NYC DOB Permit Issuance sample, what is the permit status for job number 440551485 at 148-36 89TH AVENUE?",
+        duckdb_path=db,
+    )
+    assert nyc_matches and nyc_matches[0]["sheet_name"] == "nyc_dob_permits_sample"
+
+    toronto_matches = match_indexed_tabular_tables(
+        "In the Open Toronto permits dataset, what is the status of building permit 23 116563 BLD at 16 DONALBERT?",
+        duckdb_path=db,
+    )
+    assert toronto_matches and toronto_matches[0]["sheet_name"] == "open_toronto_permits"
+
+
 def test_find_schema_cards_merges_all_duckdb_columns_and_samples(tmp_path: Path):
     db = tmp_path / "tabular.duckdb"
     init_duckdb(db)
