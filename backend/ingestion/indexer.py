@@ -32,6 +32,58 @@ def _approx_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+def _hard_wrap_text(text: str, max_chars: int) -> list[str]:
+    remaining = str(text or "").strip()
+    chunks: list[str] = []
+    while remaining:
+        if len(remaining) <= max_chars:
+            chunks.append(remaining)
+            break
+        cut = remaining.rfind(" ", 0, max_chars + 1)
+        if cut < max_chars // 2:
+            cut = max_chars
+        piece = remaining[:cut].strip()
+        if piece:
+            chunks.append(piece)
+        remaining = remaining[cut:].lstrip()
+    return chunks
+
+
+def _split_oversized_text(text: str, max_tokens: int) -> list[str]:
+    text = str(text or "").strip()
+    if not text:
+        return []
+    if _approx_tokens(text) <= max_tokens * 1.3:
+        return [text]
+    max_chars = max(400, int(max_tokens * 4))
+
+    def accumulate(parts: list[str], joiner: str) -> list[str]:
+        out: list[str] = []
+        buf = ""
+        for part in parts:
+            part = part.strip()
+            if not part:
+                continue
+            pieces = _hard_wrap_text(part, max_chars) if len(part) > max_chars else [part]
+            for piece in pieces:
+                if buf and len(buf) + len(joiner) + len(piece) > max_chars:
+                    out.append(buf.strip())
+                    buf = piece
+                else:
+                    buf = f"{buf}{joiner}{piece}" if buf else piece
+        if buf.strip():
+            out.append(buf.strip())
+        return out
+
+    sentences = [part for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    if len(sentences) > 1:
+        return accumulate(sentences, " ")
+    lines = [part for part in text.splitlines() if part.strip()]
+    if len(lines) > 1:
+        return accumulate(lines, "\n")
+    return _hard_wrap_text(text, max_chars)
+
+
 def split_text_blocks(text: str, max_tokens: int = 750, overlap_tokens: int = 100) -> list[str]:
     text = text.strip()
     if not text:
@@ -62,23 +114,8 @@ def split_text_blocks(text: str, max_tokens: int = 750, overlap_tokens: int = 10
     if cur:
         chunks.append("\n\n".join(cur).strip())
     out: list[str] = []
-    for c in chunks:
-        if _approx_tokens(c) <= max_tokens * 1.3:
-            out.append(c)
-        else:
-            parts = re.split(r"(?<=[.!?])\s+", c)
-            buf = ""
-            for part in parts:
-                if not buf:
-                    buf = part
-                    continue
-                if _approx_tokens(buf + " " + part) > max_tokens:
-                    out.append(buf.strip())
-                    buf = part
-                else:
-                    buf += " " + part
-            if buf.strip():
-                out.append(buf.strip())
+    for chunk in chunks:
+        out.extend(_split_oversized_text(chunk, max_tokens))
     return out
 
 

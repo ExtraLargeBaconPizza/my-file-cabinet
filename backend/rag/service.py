@@ -89,7 +89,10 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                             sample_lines.append(json.dumps(record, ensure_ascii=False, default=str)[:500])
                     except Exception:
                         sample_lines = []
-                text = f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
+                text = (
+                    f"Source file: {file_path}\n"
+                    f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
+                )
                 if display_cols:
                     text += "\nColumns:\n- " + "\n- ".join(display_cols)
                 if sample_lines:

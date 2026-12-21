@@ -195,19 +195,35 @@ class GpuEmbeddingService:
             import httpx
 
             vectors: list[list[float]] = []
-            with httpx.Client(timeout=float(os.environ.get("BRIEFCASE_EMBED_TIMEOUT", "180"))) as client:
-                for start in range(0, len(texts), self.batch_size):
-                    batch = [str(t or "") for t in texts[start:start + self.batch_size]]
-                    payload = {"model": "local-embedding", "input": batch}
+            max_chars = max(256, int(os.environ.get("BRIEFCASE_EMBED_MAX_CHARS", "6000")))
+
+            def embed_batch(client: Any, batch: list[str]) -> list[list[float]]:
+                payload = {"model": "local-embedding", "input": batch}
+                try:
                     resp = client.post(f"http://127.0.0.1:{self.port}/v1/embeddings", json=payload)
                     resp.raise_for_status()
-                    data = resp.json()
-                    items = sorted(data.get("data") or [], key=lambda item: int(item.get("index", 0)))
-                    for item in items:
-                        vector = item.get("embedding")
-                        if not isinstance(vector, list) or not vector:
-                            raise RuntimeError("Embedding server returned an invalid vector")
-                        vectors.append(self._fit_dimension(vector))
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code == 400 and len(batch) > 1:
+                        mid = len(batch) // 2
+                        return embed_batch(client, batch[:mid]) + embed_batch(client, batch[mid:])
+                    if exc.response.status_code == 400 and len(batch[0]) > 512:
+                        half = len(batch[0]) // 2
+                        return embed_batch(client, [batch[0][:half]])
+                    raise
+                data = resp.json()
+                items = sorted(data.get("data") or [], key=lambda item: int(item.get("index", 0)))
+                out: list[list[float]] = []
+                for item in items:
+                    vector = item.get("embedding")
+                    if not isinstance(vector, list) or not vector:
+                        raise RuntimeError("Embedding server returned an invalid vector")
+                    out.append(self._fit_dimension(vector))
+                return out
+
+            with httpx.Client(timeout=float(os.environ.get("BRIEFCASE_EMBED_TIMEOUT", "180"))) as client:
+                for start in range(0, len(texts), self.batch_size):
+                    batch = [str(t or "")[:max_chars] for t in texts[start:start + self.batch_size]]
+                    vectors.extend(embed_batch(client, batch))
             if len(vectors) != len(texts):
                 raise RuntimeError("Embedding server returned an incomplete batch")
             return vectors

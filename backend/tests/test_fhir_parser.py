@@ -127,6 +127,19 @@ def test_fhir_parser_extracts_summary_encounter_chronology_and_notes(tmp_path: P
     assert all(header for header in sections)
 
 
+def test_chunk_split_handles_long_single_paragraph_fhir_blocks():
+    from backend.ingestion.indexer import _approx_tokens, split_text_blocks
+
+    text = "\n".join(
+        f"- Observation 2026-01-{(i % 28) + 1:02d}: Systolic Blood Pressure (8480-6) = {110 + (i % 30)} mm[Hg] [vital-signs]"
+        for i in range(300)
+    )
+    chunks = split_text_blocks(text, max_tokens=200, overlap_tokens=40)
+    assert len(chunks) > 1
+    assert all(_approx_tokens(chunk) <= 320 for chunk in chunks)
+    assert all(chunk.strip() for chunk in chunks)
+
+
 def test_fhir_parser_ignores_generic_json(tmp_path: Path):
     path = tmp_path / "plain.json"
     path.write_text(json.dumps({"name": "Jane", "items": [{"a": 1}]}), encoding="utf-8")
