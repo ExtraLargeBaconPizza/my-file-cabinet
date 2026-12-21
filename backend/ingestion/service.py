@@ -30,6 +30,7 @@ from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, del
 from backend.ingestion.parsers.audio_parser import AudioParser
 from backend.ingestion.parsers.container_parser import ContainerParser
 from backend.ingestion.parsers.docling_parser import DoclingParser
+from backend.ingestion.parsers.fhir_parser import FhirParser
 from backend.ingestion.parsers.image_parser import ImageParser
 from backend.ingestion.parsers.json_parser import JsonParser
 from backend.ingestion.parsers.tabular_parser import TabularParser
@@ -41,6 +42,7 @@ class ParserRegistry:
     def __init__(self, vlm_captioner=None):
         self.parsers = [
             TabularParser(),
+            FhirParser(),
             JsonParser(),
             ImageParser(vlm_captioner=vlm_captioner),
             ContainerParser(),
