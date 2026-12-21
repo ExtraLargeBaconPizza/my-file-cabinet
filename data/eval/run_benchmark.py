@@ -15,9 +15,10 @@ Primary metrics (see reports/*_summary.md for definitions):
   - Throughput estimate, route distribution, error rate
   - Peak/average system RAM and GPU VRAM during the run
 
-The runner uses an isolated copy of data/state.db by default so evaluation
-sessions do not pollute the user's chat history. LanceDB and DuckDB are read
-from the normal runtime locations.
+The runner uses isolated copies of data/state.db, data/tabular.duckdb, and
+data/lancedb_data by default so evaluation sessions do not pollute runtime
+storage or share tables across domains. Pass --rebuild-stores to ingest only
+the selected evaluation domains into a fresh temporary store.
 
 Requirements:
   - Backend virtualenv Python: backend/.venv/Scripts/python.exe (Windows)
@@ -505,6 +506,8 @@ def copy_state_db(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         dst.unlink()
+    if not src.exists():
+        return
     source = sqlite3.connect(str(src))
     target = sqlite3.connect(str(dst))
     try:
@@ -512,6 +515,102 @@ def copy_state_db(src: Path, dst: Path) -> None:
     finally:
         target.close()
         source.close()
+
+
+def copy_runtime_stores(temp_dir: Path, *, sqlite_path: Path, duckdb_path: Path, lancedb_dir: Path) -> None:
+    import shutil
+
+    copy_state_db(PROJECT_ROOT / "data" / "state.db", sqlite_path)
+    src_duck = PROJECT_ROOT / "data" / "tabular.duckdb"
+    if src_duck.exists():
+        shutil.copy2(src_duck, duckdb_path)
+        wal = Path(str(src_duck) + ".wal")
+        if wal.exists():
+            shutil.copy2(wal, Path(str(duckdb_path) + ".wal"))
+    src_lance = PROJECT_ROOT / "data" / "lancedb_data"
+    if src_lance.exists():
+        shutil.copytree(src_lance, lancedb_dir, dirs_exist_ok=True)
+
+
+def _build_fresh_eval_stores(
+    cases: list[dict[str, Any]],
+    eval_root: Path,
+    temp_dir: Path,
+) -> tuple[Path, Path, Path]:
+    """Create clean stores containing only the selected evaluation domains."""
+    from backend.ingestion.embeddings import resolve_embedder
+    from backend.ingestion.service import ingest_file
+    from backend.storage.duckdb_store import init_duckdb
+    from backend.storage.lancedb_store import init_lancedb
+    from backend.storage.sqlite_store import get_connection, init_sqlite, _utc_now
+
+    sqlite_path = temp_dir / "state.db"
+    duckdb_path = temp_dir / "tabular.duckdb"
+    lancedb_dir = temp_dir / "lancedb_data"
+    init_sqlite(sqlite_path)
+    init_duckdb(duckdb_path)
+    init_lancedb(lancedb_dir)
+
+    domains = sorted({str(c.get("domain") or "") for c in cases if c.get("domain")})
+    ingest_jobs: list[tuple[Path, int, Path]] = []
+    watched_roots: list[str] = []
+    conn = get_connection(sqlite_path)
+    try:
+        for domain in domains:
+            docs_dir = eval_root / domain / "docs"
+            entries: list[tuple[Path, int, Path]] = []
+            if docs_dir.is_dir():
+                root = docs_dir.resolve()
+                files = sorted(p for p in root.rglob("*") if p.is_file())
+                entries = [(p, 0, root) for p in files]
+            else:
+                source_paths: set[Path] = set()
+                for case in cases:
+                    if str(case.get("domain") or "") != domain:
+                        continue
+                    for rel in case.get("source_docs") or []:
+                        candidate = (eval_root / domain / str(rel)).resolve()
+                        if candidate.is_file():
+                            source_paths.add(candidate)
+                for candidate in sorted(source_paths):
+                    root = candidate.parent.resolve()
+                    entries.append((candidate, 0, root))
+            if not entries:
+                continue
+            root = entries[0][2]
+            watched_roots.append(str(root))
+            now = _utc_now()
+            row = conn.execute("SELECT id FROM watched_folders WHERE path=?", (str(root),)).fetchone()
+            if row:
+                folder_id = int(row["id"])
+            else:
+                cur = conn.execute(
+                    "INSERT INTO watched_folders(path, enabled, created_at, updated_at) VALUES (?,?,?,?)",
+                    (str(root), 1, now, now),
+                )
+                folder_id = int(cur.lastrowid)
+            ingest_jobs.extend((path, folder_id, root) for path, _, _ in entries)
+        conn.commit()
+    finally:
+        conn.close()
+
+    embedder = resolve_embedder()
+    print(f"Rebuilding fresh evaluation stores with {len(ingest_jobs)} source files...", flush=True)
+    for path, folder_id, _root in ingest_jobs:
+        try:
+            ingest_file(
+                path,
+                sqlite_path=sqlite_path,
+                lancedb_dir=lancedb_dir,
+                duckdb_path=duckdb_path,
+                watched_roots=watched_roots,
+                embedder=embedder,
+                folder_id=folder_id,
+                reason="rescan",
+            )
+        except Exception as exc:
+            print(f"  skipped {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return sqlite_path, duckdb_path, lancedb_dir
 
 
 async def judge_answer(
@@ -1189,15 +1288,27 @@ async def main_async(args: argparse.Namespace) -> int:
 
     temp_dir: Path | None = None
     sqlite_path: Path | None = None
+    duckdb_path: Path | None = None
+    lancedb_dir: Path | None = None
     if args.isolate_state:
         temp_dir = Path(tempfile.mkdtemp(prefix="mfc-eval-"))
         sqlite_path = temp_dir / "state.db"
-        copy_state_db(PROJECT_ROOT / "data" / "state.db", sqlite_path)
+        duckdb_path = temp_dir / "tabular.duckdb"
+        lancedb_dir = temp_dir / "lancedb_data"
+        if args.rebuild_stores:
+            sqlite_path, duckdb_path, lancedb_dir = _build_fresh_eval_stores(all_cases, eval_root, temp_dir)
+        else:
+            copy_runtime_stores(
+                temp_dir,
+                sqlite_path=sqlite_path,
+                duckdb_path=duckdb_path,
+                lancedb_dir=lancedb_dir,
+            )
         if args.keep_state_copy:
-            print(f"Isolated state copy: {sqlite_path}")
+            print(f"Isolated stores: {temp_dir}")
 
     llm = LlamaCppClient(base_url=args.llm_base_url, timeout=args.llm_timeout, enabled=True)
-    service = RAGService(llm=llm, sqlite_path=sqlite_path)
+    service = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duckdb_path, lancedb_dir=lancedb_dir)
     if getattr(args, "verification_mode", None):
         service.verifier.mode = str(args.verification_mode)
     service._n_ctx = lambda: args.n_ctx
@@ -1218,6 +1329,8 @@ async def main_async(args: argparse.Namespace) -> int:
         "environment": collect_environment(args),
         "llm_judge": bool(args.llm_judge),
         "verification_mode": service.verifier.mode,
+        "isolated_state": bool(args.isolate_state),
+        "rebuilt_stores": bool(args.isolate_state and args.rebuild_stores),
     }
     print(f"Running {len(all_cases)} cases from {eval_root} -> {cases_path}", flush=True)
     try:
@@ -1282,8 +1395,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-timeout", type=float, default=300.0)
     parser.add_argument("--n-ctx", type=int, default=32768)
     parser.add_argument("--isolate-state", action=argparse.BooleanOptionalAction, default=True,
-                        help="Use a temporary copy of data/state.db (default: true)")
-    parser.add_argument("--keep-state-copy", action="store_true", help="Keep isolated state copy for debugging")
+                        help="Use temporary copies of state.db, DuckDB, and LanceDB (default: true)")
+    parser.add_argument("--rebuild-stores", action="store_true",
+                        help="In isolated mode, build fresh stores by ingesting only the selected domains")
+    parser.add_argument("--keep-state-copy", action="store_true", help="Keep isolated stores for debugging")
     parser.add_argument("--verification-mode", choices=["off", "shadow", "enforce"], default=None,
                         help="Override configured answer verification mode (default: from app config)")
     parser.add_argument("--llm-judge", action="store_true",
