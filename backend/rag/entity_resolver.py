@@ -83,6 +83,15 @@ def _normalize_value(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+_IDENTIFIER_MENTION_RE = re.compile(
+    r"\b(?:"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|(?=[A-Za-z0-9_-]{4,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+"
+    r"|\d{5,}"
+    r")\b"
+)
+
+
 def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
     mentions: list[str] = []
 
@@ -103,12 +112,15 @@ def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
                 add(sub)
         else:
             add(item)
-    for m in re.finditer(r'"([^"]{3,120})"|\'([^\']{3,120})\'', str(query or "")):
+    query_text = str(query or "")
+    for m in re.finditer(r'"([^"]{3,120})"|\'([^\']{3,120})\'', query_text):
         add(m.group(1) or m.group(2))
+    for m in _IDENTIFIER_MENTION_RE.finditer(query_text):
+        add(m.group(0))
     if not mentions:
-        # Fallback for callers without router entities: quoted names, mixed-case
-        # names, and alphanumeric identifiers (excluding dates/years).
-        for m in re.finditer(r"\b(?:[A-Z][a-z]+[A-Za-z0-9]*|[A-Za-z]+\d+[A-Za-z0-9]*)\b", str(query or "")):
+        # Fallback for callers without router entities: mixed-case names and
+        # identifiers (excluding bare years/dates).
+        for m in re.finditer(r"\b(?:[A-Z][a-z]+[A-Za-z0-9]*|[A-Za-z]+\d+[A-Za-z0-9]*)\b", query_text):
             token = m.group(0)
             low = token.lower()
             if re.fullmatch(r"\d{4}", low) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", low):
@@ -185,7 +197,9 @@ def _candidate_columns(card: dict[str, Any], mentions: list[str]) -> list[str]:
             or (profiles.get(name) or {}).get("type")
             or ""
         ).upper()
-        if col_type and not any(token in col_type for token in ("CHAR", "TEXT", "STRING", "UUID")):
+        is_text = not col_type or any(token in col_type for token in ("CHAR", "TEXT", "STRING", "UUID"))
+        is_numeric = any(token in col_type for token in ("INT", "DOUBLE", "DECIMAL", "NUMERIC", "FLOAT", "REAL"))
+        if not is_text and not (has_digits and is_numeric):
             continue
         header = str(headers[idx]) if idx < len(headers) else ""
         label = f"{name} {header}".lower()
@@ -198,6 +212,12 @@ def _candidate_columns(card: dict[str, Any], mentions: list[str]) -> list[str]:
             score = 5
         if re.search(r"(^|_)id$", name, re.IGNORECASE):
             score = 4 if has_digits else 0
+        if has_digits and re.search(
+            r"(^|_)(id|code|num|number|uniqueid|key|job|permit|patient|encounter|record)(_|$)|uniqueid|job__|permit__",
+            label,
+            re.IGNORECASE,
+        ):
+            score = max(score, 8 if is_text else 6)
         if score > 0:
             scored.append((score, -idx, name))
     scored.sort(reverse=True)

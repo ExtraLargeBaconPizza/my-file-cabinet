@@ -117,13 +117,24 @@ def test_match_indexed_tabular_tables_rejects_generic_collisions_and_keeps_permi
             "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
             (13, "C:/docs/synthea_fhir/Sharyl439_40d21d8c-1b90-ff08-b28e2da96950.json", "patient_40d21d8c_entry", 1, "{}"),
         )
+        conn.execute(
+            'CREATE TABLE "tbl_14_open_ottawa_zoning_sample" '
+            '("objectid" BIGINT, "uniqueid" VARCHAR, "zone_code" VARCHAR, "zone_main" VARCHAR, '
+            '"cons_date" VARCHAR, "zname_en" VARCHAR, "parentzone" VARCHAR, "bylaw_num" VARCHAR)'
+        )
+        conn.execute(
+            "INSERT INTO \"tbl_14_open_ottawa_zoning_sample\" VALUES (1, 'ZN00000664', 'O1', 'O1', 'June 25, 2008', 'Open Space Zones', 'O1', ' ') "
+        )
+        conn.execute(
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
+            (14, "C:/docs/open_ottawa_zoning_sample.geojson", "open_ottawa_zoning_sample", 1,
+             json.dumps({"UNIQUEID": "UNIQUEID", "ZONE_CODE": "ZONE_CODE", "CONS_DATE": "CONS_DATE"})),
+        )
 
     false_positive_queries = [
         "What property address is inspected in the Sean Fogarty sample report?",
         "What is the email address of the sender of the Enron message with subject \"Winter Ops Meeting\"?",
-        "In the Open Ottawa zoning sample, what is the CONS_DATE value for the feature with UNIQUEID ZN00001632?",
         "Does HER2 immunoreactivity provide prognostic information in locally advanced urothelial carcinoma patients receiving adjuvant M-VEC chemotherapy?",
-        "For Synthea patient 40d21d8c-1b90-ff08-b28e2da96950, what is the recorded date of birth (YYYY-MM-DD)?",
         "What science fantasy young adult series, told in first person, has a set of companion books?",
     ]
     for query in false_positive_queries:
@@ -134,6 +145,18 @@ def test_match_indexed_tabular_tables_rejects_generic_collisions_and_keeps_permi
         duckdb_path=db,
     )
     assert nyc_matches and nyc_matches[0]["sheet_name"] == "nyc_dob_permits_sample"
+
+    ottawa_matches = match_indexed_tabular_tables(
+        "In the Open Ottawa zoning sample, what is the CONS_DATE value for the feature with UNIQUEID ZN00001632?",
+        duckdb_path=db,
+    )
+    assert ottawa_matches and ottawa_matches[0]["sheet_name"] == "open_ottawa_zoning_sample"
+
+    synthea_matches = match_indexed_tabular_tables(
+        "For Synthea patient 40d21d8c-1b90-ff08-b28e2da96950, what is the recorded date of birth (YYYY-MM-DD)?",
+        duckdb_path=db,
+    )
+    assert synthea_matches
 
     toronto_matches = match_indexed_tabular_tables(
         "In the Open Toronto permits dataset, what is the status of building permit 23 116563 BLD at 16 DONALBERT?",

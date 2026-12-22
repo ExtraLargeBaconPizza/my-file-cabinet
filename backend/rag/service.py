@@ -455,6 +455,88 @@ def _card_column_metadata(card: dict[str, Any]) -> tuple[list[str], list[str], s
     return names, headers, tokens
 
 
+_QUERY_IDENTIFIER_RE = re.compile(
+    r"\b(?:"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|(?=[A-Za-z0-9_-]{5,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+"
+    r"|\d{5,}"
+    r")\b"
+)
+_RECORD_STOPWORDS = {
+    "a", "an", "the", "and", "or", "of", "in", "on", "at", "for", "to", "from", "by", "as",
+    "is", "are", "was", "were", "be", "been", "being", "what", "which", "who", "whom", "whose",
+    "where", "when", "why", "how", "many", "much", "does", "do", "did", "has", "have", "had",
+    "will", "would", "should", "can", "could", "about", "there", "their", "them", "they", "we",
+    "you", "your", "our", "it", "its", "this", "that", "these", "those", "with", "under", "within",
+    "sample", "dataset", "data", "file", "files", "table", "tables", "sheet", "csv", "tsv", "json",
+    "jsonl", "geojson", "report", "reports", "document", "documents", "row", "rows", "entry",
+    "entries", "value", "values", "recorded", "feature", "features", "field", "fields", "column",
+    "columns", "list", "show", "give", "find", "total", "number", "numbers", "record", "records",
+}
+
+
+def _query_identifiers(query: str) -> list[str]:
+    seen: list[str] = []
+    for match in _QUERY_IDENTIFIER_RE.finditer(str(query or "")):
+        value = match.group(0).strip()
+        low = value.lower()
+        if low in {"yyyy-mm-dd", "yyyy", "mm-dd"}:
+            continue
+        if value not in seen:
+            seen.append(value)
+    return seen[:12]
+
+
+def _record_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in re.findall(r"[a-z0-9]+", str(text or "").lower()):
+        if len(raw) < 2 or raw in _RECORD_STOPWORDS:
+            continue
+        canonical = _canonical_schema_token(raw)
+        if len(canonical) >= 2 and canonical not in _RECORD_STOPWORDS:
+            tokens.add(canonical)
+    return tokens
+
+
+def _record_token_hits(query_tokens: set[str], hay_words: set[str]) -> set[str]:
+    hits: set[str] = set()
+    for token in query_tokens:
+        if token in hay_words:
+            hits.add(token)
+            continue
+        if len(token) < 4:
+            continue
+        if any(token in word or word in token for word in hay_words if len(word) >= 4):
+            hits.add(token)
+    return hits
+
+
+def _card_record_details(query: str, card: dict[str, Any]) -> dict[str, Any]:
+    query_tokens = _record_tokens(query)
+    identity = " ".join([
+        Path(str(card.get("file_path") or "")).stem,
+        str(card.get("file_path") or ""),
+        str(card.get("sheet_name") or ""),
+        str(card.get("table_name") or ""),
+        str(card.get("dataset_label") or ""),
+    ])
+    columns = " ".join(
+        [str(x) for x in (card.get("column_names") or [])]
+        + [str(x) for x in (card.get("column_headers") or [])]
+    )
+    meta_words = _record_tokens(identity)
+    col_words = _record_tokens(columns)
+    meta_hits = _record_token_hits(query_tokens, meta_words)
+    col_hits = _record_token_hits(query_tokens, col_words)
+    identifiers = _query_identifiers(query)
+    return {
+        "meta_hits": meta_hits,
+        "col_hits": col_hits,
+        "identifiers": identifiers,
+        "score": 3 * len(meta_hits) + len(col_hits) + (2 if identifiers else 0),
+    }
+
+
 def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | None:
     q_tokens = _distinctive_schema_tokens(query)
     if not q_tokens:
@@ -507,21 +589,38 @@ def match_indexed_tabular_tables(
     matches: list[tuple[int, dict[str, Any]]] = []
     for card in cards:
         details = _card_match_details(query, card)
-        if not details:
-            continue
-        meta_overlap = details["meta_overlap"]
-        col_overlap = details["col_overlap"]
-        phrase_hits = details["phrase_hits"]
-        explicit_ref = _references_table_identity(query, card)
-        accepted = bool(
-            explicit_ref
-            or (has_cue and (meta_overlap or col_overlap or phrase_hits))
-            or len(meta_overlap) >= 2
-            or (meta_overlap and col_overlap)
-            or len(col_overlap) >= 2
+        record = _card_record_details(query, card)
+        record_accepted = bool(
+            record["identifiers"]
+            and (record["meta_hits"] or record["col_hits"])
+        ) or bool(
+            len(record["col_hits"]) >= 2
+            and len(record["meta_hits"]) >= 1
+            and re.search(
+                r"\b(?:sample|dataset|feature|record|row|entry|describe|description|status|date|value|uniqueid|code)\b",
+                str(query or "").lower(),
+            )
         )
-        if accepted and details["score"] > 0:
-            matches.append((int(details["score"]), card))
+        legacy_accepted = False
+        if details is not None:
+            meta_overlap = details["meta_overlap"]
+            col_overlap = details["col_overlap"]
+            phrase_hits = details["phrase_hits"]
+            explicit_ref = _references_table_identity(query, card)
+            legacy_accepted = bool(
+                explicit_ref
+                or (has_cue and (meta_overlap or col_overlap or phrase_hits))
+                or len(meta_overlap) >= 2
+                or (meta_overlap and col_overlap)
+                or len(col_overlap) >= 2
+            )
+        if legacy_accepted or record_accepted:
+            match_score = max(
+                int(details["score"]) if details else 0,
+                int(record["score"]) if record_accepted else 0,
+            )
+            if match_score > 0:
+                matches.append((match_score, card))
     if not matches:
         return []
     matches.sort(key=lambda item: item[0], reverse=True)

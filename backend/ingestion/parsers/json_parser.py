@@ -42,25 +42,39 @@ class JsonParser(BaseParser):
         return ParseResult(blocks=[ParseBlock(text=str(data), section_header=p.stem)])
 
     def _geojson_features(self, data: dict[str, Any], name: str) -> ParseResult:
+        from .tabular_parser import TabularParser
+
         features = [f for f in (data.get("features") or []) if isinstance(f, dict)]
+        records: list[dict[str, Any]] = []
         lines: list[str] = []
         for idx, feature in enumerate(features):
             props = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
+            geometry = feature.get("geometry") if isinstance(feature.get("geometry"), dict) else {}
+            row = dict(props)
+            if geometry.get("type"):
+                row.setdefault("geometry_type", geometry.get("type"))
+            records.append(row)
             parts = [f"{k}={props.get(k)}" for k in sorted(props.keys()) if str(props.get(k, "")).strip()]
-            if parts:
+            if parts and idx < 10:
                 lines.append(f"Feature {idx}: " + ", ".join(parts))
         blocks: list[ParseBlock] = []
-        for start in range(0, len(lines), 25):
-            blocks.append(
-                ParseBlock(
-                    text="\n".join(lines[start:start + 25]),
-                    section_header=f"GeoJSON features: {name}",
-                    metadata={"kind": "geojson_features"},
-                )
+        tables: list[dict[str, Any]] = []
+        if records:
+            df = pd.json_normalize(records)
+            if len(df.columns) >= 2 and len(df) >= 1:
+                table = TabularParser()._df_to_table(df, name)
+                tables.append(table)
+                blocks.append(TabularParser()._schema_card_block(table))
+        summary_lines = [f"GeoJSON {name}: {len(features)} feature(s)"]
+        summary_lines.extend(lines)
+        blocks.append(
+            ParseBlock(
+                text="\n".join(summary_lines),
+                section_header=f"GeoJSON features: {name}",
+                metadata={"kind": "geojson_features"},
             )
-        if not blocks:
-            blocks.append(ParseBlock(text=f"{name}: GeoJSON with {len(features)} features", section_header=name))
-        return ParseResult(blocks=blocks)
+        )
+        return ParseResult(blocks=blocks, tables=tables)
 
     def _tabular_or_nested(self, records: list[Any], name: str) -> ParseResult:
         if records and all(isinstance(r, dict) for r in records):
