@@ -509,10 +509,23 @@ class FolderWatcherService:
         except Exception:
             pass
 
+    def _start_summary_enrichment(self) -> None:
+        try:
+            from backend.rag.summary_enrichment import start_background_enrichment
+
+            start_background_enrichment(
+                sqlite_path=self.sqlite_path,
+                lancedb_dir=self.lancedb_dir,
+                max_sections=8,
+            )
+        except Exception:
+            pass
+
     def _finalize_live_batch(self) -> None:
         self._flush_job_done_buffer()
         self._refresh_retrieval_indexes()
         self._shutdown_aux_models()
+        self._start_summary_enrichment()
 
     def start_batched_batch(self, items: list[Any], *, action: str = "upsert", active_folder: str = "") -> dict[str, Any]:
         resolved = self.controller._resolve_items(items, action, active_folder)
@@ -531,6 +544,7 @@ class FolderWatcherService:
             self._flush_job_done_buffer()
             self._refresh_retrieval_indexes()
             self._shutdown_aux_models()
+            self._start_summary_enrichment()
 
         return self.controller.start_batch(items, action=action, active_folder=active_folder, processor=processor, finalizer=finalizer)
 

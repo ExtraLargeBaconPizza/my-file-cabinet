@@ -434,6 +434,30 @@ class HybridRetriever:
             "threshold": threshold,
         }
 
+    def fetch_full_document_chunks(
+        self,
+        file_paths: list[str],
+        *,
+        filters: dict[str, Any] | None = None,
+        limit_per_path: int = 200,
+    ) -> list[RetrievedChunk]:
+        """Fetch all indexed chunks for target documents in source order."""
+        filters = filters or {}
+        path_order = {str(p): idx for idx, p in enumerate(file_paths) if p}
+        rows = [
+            row for row in self.fetch_document_rows(file_paths, limit_per_path=limit_per_path)
+            if self._passes_filters(row, filters)
+        ]
+        if not rows:
+            return []
+        rows.sort(
+            key=lambda row: (
+                path_order.get(str(row.get("file_path") or ""), 9999),
+                self._chunk_ordinal(row) if self._chunk_ordinal(row) is not None else 10**9,
+            )
+        )
+        return self._rows_to_chunks(rows)
+
     @staticmethod
     def _mmr_select(candidates: list[dict[str, Any]], top_k: int, *, lambda_: float = 0.85) -> list[dict[str, Any]]:
         if len(candidates) <= top_k:

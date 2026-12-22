@@ -33,6 +33,7 @@ from backend.ingestion import ocr as ocr_module
 from backend.ingestion.embeddings import embedding_version_for, resolve_embedder
 from backend.ingestion.extraction_cache import EXTRACTOR_VERSION, get_cached_extraction, store_cached_extraction
 from backend.ingestion.formats import classify_file
+from backend.ingestion.hierarchy import store_document_sections
 from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, delete_chunks_for_file, upsert_chunks_to_lancedb
 from backend.ingestion.parsers.audio_parser import AudioParser
 from backend.ingestion.parsers.container_parser import ContainerParser
@@ -631,6 +632,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             chunk_batcher.stage_drafts(drafts)
         else:
             upsert_chunks_to_lancedb(drafts, lancedb_dir)
+        store_document_sections(conn, file_id, content_hash=file_hash, drafts=drafts)
         if entities:
             insert_entity_links(conn, file_id, entities, commit=False)
 

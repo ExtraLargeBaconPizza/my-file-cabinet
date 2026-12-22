@@ -315,6 +315,61 @@ class ContextManager:
         finally:
             conn.close()
 
+    async def build_synthesis_messages(
+        self,
+        *,
+        system_prompt: str,
+        user_message: str,
+        session_id: int | None,
+        domain_profile: str,
+        n_ctx: int,
+        evidence_hits: list[Any] | None = None,
+        evidence_token_budget: int | None = None,
+    ) -> BuiltContext:
+        """Build a dedicated synthesis prompt with a larger ephemeral evidence zone."""
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
+            sid = int(session["id"])
+            n_ctx = max(2048, int(n_ctx or 8192))
+            system_budget = max(512, min(2200, int(n_ctx * 0.12)))
+            zone_a = self._trim_to_tokens(str(system_prompt or "").strip(), system_budget)
+            if evidence_token_budget is None:
+                evidence_token_budget = max(512, int(n_ctx * 0.62))
+            zone_d, overflow = self._format_evidence(
+                evidence_hits or [],
+                max(512, int(evidence_token_budget)),
+                query=user_message,
+            )
+            user_content = user_message
+            if zone_d:
+                user_content = (
+                    f"Question:\n{user_message}\n\n"
+                    f"Evidence (ordered source material for this turn only):\n{zone_d}\n\n"
+                    "Write the answer using only this evidence. Preserve speaker/source attribution and include inline citations "
+                    "in the exact form [[cite:FILE_ID:PAGE:CHUNK_ID]] using the chunk_id from the evidence headers."
+                )
+            messages: list[dict[str, str]] = [
+                {"role": "system", "content": zone_a},
+                {"role": "user", "content": user_content},
+            ]
+            return BuiltContext(
+                messages=messages,
+                session_id=sid,
+                summary_text="",
+                summary_updated=False,
+                pruned_history_messages=0,
+                evidence_text=zone_d,
+                overflow_reduced=overflow,
+                stats={
+                    "n_ctx": n_ctx,
+                    "zone_tokens": {"A": estimate_tokens(zone_a), "D": estimate_tokens(zone_d)},
+                    "synthesis": True,
+                },
+            )
+        finally:
+            conn.close()
+
     def persist_turn(
         self,
         *,
