@@ -400,22 +400,6 @@ def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
     return False
 
 
-def _table_sample_tokens(card: dict[str, Any]) -> set[str]:
-    parts: list[str] = []
-    for row in (card.get("sample_rows") or [])[:5]:
-        if isinstance(row, dict):
-            parts.append(" ".join(f"{k} {v}" for k, v in row.items()))
-        else:
-            parts.append(str(row))
-    if not parts:
-        text = str(card.get("text") or "")
-        if "Sample rows:" in text:
-            parts.append(text.split("Sample rows:", 1)[1])
-    if not parts:
-        return set()
-    return _distinctive_schema_tokens(" ".join(parts))
-
-
 _UNCOUNTABLE_SCHEMA_TOKENS = {"series", "species", "news", "analysis", "basis", "thesis", "axis"}
 
 
@@ -592,15 +576,12 @@ def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | No
             continue
         if re.search(rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])", q_lower):
             phrase_hits.add(value)
-    sample_tokens = _table_sample_tokens(card)
-    sample_overlap = (q_tokens & sample_tokens) - meta_overlap - col_overlap
-    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits) + 2 * min(4, len(sample_overlap))
+    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits)
     return {
         "score": score,
         "meta_overlap": meta_overlap,
         "col_overlap": col_overlap,
         "phrase_hits": phrase_hits,
-        "sample_overlap": sample_overlap,
     }
 
 
@@ -646,11 +627,8 @@ def match_indexed_tabular_tables(
             col_overlap = details["col_overlap"]
             phrase_hits = details["phrase_hits"]
             explicit_ref = _references_table_identity(query, card)
-            suffix = Path(str(card.get("file_path") or "")).suffix.lower()
-            native_table = suffix in {".csv", ".tsv", ".xlsx", ".xls", ".ods", ".parquet", ".json", ".jsonl", ".ndjson", ".geojson"}
-            explicit_ok = explicit_ref and (native_table or has_cue or record_accepted)
             legacy_accepted = bool(
-                explicit_ok
+                explicit_ref
                 or (has_cue and (meta_overlap or col_overlap or phrase_hits))
             )
         if legacy_accepted or record_accepted:
@@ -762,7 +740,6 @@ def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
     ]
     col_tokens = _query_tokens(" ".join(columns))
     score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
-    score += 2 * min(4, len(_distinctive_schema_tokens(query) & _table_sample_tokens(card)))
     if _references_table_identity(query, card):
         score += 10
     return score
@@ -1878,8 +1855,6 @@ class RAGService:
             dist_score = 3 * len(query_distinct & id_tokens) + len(query_distinct & col_tokens)
             if _references_table_identity(message, card):
                 dist_score += 15
-            sample_hits = query_distinct & _table_sample_tokens(card)
-            dist_score += min(4, len(sample_hits)) * 2
             broad_score = _tabular_card_score(message, card)
             rank_score = dist_score * 3.0 + broad_score
             if rank_score > 0:

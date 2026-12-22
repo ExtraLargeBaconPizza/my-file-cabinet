@@ -5,8 +5,6 @@ import html as html_module
 import json
 import os
 import re
-import subprocess
-import sys
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
@@ -15,13 +13,6 @@ from typing import Any
 from backend.ingestion import ocr as ocr_module
 
 from .base import BaseParser, ParseBlock, ParseResult
-from .table_extract import (
-    extract_pipe_tables,
-    extract_pipe_tables_from_blocks,
-    sanitize_sheet_prefix,
-    table_schema_block,
-    tables_from_row_groups,
-)
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -69,55 +60,6 @@ class _HTMLTextExtractor(HTMLParser):
         return "\n".join(lines)
 
 
-class _HTMLTableCollector(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.tables: list[list[list[str]]] = []
-        self._table_depth = 0
-        self._tables_stack: list[list[list[str]]] = []
-        self._row: list[str] | None = None
-        self._cell: list[str] | None = None
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        tag = tag.lower()
-        if tag == "table":
-            self._table_depth += 1
-            if self._table_depth == 1:
-                self._tables_stack.append([])
-            return
-        if self._table_depth == 0:
-            return
-        if tag == "tr" and self._table_depth == 1:
-            self._row = []
-        elif tag in {"td", "th"} and self._table_depth == 1:
-            self._cell = []
-        elif tag == "br" and self._cell is not None:
-            self._cell.append(" ")
-
-    def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag == "table":
-            if self._table_depth == 1 and self._tables_stack:
-                rows = self._tables_stack.pop()
-                if rows:
-                    self.tables.append(rows)
-            self._table_depth = max(0, self._table_depth - 1)
-            return
-        if self._table_depth != 1:
-            return
-        if tag in {"td", "th"} and self._cell is not None and self._row is not None:
-            self._row.append(" ".join("".join(self._cell).split()))
-            self._cell = None
-        elif tag == "tr" and self._row is not None:
-            if any(cell.strip() for cell in self._row) and self._tables_stack:
-                self._tables_stack[-1].append(self._row)
-            self._row = None
-
-    def handle_data(self, data: str) -> None:
-        if self._cell is not None:
-            self._cell.append(data)
-
-
 class DocumentParser(BaseParser):
     extensions = (
         ".pdf", ".docx", ".pptx", ".html", ".htm", ".mht",
@@ -146,16 +88,6 @@ class DocumentParser(BaseParser):
         parser.feed(raw_html)
         parser.close()
         return parser.text()
-
-    @staticmethod
-    def _extract_html_tables(raw_html: str) -> list[list[list[str]]]:
-        parser = _HTMLTableCollector()
-        try:
-            parser.feed(raw_html)
-            parser.close()
-        except Exception:
-            return []
-        return parser.tables
 
     @staticmethod
     def _decode_text_bytes(raw: bytes) -> str:
@@ -188,27 +120,25 @@ class DocumentParser(BaseParser):
     def parse(self, path: str, *, virtual_path: str | None = None) -> ParseResult:
         p = Path(path)
         ext = p.suffix.lower()
-        name_prefix = sanitize_sheet_prefix(p)
         try:
             if ext in {".md", ".txt"}:
                 text = self._decode_text_bytes(p.read_bytes())
-                return self._parse_text_document(text, name_prefix=name_prefix, page_number=0)
+                return self._parse_text_document(text, page_number=0)
             if ext in {".html", ".htm", ".mht"}:
                 raw = p.read_bytes()
                 markup = self._mht_html(raw) if ext == ".mht" else self._decode_text_bytes(raw)
-                return self._parse_html_document(markup, name_prefix=name_prefix)
+                return self._parse_html_document(markup)
             if ext == ".pdf":
-                return self._parse_pdf(p, name_prefix=name_prefix)
+                return self._parse_pdf(p)
             if ext == ".docx":
-                return self._parse_docx(p, name_prefix=name_prefix)
+                return self._parse_docx(p)
             if ext == ".pptx":
-                return self._parse_pptx(p, name_prefix=name_prefix)
+                return self._parse_pptx(p)
             if ext == ".odt":
-                return self._parse_odt(p, name_prefix=name_prefix)
+                return self._parse_odt(p)
             if ext == ".rtf":
                 raw = self._decode_text_bytes(p.read_bytes())
-                text = self._strip_rtf(raw)
-                res = self._parse_text_document(text, name_prefix=name_prefix, page_number=0)
+                res = self._parse_text_document(self._strip_rtf(raw), page_number=0)
                 res.warning = f"Basic extraction used for {p.name}."
                 return res
         except Exception as exc:
@@ -225,27 +155,16 @@ class DocumentParser(BaseParser):
             warning=f"Basic extraction used for {p.name}.",
         )
 
-    def _parse_text_document(self, text: str, *, name_prefix: str, page_number: int) -> ParseResult:
+    def _parse_text_document(self, text: str, *, page_number: int) -> ParseResult:
         blocks = self._parse_plain_text(text)
         for block in blocks:
             if not block.page_number and page_number:
                 block.page_number = page_number
-        tables, schema_blocks = extract_pipe_tables_from_blocks(blocks, name_prefix=name_prefix)
-        blocks.extend(schema_blocks)
-        return ParseResult(blocks=blocks, tables=tables)
+        return ParseResult(blocks=blocks)
 
-    def _parse_html_document(self, markup: str, *, name_prefix: str) -> ParseResult:
+    def _parse_html_document(self, markup: str) -> ParseResult:
         text = self._extract_html_text(markup)
-        blocks = self._parse_plain_text(text)
-        pipe_tables, pipe_schema_blocks = extract_pipe_tables_from_blocks(blocks, name_prefix=name_prefix)
-        html_groups = [
-            (rows, 0, f"html_table_{idx}")
-            for idx, rows in enumerate(self._extract_html_tables(markup), start=1)
-        ]
-        html_tables, html_schema_blocks = tables_from_row_groups(html_groups, name_prefix=name_prefix)
-        blocks.extend(pipe_schema_blocks)
-        blocks.extend(html_schema_blocks)
-        return ParseResult(blocks=blocks, tables=pipe_tables + html_tables)
+        return self._parse_text_document(text, page_number=0)
 
     def _parse_plain_text(self, text: str) -> list[ParseBlock]:
         blocks: list[ParseBlock] = []
@@ -277,45 +196,9 @@ class DocumentParser(BaseParser):
         text = text.replace("{", "").replace("}", "")
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
-    @staticmethod
-    def _extract_pdf_tables_isolated(p: Path) -> tuple[list[tuple[list[list[Any]] | None, int, str]], list[str]]:
-        """Run PyMuPDF table detection in a child process so native faults cannot kill ingestion."""
-        worker = Path(__file__).with_name("pdf_tables_worker.py")
-        warnings: list[str] = []
-        groups: list[tuple[list[list[Any]] | None, int, str]] = []
-        try:
-            proc = subprocess.run(
-                [sys.executable, str(worker), str(p)],
-                capture_output=True,
-                text=True,
-                timeout=90,
-                **({"creationflags": 0x08000000} if sys.platform == "win32" else {}),
-            )
-        except subprocess.TimeoutExpired:
-            return [], [f"PDF table detection timed out for {p.name}; extracted text preserved."]
-        except Exception as exc:
-            return [], [f"PDF table detection could not run for {p.name}: {exc}"]
-        for line in (proc.stdout or "").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except Exception:
-                continue
-            if isinstance(obj, dict) and obj.get("rows"):
-                page_no = int(obj.get("page") or 0)
-                idx = int(obj.get("index") or 0) or (len(groups) + 1)
-                groups.append((obj["rows"], page_no, f"p{page_no}_t{idx}"))
-        if proc.returncode != 0:
-            detail = "native table engine stopped early" if proc.returncode not in (1, 2) else "table detection unavailable"
-            warnings.append(f"PDF {detail} for {p.name}; extracted text preserved.")
-        return groups, warnings
-
-    def _parse_pdf(self, p: Path, *, name_prefix: str) -> ParseResult:
+    def _parse_pdf(self, p: Path) -> ParseResult:
         warnings: list[str] = []
         blocks: list[ParseBlock] = []
-        table_groups: list[tuple[list[list[Any]] | None, int, str]] = []
         ocr_pages = 0
         low_quality_pages: list[int] = []
         try:
@@ -363,7 +246,6 @@ class DocumentParser(BaseParser):
                             metadata={"kind": "pdf_page"},
                         )
                     )
-                    # Table detection is isolated in a worker process after text extraction.
                 if low_quality_pages:
                     selected = low_quality_pages[:max_pages]
                     if len(low_quality_pages) > max_pages:
@@ -394,8 +276,6 @@ class DocumentParser(BaseParser):
                     doc.close()
                 except Exception:
                     pass
-            table_groups, table_warnings = self._extract_pdf_tables_isolated(p)
-            warnings.extend(table_warnings)
         else:
             try:
                 from pypdf import PdfReader  # type: ignore
@@ -410,17 +290,14 @@ class DocumentParser(BaseParser):
                             metadata={"kind": "pdf_page"},
                         )
                     )
-                warnings.append(f"Layout/table extraction unavailable for {p.name}; used basic PDF text.")
+                warnings.append(f"Basic PDF text extraction used for {p.name}.")
             except Exception as exc:
                 return ParseResult(
                     blocks=[ParseBlock(text=f"[No extractable text in {p.name}]", section_header=p.name)],
                     warning=f"Could not read PDF {p.name}: {exc}",
                 )
-
-        tables, schema_blocks = tables_from_row_groups(table_groups, name_prefix=name_prefix)
-        blocks.extend(schema_blocks)
         ocr_conf = None
-        combined = "\n".join(block.text for block in blocks if not str(block.metadata.get("kind", "")).startswith("table_schema")).strip()
+        combined = "\n".join(block.text for block in blocks).strip()
         if combined and not ocr_pages:
             alpha = sum(ch.isalnum() for ch in combined)
             ratio = alpha / max(1, len(combined))
@@ -432,13 +309,12 @@ class DocumentParser(BaseParser):
         warning = "; ".join(dict.fromkeys(w for w in warnings if w)) or None
         return ParseResult(
             blocks=blocks,
-            tables=tables,
             warning=warning,
             ocr_confidence=ocr_conf,
             metadata={"ocr_pages": ocr_pages},
         )
 
-    def _parse_docx(self, p: Path, *, name_prefix: str) -> ParseResult:
+    def _parse_docx(self, p: Path) -> ParseResult:
         import docx  # type: ignore
 
         document = docx.Document(str(p))
@@ -472,20 +348,9 @@ class DocumentParser(BaseParser):
         flush()
         if not blocks:
             blocks = [ParseBlock(text=p.stem, section_header=p.stem)]
+        return ParseResult(blocks=blocks)
 
-        row_groups: list[tuple[list[list[Any]] | None, int, str]] = []
-        for idx, table_obj in enumerate(document.tables, start=1):
-            try:
-                rows = [[cell.text for cell in row.cells] for row in table_obj.rows]
-            except Exception:
-                continue
-            if rows:
-                row_groups.append((rows, 0, f"docx_table_{idx}"))
-        tables, schema_blocks = tables_from_row_groups(row_groups, name_prefix=name_prefix)
-        blocks.extend(schema_blocks)
-        return ParseResult(blocks=blocks, tables=tables)
-
-    def _parse_pptx(self, p: Path, *, name_prefix: str) -> ParseResult:
+    def _parse_pptx(self, p: Path) -> ParseResult:
         blocks: list[ParseBlock] = []
         with zipfile.ZipFile(str(p)) as zf:
             slide_names = [
@@ -515,7 +380,7 @@ class DocumentParser(BaseParser):
             warning=f"Basic slide extraction used for {p.name}.",
         )
 
-    def _parse_odt(self, p: Path, *, name_prefix: str) -> ParseResult:
+    def _parse_odt(self, p: Path) -> ParseResult:
         with zipfile.ZipFile(str(p)) as zf:
             xml = self._decode_text_bytes(zf.read("content.xml"))
         paragraphs = re.findall(r"<text:(?:p|h)[^>]*>(.*?)</text:(?:p|h)>", xml, flags=re.DOTALL)
@@ -526,6 +391,6 @@ class DocumentParser(BaseParser):
             if text:
                 lines.append(text)
         text = "\n".join(lines) or f"[No extractable text in {p.name}]"
-        res = self._parse_text_document(text, name_prefix=name_prefix, page_number=0)
+        res = self._parse_text_document(text, page_number=0)
         res.warning = f"Basic extraction used for {p.name}."
         return res

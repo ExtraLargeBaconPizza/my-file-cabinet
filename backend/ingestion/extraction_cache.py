@@ -8,7 +8,7 @@ from typing import Any
 
 from backend.storage.sqlite_store import get_connection
 
-EXTRACTOR_VERSION = "phase-perf-v1"
+EXTRACTOR_VERSION = "phase-perf-v2"
 
 
 def _utc_now() -> str:
