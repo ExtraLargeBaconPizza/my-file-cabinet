@@ -59,7 +59,7 @@ export function parserLabel(path?: string | null): string {
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
   if (["xlsx", "xls", "ods", "csv", "tsv", "parquet"].includes(ext)) return "DuckDB";
   if (ext === "pdf") return "PDF";
-  if (["docx", "doc", "pptx", "ppt", "odt", "rtf", "html", "htm", "mht"].includes(ext)) return "Docling";
+  if (["docx", "doc", "pptx", "ppt", "odt", "rtf", "html", "htm", "mht"].includes(ext)) return "Document";
   if (["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"].includes(ext)) return "Image";
   if (["eml", "msg", "mbox"].includes(ext)) return "Email";
   if (["zip", "7z", "tar", "gz", "tgz"].includes(ext)) return "Archive";

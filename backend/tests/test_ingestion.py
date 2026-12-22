@@ -135,38 +135,26 @@ def test_ingest_and_purge_across_stores(tmp_path: Path):
         conn.close()
 
 
-def test_docling_blocks_capture_page_and_bbox():
+def test_document_parser_pdf_captures_page_and_bbox(tmp_path: Path):
     import json
-    from backend.ingestion.parsers.docling_parser import DoclingParser
+    try:
+        import pymupdf as fitz
+    except Exception:
+        import fitz
+    from backend.ingestion.parsers.document_parser import DocumentParser
 
-    class BBox:
-        l = 10.0
-        t = 20.0
-        r = 30.0
-        b = 40.0
-
-    class Prov:
-        page_no = 2
-        bbox = BBox()
-
-    class Node:
-        label = "text"
-
-        def export_to_markdown(self):
-            return "Clause 4: payment is due in 30 days."
-
-        prov = [Prov()]
-
-    class Doc:
-        def iterate_items(self):
-            return [(Node(), None)]
-
-    blocks = DoclingParser()._export_docling_blocks(Doc())
-    assert len(blocks) == 1
-    assert blocks[0].page_number == 2
-    assert json.loads(blocks[0].bbox_json)[0]["r"] == 30.0
-    assert "payment" in blocks[0].text
-
+    pdf = tmp_path / "clause.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((30, 60), "Clause 4: payment is due in 30 days from invoice receipt.", fontsize=10)
+    doc.save(str(pdf))
+    doc.close()
+    res = DocumentParser().parse(str(pdf))
+    assert res.blocks
+    page_blocks = [b for b in res.blocks if "payment" in b.text]
+    assert page_blocks and page_blocks[0].page_number == 1
+    bboxes = json.loads(page_blocks[0].bbox_json)
+    assert bboxes and bboxes[0]["page"] == 1 and bboxes[0]["r"] > 0
 
 def test_windows_file_lock_retry(tmp_path: Path, monkeypatch):
     from backend.ingestion import service as ingestion_service

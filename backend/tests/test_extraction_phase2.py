@@ -114,8 +114,8 @@ def test_ocr_image_uses_cached_tesseract_backend(tmp_path: Path, monkeypatch):
 
 def test_pdf_fallback_ocr_replaces_empty_pages(tmp_path: Path, monkeypatch):
     from pypdf import PdfWriter
-    from backend.ingestion.parsers import docling_parser as dp_module
-    from backend.ingestion.parsers.docling_parser import DoclingParser
+    from backend.ingestion.parsers import document_parser as dp_module
+    from backend.ingestion.parsers.document_parser import DocumentParser
 
     pdf = tmp_path / "scan.pdf"
     writer = PdfWriter()
@@ -129,7 +129,7 @@ def test_pdf_fallback_ocr_replaces_empty_pages(tmp_path: Path, monkeypatch):
         "render_pdf_pages_ocr",
         lambda path, pages, max_pages=200: ({1: "OCR RECOVERED TEXT"}, []),
     )
-    res = DoclingParser().parse(str(pdf))
+    res = DocumentParser().parse(str(pdf))
     text = "\n".join(block.text for block in res.blocks)
     assert "OCR RECOVERED TEXT" in text
     assert res.metadata["ocr_pages"] == 1

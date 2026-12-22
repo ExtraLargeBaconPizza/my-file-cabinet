@@ -36,7 +36,7 @@ from backend.ingestion.formats import classify_file
 from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, delete_chunks_for_file, upsert_chunks_to_lancedb
 from backend.ingestion.parsers.audio_parser import AudioParser
 from backend.ingestion.parsers.container_parser import ContainerParser
-from backend.ingestion.parsers.docling_parser import DoclingParser
+from backend.ingestion.parsers.document_parser import DocumentParser
 from backend.ingestion.parsers.fhir_parser import FhirParser
 from backend.ingestion.parsers.image_parser import ImageParser
 from backend.ingestion.parsers.json_parser import JsonParser
@@ -54,7 +54,7 @@ class ParserRegistry:
             ImageParser(vlm_captioner=vlm_captioner),
             ContainerParser(),
             AudioParser(),
-            DoclingParser(),  # docs/text fallback last among broad handlers
+            DocumentParser(),  # documents/PDF/DOCX/HTML/text fallback last among broad handlers
         ]
 
     def parse(self, path: str, virtual_path: str | None = None):
