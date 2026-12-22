@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -54,9 +55,22 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip().lower()
 
 
+def _strip_quoted_spans(text: str) -> str:
+    return _QUOTED_RE.sub(" ", str(text or ""))
+
+
+def _is_containment_question(question: str) -> bool:
+    q = str(question or "")
+    return bool(re.search(
+        r"\b(?:contain|contains|include|includes|mention|mentions|have|has)\b.{0,90}\b(?:clause|term|provision|section|reference|subject)\b",
+        q,
+        re.IGNORECASE,
+    ))
+
+
 def _extract_identifiers(question: str) -> list[str]:
     out: list[str] = []
-    for match in _IDENTIFIER_RE.finditer(str(question or "")):
+    for match in _IDENTIFIER_RE.finditer(_strip_quoted_spans(str(question or ""))):
         value = match.group(0).strip()
         low = value.lower()
         if low in {"yyyy-mm-dd", "yyyy", "mm-dd"}:
@@ -131,7 +145,7 @@ def deterministic_gate(
     if reasons:
         return EvidenceGateResult(False, "refuse", "deterministic", reasons, "; ".join(missing_parts))
 
-    quoted_terms = _extract_quoted_terms(question)
+    quoted_terms = _extract_quoted_terms(question) if _is_containment_question(question) else []
     for phrase in quoted_terms:
         if phrase.lower() not in evidence_norm:
             reasons.append(f"missing_quoted_term:{phrase}")
@@ -249,6 +263,7 @@ async def evaluate_evidence_gate(
     best_rerank_score: float | None = None,
     threshold: float | None = None,
     llm_timeout: float = 20.0,
+    use_llm: bool | None = None,
 ) -> EvidenceGateResult:
     det = deterministic_gate(
         question,
@@ -259,6 +274,10 @@ async def evaluate_evidence_gate(
     if not det.sufficient:
         return det
     if "classification_no_gate" in det.reasons:
+        return det
+    if use_llm is None:
+        use_llm = os.environ.get("BRIEFCASE_EVIDENCE_GATE_LLM", "0").strip().lower() in {"1", "true", "yes", "on"}
+    if not use_llm:
         return det
     if not det.reasons:
         return det

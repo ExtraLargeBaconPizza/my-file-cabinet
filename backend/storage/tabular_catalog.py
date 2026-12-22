@@ -18,7 +18,7 @@ _GENERIC_COLLECTION_LABEL_TOKENS = {
     "docs", "doc", "documents", "document", "data", "dataset", "datasets", "files", "file",
     "csv", "csvs", "xlsx", "excel", "spreadsheets", "sheets", "tables", "table", "exports",
     "export", "downloads", "download", "uploads", "upload", "input", "inputs", "output", "outputs",
-    "folder", "temp", "tmp", "misc", "shared", "public", "record", "records", "fhir", "sample",
+    "folder", "temp", "tmp", "misc", "shared", "public", "record", "records", "fhir", "sample", "open",
 }
 
 

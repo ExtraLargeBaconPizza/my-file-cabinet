@@ -216,3 +216,16 @@ def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_pa
     assert "indexed table metadata" in route["reason"]
     assert captured.get("called") is True
     assert captured.get("enable_thinking") is True
+
+
+def test_record_matching_ignores_quoted_contract_identifiers_and_classification(tmp_path: Path):
+    from backend.rag.service import _query_identifiers, _references_table_identity
+
+    contract_q = 'In the contract "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT", what does the contract say about "Renewal Term"?'
+    assert _query_identifiers(contract_q) == []
+    classification_q = 'Classify the statement about the NDA "1588052992CCTV%20Non%20Disclosure%20Agreement.pdf" as Entailment or Contradiction: "Confidential Information shall only include technical information."'
+    assert _query_identifiers(classification_q) == []
+    assert match_indexed_tabular_tables(classification_q, duckdb_path=_seed_sales_db(tmp_path)) == []
+
+    card = {"file_path": "C:/docs/open_ottawa_zoning_sample.geojson", "sheet_name": "open_ottawa_zoning_sample", "table_name": "tbl_1_open_ottawa_zoning_sample"}
+    assert _references_table_identity("In the Open Ottawa zoning sample, what is the ZONE_CODE?", card)

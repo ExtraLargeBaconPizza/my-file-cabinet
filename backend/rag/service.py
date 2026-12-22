@@ -374,20 +374,40 @@ def _distinctive_schema_tokens(text: str) -> set[str]:
     return {tok for tok in _query_tokens(text) if _is_distinctive_schema_token(tok)}
 
 
+def _identity_text(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[_\-/.]+", " ", str(value or "").lower())).strip()
+
+
 def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
-    q = str(query or "").lower()
+    q = _identity_text(query)
     file_path = str(card.get("file_path") or "")
     candidates = [
-        Path(file_path).name.lower(),
-        Path(file_path).stem.lower(),
-        str(card.get("table_name") or "").lower(),
-        str(card.get("sheet_name") or "").lower(),
+        Path(file_path).name,
+        Path(file_path).stem,
+        str(card.get("table_name") or ""),
+        str(card.get("sheet_name") or ""),
     ]
-    for name in candidates:
-        name = name.strip()
-        if len(name) >= 4 and re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", q):
+    for raw_name in candidates:
+        name = _identity_text(raw_name)
+        if len(name) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", q):
             return True
     return False
+
+
+def _table_sample_tokens(card: dict[str, Any]) -> set[str]:
+    parts: list[str] = []
+    for row in (card.get("sample_rows") or [])[:5]:
+        if isinstance(row, dict):
+            parts.append(" ".join(f"{k} {v}" for k, v in row.items()))
+        else:
+            parts.append(str(row))
+    if not parts:
+        text = str(card.get("text") or "")
+        if "Sample rows:" in text:
+            parts.append(text.split("Sample rows:", 1)[1])
+    if not parts:
+        return set()
+    return _distinctive_schema_tokens(" ".join(parts))
 
 
 _UNCOUNTABLE_SCHEMA_TOKENS = {"series", "species", "news", "analysis", "basis", "thesis", "axis"}
@@ -476,9 +496,13 @@ _RECORD_STOPWORDS = {
 }
 
 
+_QUOTED_SPAN_RE = re.compile(r'"[^"]*"|\x27[^\x27]*\x27')
+
+
 def _query_identifiers(query: str) -> list[str]:
     seen: list[str] = []
-    for match in _QUERY_IDENTIFIER_RE.finditer(str(query or "")):
+    cleaned = _QUOTED_SPAN_RE.sub(" ", str(query or ""))
+    for match in _QUERY_IDENTIFIER_RE.finditer(cleaned):
         value = match.group(0).strip()
         low = value.lower()
         if low in {"yyyy-mm-dd", "yyyy", "mm-dd"}:
@@ -562,12 +586,15 @@ def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | No
             continue
         if re.search(rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])", q_lower):
             phrase_hits.add(value)
-    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits)
+    sample_tokens = _table_sample_tokens(card)
+    sample_overlap = (q_tokens & sample_tokens) - meta_overlap - col_overlap
+    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits) + 2 * min(4, len(sample_overlap))
     return {
         "score": score,
         "meta_overlap": meta_overlap,
         "col_overlap": col_overlap,
         "phrase_hits": phrase_hits,
+        "sample_overlap": sample_overlap,
     }
 
 
@@ -583,11 +610,19 @@ def match_indexed_tabular_tables(
     limit: int = 4,
 ) -> list[dict[str, Any]]:
     """Find indexed tables whose file/sheet/column metadata matches a question."""
+    from backend.rag.answer_policy import detect_question_shape
+
+    if detect_question_shape(query) == "classification":
+        return []
     cards = list_indexed_table_cards(duckdb_path=duckdb_path, include_samples=False)
     if not cards:
         return []
     has_cue = _has_tabular_cue(query)
     matches: list[tuple[int, dict[str, Any]]] = []
+    record_cue = bool(re.search(
+        r"\b(?:sample|dataset|feature|uniqueid|record|records|row|rows|entry|entries|permit|building|patient|job)\b",
+        str(query or "").lower(),
+    ))
     for card in cards:
         details = _card_match_details(query, card)
         record = _card_record_details(query, card)
@@ -597,10 +632,7 @@ def match_indexed_tabular_tables(
         ) or bool(
             len(record["col_hits"]) >= 2
             and len(record["meta_hits"]) >= 1
-            and re.search(
-                r"\b(?:sample|dataset|feature|record|row|entry|describe|description|status|date|value|uniqueid|code)\b",
-                str(query or "").lower(),
-            )
+            and record_cue
         )
         legacy_accepted = False
         if details is not None:
@@ -611,9 +643,6 @@ def match_indexed_tabular_tables(
             legacy_accepted = bool(
                 explicit_ref
                 or (has_cue and (meta_overlap or col_overlap or phrase_hits))
-                or len(meta_overlap) >= 2
-                or (meta_overlap and col_overlap)
-                or len(col_overlap) >= 2
             )
         if legacy_accepted or record_accepted:
             match_score = max(
@@ -724,8 +753,9 @@ def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
     ]
     col_tokens = _query_tokens(" ".join(columns))
     score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
+    score += 2 * min(4, len(_distinctive_schema_tokens(query) & _table_sample_tokens(card)))
     if _references_table_identity(query, card):
-        score += 5
+        score += 10
     return score
 
 
@@ -1166,7 +1196,9 @@ class RAGService:
                 route.filters = {**route.filters, **filters}
             route.filters = _sanitize_route_filters(route.filters, sqlite_path=self.sqlite_path, query=message)
             if route.intent == "DIRECT_LOOKUP":
-                matched_tables = await asyncio.to_thread(
+                from backend.rag.answer_policy import detect_question_shape as _question_shape
+
+                matched_tables = [] if _question_shape(message) == "classification" else await asyncio.to_thread(
                     match_indexed_tabular_tables,
                     message,
                     duckdb_path=self.duckdb_path,
@@ -2148,7 +2180,15 @@ class RAGService:
         filters: dict[str, Any],
         candidate_roots: dict[str, str],
     ) -> dict[str, float]:
-        tokens = self._disambiguation_tokens(message)
+        token_weights: dict[str, float] = {
+            str(token): float(weight) for token, weight in self._disambiguation_tokens(message)
+        }
+        for token in _query_tokens(message):
+            if token in token_weights or token in _SCHEMA_GENERIC_TOKENS or token in _SCHEMA_META_STOPTOKENS:
+                continue
+            if len(token) >= 4:
+                token_weights[token] = 0.4
+        tokens = list(token_weights.items())
         if not tokens or not candidate_roots:
             return {}
         try:
@@ -2183,7 +2223,7 @@ class RAGService:
             if matched_ds is None:
                 continue
             ds = matched_ds
-            haystack = (str(getattr(hit, "text", "") or "") + " " + file_path).lower()
+            haystack = _identity_text(str(getattr(hit, "text", "") or "") + " " + file_path)
             matched = sum(
                 weight for token, weight in tokens
                 if self._phrase_present(haystack, token)
@@ -2218,15 +2258,9 @@ class RAGService:
                 identity_tokens = _distinctive_schema_tokens(identity)
                 overlap = len(query_tokens & identity_tokens)
                 if _references_table_identity(query, card):
-                    score += 4.0
+                    score += 10.0
                 elif overlap >= 2:
                     best_table_hit = max(best_table_hit, overlap)
-                filename = Path(str(card.get("file_path") or "")).name.lower()
-                if len(filename) >= 6 and re.search(
-                    rf"(?<![a-z0-9]){re.escape(filename)}(?![a-z0-9])",
-                    str(query or "").lower(),
-                ):
-                    score += 4.0
             score += min(4.0, float(best_table_hit))
             scores[ds] = score
         return scores
@@ -2310,7 +2344,9 @@ class RAGService:
             col_tokens = _distinctive_schema_tokens(" ".join(columns))
             dist_score = 3 * len(query_distinct & id_tokens) + len(query_distinct & col_tokens)
             if _references_table_identity(message, card):
-                dist_score += 5
+                dist_score += 15
+            sample_hits = query_distinct & _table_sample_tokens(card)
+            dist_score += min(4, len(sample_hits)) * 2
             broad_score = _tabular_card_score(message, card)
             rank_score = dist_score * 3.0 + broad_score
             if rank_score > 0:

@@ -130,6 +130,7 @@ def test_gate_uses_llm_sufficiency_for_unanswerable_relation():
         question="What is France a region of?",
         chunks=[_chunk("Normandy is a region in France.")],
         llm=llm,
+        use_llm=True,
     ))
     assert gate.stage == "llm"
     assert gate.sufficient is False
@@ -140,12 +141,12 @@ def test_gate_uses_llm_sufficiency_for_unanswerable_relation():
 def test_service_gate_refusal_skips_generation_and_persists_refusal():
     llm = _GateLLM(sufficient=False, missing="no answer support")
     svc = RAGService(llm=llm)
-    svc.retriever = _FakeRetriever([_chunk("Normandy is a region in France.")])
+    svc.retriever = _FakeRetriever([_chunk("status ISSUED for job 111111111")])
     svc.context_manager = _FakeContext()
 
     async def run():
         return [ev async for ev in svc._stream_direct_lookup(
-            "What is France a region of?",
+            "What is the permit status for job number 440551485?",
             get_domain_preset("general_business"),
             {},
             session_id=None,
