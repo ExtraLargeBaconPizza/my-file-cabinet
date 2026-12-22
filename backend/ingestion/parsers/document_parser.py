@@ -5,6 +5,8 @@ import html as html_module
 import json
 import os
 import re
+import subprocess
+import sys
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
@@ -275,6 +277,41 @@ class DocumentParser(BaseParser):
         text = text.replace("{", "").replace("}", "")
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
+    @staticmethod
+    def _extract_pdf_tables_isolated(p: Path) -> tuple[list[tuple[list[list[Any]] | None, int, str]], list[str]]:
+        """Run PyMuPDF table detection in a child process so native faults cannot kill ingestion."""
+        worker = Path(__file__).with_name("pdf_tables_worker.py")
+        warnings: list[str] = []
+        groups: list[tuple[list[list[Any]] | None, int, str]] = []
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(worker), str(p)],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                **({"creationflags": 0x08000000} if sys.platform == "win32" else {}),
+            )
+        except subprocess.TimeoutExpired:
+            return [], [f"PDF table detection timed out for {p.name}; extracted text preserved."]
+        except Exception as exc:
+            return [], [f"PDF table detection could not run for {p.name}: {exc}"]
+        for line in (proc.stdout or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and obj.get("rows"):
+                page_no = int(obj.get("page") or 0)
+                idx = int(obj.get("index") or 0) or (len(groups) + 1)
+                groups.append((obj["rows"], page_no, f"p{page_no}_t{idx}"))
+        if proc.returncode != 0:
+            detail = "native table engine stopped early" if proc.returncode not in (1, 2) else "table detection unavailable"
+            warnings.append(f"PDF {detail} for {p.name}; extracted text preserved.")
+        return groups, warnings
+
     def _parse_pdf(self, p: Path, *, name_prefix: str) -> ParseResult:
         warnings: list[str] = []
         blocks: list[ParseBlock] = []
@@ -326,17 +363,7 @@ class DocumentParser(BaseParser):
                             metadata={"kind": "pdf_page"},
                         )
                     )
-                    try:
-                        finder = page.find_tables()
-                        for t_idx, table_obj in enumerate(getattr(finder, "tables", []) or [], start=1):
-                            try:
-                                rows = table_obj.extract()
-                            except Exception:
-                                continue
-                            if rows:
-                                table_groups.append((rows, page_no, f"p{page_no}_t{t_idx}"))
-                    except Exception:
-                        pass
+                    # Table detection is isolated in a worker process after text extraction.
                 if low_quality_pages:
                     selected = low_quality_pages[:max_pages]
                     if len(low_quality_pages) > max_pages:
@@ -367,6 +394,8 @@ class DocumentParser(BaseParser):
                     doc.close()
                 except Exception:
                     pass
+            table_groups, table_warnings = self._extract_pdf_tables_isolated(p)
+            warnings.extend(table_warnings)
         else:
             try:
                 from pypdf import PdfReader  # type: ignore

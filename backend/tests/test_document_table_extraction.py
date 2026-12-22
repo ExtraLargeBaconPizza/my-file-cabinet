@@ -166,3 +166,22 @@ def test_geojson_parser_creates_feature_table_and_schema_card(tmp_path: Path):
     assert {"uniqueid", "zone_code", "cons_date", "zname_en"}.issubset(set(table["columns"]))
     assert table["rows"][0]["zone_code"] == "O1"
     assert any(b.section_header.startswith("Table Schema") for b in res.blocks)
+
+
+def test_pdf_table_worker_fault_is_isolated(monkeypatch, tmp_path: Path):
+    import json
+    import subprocess
+    from backend.ingestion.parsers import document_parser as dp
+
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        stdout = json.dumps({"page": 2, "index": 1, "rows": [["A", "B"], ["1", "2"]]}) + "\n"
+        return subprocess.CompletedProcess(cmd, -1073741819, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(dp.subprocess, "run", fake_run)
+    groups, warnings = dp.DocumentParser._extract_pdf_tables_isolated(tmp_path / "bad.pdf")
+    assert calls["cmd"][0]
+    assert len(groups) == 1 and groups[0][0][0] == ["A", "B"]
+    assert warnings and "native table engine stopped early" in warnings[0]
