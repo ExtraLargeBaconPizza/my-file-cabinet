@@ -1440,23 +1440,6 @@ class RAGService:
             self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
             yield _sse("done", {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id})
             return
-        from backend.rag.evidence_gate import evaluate_evidence_gate
-
-        gate = await evaluate_evidence_gate(
-            question=message,
-            chunks=hits[:12],
-            llm=self.llm,
-            best_rerank_score=best_rerank,
-            threshold=rerank_threshold,
-        )
-        yield _sse("evidence_gate", gate.telemetry())
-        if not gate.sufficient:
-            async for ev in self._stream_evidence_gate_refusal(
-                message, preset, session_id=session_id, gate=gate,
-                best_rerank=best_rerank, rerank_threshold=rerank_threshold,
-            ):
-                yield ev
-            return
         yield _sse("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
         used_hits = hits[:16]
@@ -1543,52 +1526,6 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
 
-    async def _stream_evidence_gate_refusal(
-        self,
-        message: str,
-        preset,
-        *,
-        session_id: int | None,
-        gate,
-        best_rerank: float | None,
-        rerank_threshold: float | None,
-    ) -> AsyncIterator[str]:
-        answer = self._refusal_answer()
-        yield _sse("token", {"text": answer})
-        yield _sse("citations", {"citations": []})
-        yield _sse("confidence", compute_answer_confidence(
-            route="document",
-            outcome=None,
-            best_rerank_score=best_rerank,
-            rerank_threshold=rerank_threshold,
-            supporting_citations=0,
-            total_citations=0,
-            answer=answer,
-            refused=True,
-            question=message,
-        ))
-        ctx = await self.context_manager.build_prompt_messages(
-            system_prompt=build_system_prompt(preset),
-            user_message=message,
-            session_id=session_id,
-            domain_profile=preset.key,
-            n_ctx=self._n_ctx(),
-            evidence_hits=[],
-        )
-        self.context_manager.persist_turn(
-            session_id=ctx.session_id,
-            user_message=message,
-            assistant_message=answer,
-            citations=[],
-        )
-        yield _sse("done", {
-            "ok": True,
-            "refused": True,
-            "citations": [],
-            "session_id": ctx.session_id,
-            "evidence_gate": gate.telemetry(),
-        })
-
     async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
         if subqueries:
@@ -1630,23 +1567,6 @@ class RAGService:
             ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
             self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
             yield _sse("done", {"ok": True, "refused": True, "citations": checked_citations, "subqueries": result.get("subqueries",[]), "session_id": ctx.session_id})
-            return
-        from backend.rag.evidence_gate import evaluate_evidence_gate
-
-        gate = await evaluate_evidence_gate(
-            question=message,
-            chunks=hits[:12],
-            llm=self.llm,
-            best_rerank_score=best_rerank,
-            threshold=rerank_threshold,
-        )
-        yield _sse("evidence_gate", gate.telemetry())
-        if not gate.sufficient:
-            async for ev in self._stream_evidence_gate_refusal(
-                message, preset, session_id=session_id, gate=gate,
-                best_rerank=best_rerank, rerank_threshold=rerank_threshold,
-            ):
-                yield ev
             return
         yield _sse("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
         yield _sse("citations", {"citations": citations})
