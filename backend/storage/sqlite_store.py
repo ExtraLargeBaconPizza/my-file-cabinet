@@ -132,38 +132,6 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
                 last_used_at TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS document_sections (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_id INTEGER NOT NULL,
-                content_hash TEXT NOT NULL DEFAULT '',
-                section_index INTEGER NOT NULL,
-                section_header TEXT NOT NULL DEFAULT '',
-                page_start INTEGER NOT NULL DEFAULT 0,
-                page_end INTEGER NOT NULL DEFAULT 0,
-                chunk_start_ordinal INTEGER NOT NULL DEFAULT 0,
-                chunk_end_ordinal INTEGER NOT NULL DEFAULT 0,
-                chunk_ids_json TEXT NOT NULL DEFAULT '[]',
-                char_count INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                UNIQUE(file_id, section_index)
-            );
-
-            CREATE TABLE IF NOT EXISTS document_summaries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_id INTEGER NOT NULL,
-                content_hash TEXT NOT NULL DEFAULT '',
-                section_index INTEGER NOT NULL,
-                model_key TEXT NOT NULL DEFAULT '',
-                section_header TEXT NOT NULL DEFAULT '',
-                chunk_ids_json TEXT NOT NULL DEFAULT '[]',
-                summary_text TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(file_id, section_index, model_key, content_hash)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_document_sections_file ON document_sections(file_id, section_index);
-            CREATE INDEX IF NOT EXISTS idx_document_summaries_file ON document_summaries(file_id, model_key, content_hash);
             CREATE INDEX IF NOT EXISTS idx_file_inventory_status ON file_inventory(ingestion_status);
             CREATE INDEX IF NOT EXISTS idx_file_inventory_folder ON file_inventory(folder_tag);
             CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_state ON ingestion_jobs(state, priority, job_id);
@@ -363,10 +331,6 @@ def list_inventory_for_folder(conn: sqlite3.Connection, folder_path: str) -> lis
 def delete_file_inventory(conn: sqlite3.Connection, file_id: int) -> None:
     conn.execute("DELETE FROM file_inventory WHERE file_id = ?", (file_id,))
     conn.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
-    try:
-        delete_document_hierarchy(conn, int(file_id), commit=False)
-    except Exception:
-        pass
     conn.commit()
 
 
@@ -374,153 +338,6 @@ def delete_entity_links_for_file(conn: sqlite3.Connection, file_id: int, *, comm
     conn.execute("DELETE FROM entity_links WHERE source_file_id = ?", (file_id,))
     if commit:
         conn.commit()
-
-
-def replace_document_sections(
-    conn: sqlite3.Connection,
-    file_id: int,
-    *,
-    content_hash: str,
-    sections: list[dict[str, Any]],
-    commit: bool = False,
-) -> None:
-    conn.execute("DELETE FROM document_sections WHERE file_id = ?", (int(file_id),))
-    conn.execute("DELETE FROM document_summaries WHERE file_id = ?", (int(file_id),))
-    now = _utc_now()
-    for sec in sections:
-        conn.execute(
-            """
-            INSERT INTO document_sections(
-                file_id, content_hash, section_index, section_header, page_start, page_end,
-                chunk_start_ordinal, chunk_end_ordinal, chunk_ids_json, char_count, created_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            """,
-            (
-                int(file_id),
-                str(content_hash or ""),
-                int(sec.get("section_index", 0)),
-                str(sec.get("section_header") or ""),
-                int(sec.get("page_start") or 0),
-                int(sec.get("page_end") or 0),
-                int(sec.get("chunk_start_ordinal") or 0),
-                int(sec.get("chunk_end_ordinal") or 0),
-                json.dumps(list(sec.get("chunk_ids") or []), ensure_ascii=False),
-                int(sec.get("char_count") or 0),
-                now,
-            ),
-        )
-    if commit:
-        conn.commit()
-
-
-def delete_document_hierarchy(conn: sqlite3.Connection, file_id: int, *, commit: bool = True) -> None:
-    conn.execute("DELETE FROM document_sections WHERE file_id = ?", (int(file_id),))
-    conn.execute("DELETE FROM document_summaries WHERE file_id = ?", (int(file_id),))
-    if commit:
-        conn.commit()
-
-
-def list_document_sections(conn: sqlite3.Connection, file_id: int) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM document_sections WHERE file_id = ? ORDER BY section_index",
-        (int(file_id),),
-    ).fetchall()
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
-        try:
-            item["chunk_ids"] = json.loads(item.get("chunk_ids_json") or "[]")
-        except Exception:
-            item["chunk_ids"] = []
-        out.append(item)
-    return out
-
-
-def get_cached_section_summary(
-    conn: sqlite3.Connection,
-    *,
-    file_id: int,
-    content_hash: str,
-    model_key: str,
-    section_index: int,
-) -> str | None:
-    row = conn.execute(
-        """
-        SELECT summary_text FROM document_summaries
-        WHERE file_id = ? AND content_hash = ? AND model_key = ? AND section_index = ?
-        """,
-        (int(file_id), str(content_hash or ""), str(model_key or ""), int(section_index)),
-    ).fetchone()
-    return str(row["summary_text"]) if row and row["summary_text"] else None
-
-
-def store_section_summary(
-    conn: sqlite3.Connection,
-    *,
-    file_id: int,
-    content_hash: str,
-    model_key: str,
-    section_index: int,
-    section_header: str,
-    chunk_ids: list[str],
-    summary_text: str,
-    commit: bool = True,
-) -> None:
-    if not str(summary_text or "").strip():
-        return
-    now = _utc_now()
-    conn.execute(
-        """
-        INSERT INTO document_summaries(
-            file_id, content_hash, section_index, model_key, section_header,
-            chunk_ids_json, summary_text, created_at, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(file_id, section_index, model_key, content_hash) DO UPDATE SET
-            section_header=excluded.section_header,
-            chunk_ids_json=excluded.chunk_ids_json,
-            summary_text=excluded.summary_text,
-            updated_at=excluded.updated_at
-        """,
-        (
-            int(file_id), str(content_hash or ""), int(section_index), str(model_key or ""),
-            str(section_header or ""), json.dumps(list(chunk_ids or []), ensure_ascii=False),
-            str(summary_text).strip(), now, now,
-        ),
-    )
-    if commit:
-        conn.commit()
-
-
-def list_pending_summary_sections(
-    conn: sqlite3.Connection,
-    *,
-    model_key: str,
-    min_chars: int = 1200,
-    limit: int = 12,
-) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        """
-        SELECT s.* FROM document_sections s
-        LEFT JOIN document_summaries d
-          ON d.file_id = s.file_id
-         AND d.section_index = s.section_index
-         AND d.content_hash = s.content_hash
-         AND d.model_key = ?
-        WHERE d.id IS NULL AND s.char_count >= ?
-        ORDER BY s.file_id, s.section_index
-        LIMIT ?
-        """,
-        (str(model_key or ""), int(min_chars), int(limit)),
-    ).fetchall()
-    out = []
-    for row in rows:
-        item = dict(row)
-        try:
-            item["chunk_ids"] = json.loads(item.get("chunk_ids_json") or "[]")
-        except Exception:
-            item["chunk_ids"] = []
-        out.append(item)
-    return out
 
 
 def insert_entity_links(conn: sqlite3.Connection, file_id: int, entities: list[dict[str, Any]], *, commit: bool = True) -> None:
