@@ -705,6 +705,8 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     sql_attempts: list[dict[str, Any]] = []
     sql_diagnostics: list[dict[str, Any]] = []
     sql_result: dict[str, Any] = {}
+    synthesis: dict[str, Any] = {}
+    evidence_gate: dict[str, Any] = {}
     statuses: list[str] = []
     done: dict[str, Any] = {}
     verification: dict[str, Any] = {}
@@ -745,6 +747,10 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
                 sql_diagnostics.append(dict(data))
             elif event == "sql_result":
                 sql_result = dict(data)
+            elif event == "synthesis":
+                synthesis = dict(data)
+            elif event == "evidence_gate":
+                evidence_gate = dict(data)
             elif event == "status":
                 statuses.append(str(data.get("message") or ""))
             elif event == "thinking":
@@ -857,6 +863,8 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "sql_attempts": sql_attempts,
         "sql_diagnostics": sql_diagnostics,
         "sql_result": sql_result,
+        "synthesis": synthesis,
+        "evidence_gate": evidence_gate,
         "retrieval": retrieval,
         "retrieval_present": retrieval_present,
         "retrieval_source_hit": retrieval_source_hit,
@@ -974,6 +982,11 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         actual = str((r.get("route") or {}).get("intent") or "UNKNOWN")
         confusion[str(r.get("expected_intent"))][actual] += 1
     route_distribution = Counter(str((r.get("route") or {}).get("intent") or "UNKNOWN") for r in records)
+    synthesis_records = [r for r in records if r.get("synthesis")]
+    synthesis_mode_counts = Counter(str((r.get("synthesis") or {}).get("mode") or "unknown") for r in synthesis_records)
+    gate_records = [r for r in records if r.get("evidence_gate")]
+    gate_refused = [r for r in gate_records if str((r.get("evidence_gate") or {}).get("decision") or "") == "refuse"]
+    gate_llm = [r for r in gate_records if "llm" in str((r.get("evidence_gate") or {}).get("stage") or "")]
 
     return {
         "cases": n,
@@ -1032,6 +1045,11 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "verifier_trigger_rate_pct": pct(len(verifier_triggered), len(verifier_checked)),
         "verifier_llm_cases": len(verifier_llm_cases),
         "verifier_added_latency_seconds": latency_stats(verifier_added_latencies),
+        "synthesis_cases": len(synthesis_records),
+        "synthesis_mode_counts": dict(sorted(synthesis_mode_counts.items())),
+        "evidence_gate_cases": len(gate_records),
+        "evidence_gate_refused_cases": len(gate_refused),
+        "evidence_gate_llm_cases": len(gate_llm),
         "confidence_distribution": confidence_distribution,
         "confidence_accuracy": confidence_accuracy,
         "ttft_seconds": latency_stats(ttfts),
@@ -1119,6 +1137,8 @@ def write_markdown_report(
         f"{overall.get('verifier_triggered_cases')} / {_fmt(overall.get('verifier_trigger_rate_pct'))} |"
     )
     lines.append(f"| Verifier LLM Calls | {overall.get('verifier_llm_cases')} |")
+    lines.append(f"| Synthesis Cases / Modes | {overall.get('synthesis_cases')} / {overall.get('synthesis_mode_counts')} |")
+    lines.append(f"| Evidence Gate Cases / Refused / LLM Checks | {overall.get('evidence_gate_cases')} / {overall.get('evidence_gate_refused_cases')} / {overall.get('evidence_gate_llm_cases')} |")
     verifier_added = overall.get("verifier_added_latency_seconds") or {}
     lines.append(f"| Verifier Added Latency mean / P90 (s) | {_fmt(verifier_added.get('mean'), 3)} / {_fmt(verifier_added.get('p90'), 3)} |")
     conf_dist = overall.get("confidence_distribution") or {}
