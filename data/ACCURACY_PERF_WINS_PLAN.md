@@ -65,3 +65,7 @@ Baseline (full_eval_clarification): 200 cases, gold-answer accuracy 68.0%, answe
 
 ## Non-goals
 Docling, clarification UI/events, watched-folder overlap UI/handling, multimodal ingestion, reranker/embedding tuning, speculative decoding, NotebookLM-style UX.
+
+
+## Post-Eval Scope Revision
+Full-eval iterations showed the hierarchical synthesis, evidence gate, and extracted-table machinery added ~2.6k lines and latency with limited/negative accuracy impact. Those systems were removed after v3 eval; retained wins: retry UI, clarification removal + auto-pick, lean bundled parser, and GeoJSON/record lookup. Final slim build is validated by the test suite and a fresh full eval.
