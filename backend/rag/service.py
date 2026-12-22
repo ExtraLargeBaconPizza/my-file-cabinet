@@ -387,10 +387,17 @@ def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
         str(card.get("table_name") or ""),
         str(card.get("sheet_name") or ""),
     ]
+    trailing_generic = {"sample", "table", "data", "dataset", "file", "report", "sheet"}
     for raw_name in candidates:
         name = _identity_text(raw_name)
-        if len(name) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", q):
-            return True
+        variants = [name]
+        parts = name.split()
+        while len(parts) > 2 and parts[-1] in trailing_generic:
+            parts = parts[:-1]
+            variants.append(" ".join(parts))
+        for variant in variants:
+            if len(variant) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(variant)}(?![a-z0-9])", q):
+                return True
     return False
 
 
@@ -620,7 +627,7 @@ def match_indexed_tabular_tables(
     has_cue = _has_tabular_cue(query)
     matches: list[tuple[int, dict[str, Any]]] = []
     record_cue = bool(re.search(
-        r"\b(?:sample|dataset|feature|uniqueid|record|records|row|rows|entry|entries|permit|building|patient|job)\b",
+        r"\b(?:dataset|feature|uniqueid|records?|rows?|permit|building|patient|job)\b",
         str(query or "").lower(),
     ))
     for card in cards:
@@ -640,8 +647,11 @@ def match_indexed_tabular_tables(
             col_overlap = details["col_overlap"]
             phrase_hits = details["phrase_hits"]
             explicit_ref = _references_table_identity(query, card)
+            suffix = Path(str(card.get("file_path") or "")).suffix.lower()
+            native_table = suffix in {".csv", ".tsv", ".xlsx", ".xls", ".ods", ".parquet", ".json", ".jsonl", ".ndjson", ".geojson"}
+            explicit_ok = explicit_ref and (native_table or has_cue or record_accepted)
             legacy_accepted = bool(
-                explicit_ref
+                explicit_ok
                 or (has_cue and (meta_overlap or col_overlap or phrase_hits))
             )
         if legacy_accepted or record_accepted:
@@ -976,6 +986,15 @@ def _infer_table_name(text: str) -> str:
         name = m.group(1)
         return "tbl_" + re.sub(r"[^a-zA-Z0-9_]+", "_", name).strip("_").lower()[:40]
     return "unknown_table"
+
+
+def _is_no_match_response(text: str) -> bool:
+    raw = str(text or "").strip().strip(";").strip()
+    if not raw:
+        return False
+    if raw.upper().startswith("NO_MATCH"):
+        return True
+    return bool(re.fullmatch(r"select\s+['\"]no_match['\"](?:\s+as\s+[a-z0-9_\"]+)?", raw, re.IGNORECASE))
 
 
 def _extract_sql_from_text(text: str) -> str:
@@ -2231,7 +2250,7 @@ class RAGService:
             if matched <= 0:
                 continue
             rank_signal = 0.5 + max(0.0, min(1.0, float(getattr(hit, "rerank_score", 0.0) or 0.0)))
-            scores[ds] = scores.get(ds, 0.0) + matched * rank_signal
+            scores[ds] = min(8.0, scores.get(ds, 0.0) + min(2.0, matched) * rank_signal)
         return scores
 
     @staticmethod
@@ -2377,7 +2396,7 @@ class RAGService:
             return (
                 float(schema_scores.get(ds, 0.0))
                 + float(mention_scores.get(ds, 0.0)) * 5.0
-                + float(evidence_scores.get(ds, 0.0)) * 3.0
+                + min(8.0, float(evidence_scores.get(ds, 0.0))) * 1.0
             )
 
         ranked = sorted(candidate_ids, key=lambda ds: (-rank_value(ds), ds))
@@ -2553,7 +2572,7 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
             raw_sql = (resp.content or "").strip()
-            if raw_sql.upper().startswith("NO_MATCH"):
+            if _is_no_match_response(raw_sql):
                 if _is_analytical_question(message):
                     async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
                         yield ev
@@ -2588,7 +2607,7 @@ class RAGService:
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
-            if (resp2.content or "").strip().upper().startswith("NO_MATCH"):
+            if _is_no_match_response(str(resp2.content or "")):
                 if _is_analytical_question(message):
                     async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
                         yield ev
@@ -2681,7 +2700,7 @@ class RAGService:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
             raw_fixed = (resp3.content or "").strip()
-            if raw_fixed.upper().startswith("NO_MATCH"):
+            if _is_no_match_response(raw_fixed):
                 if _is_analytical_question(message):
                     async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
                         yield ev
@@ -2747,6 +2766,15 @@ class RAGService:
                 async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
                     yield ev
                 return
+        if rows and len(rows) == 1 and columns and all(str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns):
+            if _is_analytical_question(message):
+                async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                    yield ev
+                return
+            yield _sse("status", {"message": "No matching table row found; searching local documents instead..."})
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                yield ev
+            return
         row_count = int(result.get("row_count") or len(rows))
         yield _sse("sql", {"sql": result_sql})
         payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}

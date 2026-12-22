@@ -344,11 +344,12 @@ def _conditions_for_mention(
             min_len = min(len(_normalize_value(v)) for v in best)
             best = [v for v in best if len(_normalize_value(v)) <= min_len + 6]
         exact = len(best) == 1 and _normalize_value(best[0]) == phrase_low
+        single_stored = len(best) == 1
         return [{
             "column": col,
             "values": best,
-            "exact": exact,
-            "mode": "equals" if exact else "contains",
+            "exact": exact or single_stored,
+            "mode": "equals" if exact or single_stored else "contains",
         }]
 
     if not allow_token_fallback:
