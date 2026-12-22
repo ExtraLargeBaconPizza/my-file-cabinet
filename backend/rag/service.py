@@ -1101,9 +1101,8 @@ class RAGService:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield _sse("status", {"message": "The local backend hit a temporary error; recovering..."})
-            yield _sse("token", {"text": "I hit a temporary local error while answering. Please try again."})
-            yield _sse("done", {"ok": False, "error": str(e), "citations": [], "session_id": session_id})
+            yield _sse("status", {"message": "The local backend hit a temporary error. You can retry."})
+            yield _sse("done", {"ok": False, "retryable": True, "error": str(e), "citations": [], "session_id": session_id})
 
     async def _stream_meta(
         self,
@@ -1331,15 +1330,14 @@ class RAGService:
                 elif ev["type"] == "done" and ev.get("meta", {}).get("thinking_fallback"):
                     yield _sse("status", {"message": "Thinking control fallback used for model compatibility."})
         except Exception as e:
-            answer = "I found matching sources, but the local model is not responding right now. " + "\n".join(f"- {c['snippet']}" for c in citations[:2])
-            yield _sse("token", {"text": answer})
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-            yield _sse("done", {"ok": False, "citations": citations, "session_id": ctx.session_id, "error": str(e)})
+            yield _sse("status", {"message": "The local model failed to answer. You can retry."})
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "session_id": ctx.session_id, "error": str(e)})
             return
         if was_cancelled:
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
         answer = "".join(answer_parts).strip()
+        retry_error: Exception | None = None
         if not answer:
             yield _sse("status", {"message": "The first pass produced no answer; retrying..."})
             try:
@@ -1351,11 +1349,15 @@ class RAGService:
                         answer_parts.append(ev["text"])
                         yield _sse("token", {"text": ev["text"]})
             except Exception as e:
+                retry_error = e
                 yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
             if was_cancelled:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
+        if not answer and retry_error is not None:
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "session_id": ctx.session_id, "error": str(retry_error)})
+            return
         if not answer:
             answer = grounded_refusal()
         answer, citations, final_events = await self._finalize_document_answer(
@@ -1459,15 +1461,14 @@ class RAGService:
                 elif ev["type"] == "done":
                     yield _sse("status", {"message": "Synthesis complete."})
         except Exception as e:
-            answer = "I found relevant sources, but the local model could not finish the synthesis. " + " ".join(c.get("snippet","")[:120] for c in citations[:2])
-            yield _sse("token", {"text": answer})
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-            yield _sse("done", {"ok": False, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id, "error": str(e)})
+            yield _sse("status", {"message": "The local model failed to finish the answer. You can retry."})
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "subqueries": result.get("subqueries", []), "session_id": ctx.session_id, "error": str(e)})
             return
         if was_cancelled:
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
             return
         answer = "".join(answer_parts).strip()
+        retry_error: Exception | None = None
         if not answer:
             yield _sse("status", {"message": "The first synthesis pass produced no answer; retrying without thinking..."})
             try:
@@ -1481,11 +1482,15 @@ class RAGService:
                     elif ev["type"] == "thinking":
                         yield _sse("thinking", {"text": ev["text"]})
             except Exception as e:
+                retry_error = e
                 yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
             if was_cancelled:
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
+        if not answer and retry_error is not None:
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "subqueries": result.get("subqueries", []), "session_id": ctx.session_id, "error": str(retry_error)})
+            return
         if not answer:
             answer = grounded_refusal()
         answer, citations, final_events = await self._finalize_document_answer(

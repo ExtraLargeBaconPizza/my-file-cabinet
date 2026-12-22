@@ -36,6 +36,8 @@ export type ChatMessage = {
   streaming?: boolean;
   confidence?: ConfidenceInfo;
   route?: RouteMeta;
+  failed?: boolean;
+  error?: string;
 };
 
 export function confidenceLabel(confidence: ConfidenceInfo): string {

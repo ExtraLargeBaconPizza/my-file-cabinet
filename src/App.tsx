@@ -136,6 +136,7 @@ function AppInner() {
                     statusLine={chat.statusLine}
                     devMode={devMode}
                     onOpenCitation={chat.setActiveCitation}
+                    onRetry={chat.onRetry}
                   />
 
                   <div className="bg-surface px-6 pb-6 pt-2">

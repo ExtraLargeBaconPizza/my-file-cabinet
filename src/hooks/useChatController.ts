@@ -30,6 +30,7 @@ export function useChatController(backendOk: boolean) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
   const chatRequestIdRef = useRef<string | null>(null);
+  const retryPromptsRef = useRef<Record<string, string>>({});
 
   const refreshSessions = async () => {
     try { setSessions((await getChatSessions()).sessions || []); } catch { /* backend starting */ }
@@ -46,12 +47,18 @@ export function useChatController(backendOk: boolean) {
     chatAbortRef.current?.abort();
   };
 
-  const runChat = async (text: string) => {
+  const runChat = async (text: string, options?: { appendUser?: boolean }) => {
     const cleanText = text.trim();
     if (!cleanText || busy) return;
+    const appendUser = options?.appendUser !== false;
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: cleanText };
     const assistantId = crypto.randomUUID();
-    setMessages((current) => [...current, userMsg, { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true }]);
+    retryPromptsRef.current[assistantId] = cleanText;
+    setMessages((current) => [
+      ...current,
+      ...(appendUser ? [userMsg] : []),
+      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true },
+    ]);
     const controller = new AbortController();
     chatAbortRef.current = controller;
     const requestId = crypto.randomUUID();
@@ -64,6 +71,8 @@ export function useChatController(backendOk: boolean) {
     let routeMeta: RouteMeta | undefined;
     let confidence: ConfidenceInfo | undefined;
     let cancelled = false;
+    let failed = false;
+    let failureError = "";
     try {
       for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
@@ -95,6 +104,10 @@ export function useChatController(backendOk: boolean) {
           if (event.data?.session_id) setSessionId(event.data.session_id);
           if (event.data?.title) setChatTitle(String(event.data.title));
           if (event.data?.cancelled) cancelled = true;
+          if (event.data?.ok === false && !event.data?.cancelled) {
+            failed = true;
+            failureError = String(event.data?.error || "The request failed. You can retry.");
+          }
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
@@ -104,21 +117,38 @@ export function useChatController(backendOk: boolean) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
         cancelled = true;
       } else {
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer || `Something went wrong: ${String(e?.message || e)}`, streaming: false } : message));
+        failed = true;
+        failureError = String(e?.message || e || "The request failed. You can retry.");
       }
     } finally {
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
         chatRequestIdRef.current = null;
       }
+      if (!failed) delete retryPromptsRef.current[assistantId];
       setBusy(false);
       setStatusLine("");
-      setMessages((current) => current.map((message) => message.id === assistantId ? {
-        ...message,
-        text: message.text || (cancelled ? "Stopped." : message.text),
-        streaming: false,
-      } : message));
+      setMessages((current) => current.map((message) => {
+        if (message.id !== assistantId) return message;
+        if (failed) {
+          return { ...message, text: "", streaming: false, failed: true, error: failureError };
+        }
+        return {
+          ...message,
+          text: message.text || (cancelled ? "Stopped." : message.text),
+          streaming: false,
+        };
+      }));
     }
+  };
+
+  const onRetry = async (assistantId: string) => {
+    if (busy) return;
+    const prompt = retryPromptsRef.current[assistantId];
+    if (!prompt) return;
+    delete retryPromptsRef.current[assistantId];
+    setMessages((current) => current.filter((message) => message.id !== assistantId));
+    await runChat(prompt, { appendUser: false });
   };
 
   const onSend = async () => {
@@ -140,6 +170,7 @@ export function useChatController(backendOk: boolean) {
     setBusy(false);
     setInput("");
     setMessages([]);
+    retryPromptsRef.current = {};
     setSessionId(null);
     setChatTitle("");
     setActiveCitation(null);
@@ -160,6 +191,7 @@ export function useChatController(backendOk: boolean) {
     setActiveCitation(null);
     try {
       const detail = await getChatSession(id);
+      retryPromptsRef.current = {};
       setSessionId(detail.session.id);
       setChatTitle(detail.session.title || "");
       setMessages((detail.messages || []).map((message, index) => ({
@@ -212,6 +244,7 @@ export function useChatController(backendOk: boolean) {
     composerRef,
     stopChat,
     onSend,
+    onRetry,
     handleTestCaseSelect,
     startNewChat,
     openChat,

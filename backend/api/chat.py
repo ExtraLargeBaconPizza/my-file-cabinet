@@ -112,7 +112,7 @@ async def _enrich_done(chunk: str, service: RAGService, message: str) -> str:
     except Exception:
         return chunk
     session_id = data.get("session_id")
-    if session_id is not None and not data.get("cancelled"):
+    if session_id is not None and not data.get("cancelled") and data.get("ok"):
         try:
             title = await service.ensure_chat_title(int(session_id), message)
             if title:
@@ -168,7 +168,7 @@ async def chat(req: ChatRequest):
         async def error_stream():
             yield _sse("status", {"message": "Starting local model..."})
             yield _sse("token", {"text": message})
-            yield _sse("done", {"ok": False, "citations": [], "error": str(e)})
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "error": str(e)})
 
         return StreamingResponse(error_stream(), media_type="text/event-stream")
     service = RAGService()
@@ -188,7 +188,7 @@ async def chat(req: ChatRequest):
                     cancel_check=cancel_check,
                 ):
                     done_data, stream_metadata = _collect_metadata(chunk, stream_metadata)
-                    if done_data is not None and done_data.get("session_id") is not None and not done_data.get("cancelled"):
+                    if done_data is not None and done_data.get("session_id") is not None and not done_data.get("cancelled") and done_data.get("ok"):
                         persisted = {
                             key: value
                             for key, value in stream_metadata.items()
@@ -203,8 +203,8 @@ async def chat(req: ChatRequest):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield _sse("token", {"text": "I hit a temporary local error while answering. Please try again."})
-            yield _sse("done", {"ok": False, "error": str(e), "citations": []})
+            yield _sse("status", {"message": "The local backend hit a temporary error. You can retry."})
+            yield _sse("done", {"ok": False, "retryable": True, "error": str(e), "citations": []})
         finally:
             _cancel_ids.discard(request_id)
 
