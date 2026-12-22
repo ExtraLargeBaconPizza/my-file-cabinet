@@ -101,21 +101,20 @@ def test_resolve_tabular_selection_uses_entity_evidence(tmp_path: Path):
         sqlite_path=sqlite_path,
         embedder=embedder,
     )
-    cards, root, ambiguous = asyncio.run(svc._resolve_tabular_selection(
+    cards, root = asyncio.run(svc._resolve_tabular_selection(
         "For patient Adelaide981 Blick895, how many clinical encounters are recorded?",
         get_domain_preset("general_business"),
         {},
     ))
-    assert ambiguous is False
     assert cards
     assert Path(root).name == dataset_a.name
     assert {Path(c["dataset_root"]).name for c in cards} == {dataset_a.name}
 
 
-def test_resolve_tabular_selection_refuses_ambiguous_datasets(tmp_path: Path):
+def test_resolve_tabular_selection_auto_picks_ambiguous_datasets(tmp_path: Path):
     sqlite_path, duck_path, lance_dir = _setup(tmp_path)
     embedder = LocalEmbedder()
-    _dataset_a, _dataset_b = _ingest_pair(tmp_path, sqlite_path, duck_path, lance_dir, embedder)
+    dataset_a, dataset_b = _ingest_pair(tmp_path, sqlite_path, duck_path, lance_dir, embedder)
     svc = RAGService(
         llm=type("_Disabled", (), {"enabled": False})(),
         sqlite_path=sqlite_path,
@@ -127,11 +126,12 @@ def test_resolve_tabular_selection_refuses_ambiguous_datasets(tmp_path: Path):
         sqlite_path=sqlite_path,
         embedder=embedder,
     )
-    cards, root, ambiguous = asyncio.run(svc._resolve_tabular_selection(
+    cards, root = asyncio.run(svc._resolve_tabular_selection(
         "How many encounters are recorded?",
         get_domain_preset("general_business"),
         {},
     ))
-    assert ambiguous is True
-    assert cards == []
-    assert root is None
+    assert cards
+    assert root is not None
+    assert {Path(c["dataset_root"]).name for c in cards} <= {dataset_a.name, dataset_b.name}
+    assert len({c["dataset_id"] for c in cards}) == 1

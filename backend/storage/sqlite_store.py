@@ -172,7 +172,6 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
             """
         )
         _ensure_column(conn, "chat_messages", "metadata_json", "metadata_json TEXT")
-        _ensure_column(conn, "chat_sessions", "scope_json", "scope_json TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)")
         conn.execute(
@@ -439,27 +438,6 @@ def list_chat_sessions(conn: sqlite3.Connection, limit: int = 100) -> list[dict[
         (int(limit),),
     ).fetchall()
     return [dict(r) for r in rows]
-
-
-def get_chat_session_scope(conn: sqlite3.Connection, session_id: int) -> dict[str, Any] | None:
-    row = conn.execute("SELECT scope_json FROM chat_sessions WHERE id=?", (int(session_id),)).fetchone()
-    if not row:
-        return None
-    try:
-        scope = json.loads(row["scope_json"] or "{}")
-        if isinstance(scope, dict) and scope.get("dataset_id"):
-            return scope
-    except Exception:
-        pass
-    return None
-
-
-def set_chat_session_scope(conn: sqlite3.Connection, session_id: int, scope: dict[str, Any]) -> None:
-    conn.execute(
-        "UPDATE chat_sessions SET scope_json=?, updated_at=? WHERE id=?",
-        (json.dumps(scope, ensure_ascii=False, default=str), _utc_now(), int(session_id)),
-    )
-    conn.commit()
 
 
 def update_chat_session_title(conn: sqlite3.Connection, session_id: int, title: str) -> None:

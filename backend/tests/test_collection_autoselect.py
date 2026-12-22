@@ -14,8 +14,6 @@ from backend.storage.sqlite_store import init_sqlite
 from backend.storage.tabular_catalog import (
     collection_label_for_root,
     collection_label_tokens,
-    collection_schema_fingerprint,
-    duplicate_collection_map,
 )
 
 
@@ -87,19 +85,7 @@ def test_collection_labels_avoid_generic_docs_folder_and_detect_duplicate_schema
     assert collection_label_for_root(tmp_path / "accounting_finance" / "docs") == "accounting_finance"
     assert collection_label_tokens("clinic_records") == {"clinic"}
 
-    groups = {}
-    for card in cards:
-        groups.setdefault(card["dataset_id"], []).append(card)
-    fps = {collection_schema_fingerprint(group) for group in groups.values()}
-    assert len(fps) == 1
-    dup_map = duplicate_collection_map(groups)
-    assert len(dup_map) == 1
-    dup_ds, (canonical_ds, canonical_label) = next(iter(dup_map.items()))
-    assert canonical_ds != dup_ds
-    assert canonical_label in labels
-
-
-def test_ambiguous_tabular_question_emits_clarification_without_sql(tmp_path: Path):
+def test_ambiguous_tabular_question_auto_picks_top_ranked_collection(tmp_path: Path):
     svc, _duck_path = _seed_overlapping_collections(tmp_path)
     preset = get_domain_preset("general_business")
 
@@ -115,19 +101,18 @@ def test_ambiguous_tabular_question_emits_clarification_without_sql(tmp_path: Pa
 
     events = _parse_sse(asyncio.run(run()))
     names = [name for name, _ in events]
-    assert "clarification" in names
-    assert "sql" not in names
-    clarification = next(data for name, data in events if name == "clarification")
-    assert clarification["question"] == "How many patients are there?"
-    labels = {c["label"] for c in clarification["candidates"]}
-    assert labels == {"clinic_records", "health_records"}
-    assert all("same schema as" in c["description"] for c in clarification["candidates"])
+    assert "clarification" not in names
+    assert "sql" in names
+    scope = next(data for name, data in events if name == "scope")
+    assert scope["dataset_id"]
+    assert scope["dataset_label"] in {"clinic_records", "health_records"}
     done = next(data for name, data in events if name == "done")
-    assert done["clarification"] is True
-    assert done["refused"] is False
+    assert "clarification" not in done
+    assert done.get("ok") is True
+    assert not done.get("refused")
 
 
-def test_explicit_collection_mention_and_session_scope_choose_one_collection(tmp_path: Path):
+def test_explicit_collection_mention_and_dataset_filter_choose_one_collection(tmp_path: Path):
     svc, _duck_path = _seed_overlapping_collections(tmp_path)
     preset = get_domain_preset("general_business")
 
@@ -136,20 +121,11 @@ def test_explicit_collection_mention_and_session_scope_choose_one_collection(tmp
         preset,
         {},
     ))
-    assert explicit["ambiguous"] is False
     assert explicit["cards"]
     assert {c["dataset_label"] for c in explicit["cards"]} == {"clinic_records"}
+    assert "ambiguous" not in explicit
 
-    # Even without a label mention, a previously chosen collection wins on a
-    # follow-up tie instead of asking again.
     chosen_ds = explicit["cards"][0]["dataset_id"]
-    followup = asyncio.run(svc._resolve_tabular_scope(
-        "How many patients are there?",
-        preset,
-        {"_session_dataset_id": chosen_ds},
-    ))
-    assert followup["ambiguous"] is False
-    assert {c["dataset_id"] for c in followup["cards"]} == {chosen_ds}
 
     async def run_with_filter():
         return [
@@ -163,10 +139,12 @@ def test_explicit_collection_mention_and_session_scope_choose_one_collection(tmp
 
     events = _parse_sse(asyncio.run(run_with_filter()))
     names = [name for name, _ in events]
+    assert "clarification" not in names
     assert "sql" in names
     scope = next(data for name, data in events if name == "scope")
     assert scope["dataset_id"] == chosen_ds
     assert scope["dataset_label"] == "clinic_records"
+    assert scope["selection_reason"] == "explicit_dataset"
 
 
 def test_disambiguation_tokens_prefer_full_address_phrases_not_single_words():

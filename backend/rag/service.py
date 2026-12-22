@@ -26,10 +26,8 @@ from backend.rag.sql_tool import (
 from backend.storage.lancedb_store import open_chunks_table, table_to_rows
 from backend.storage.sqlite_store import (
     get_chat_session,
-    get_chat_session_scope,
     get_connection,
     list_chat_messages,
-    set_chat_session_scope,
     update_chat_session_title,
 )
 
@@ -1084,16 +1082,6 @@ class RAGService:
                         if route.reason
                         else f"indexed table metadata: {matched_names}"
                     )
-            if (
-                route.intent == "TABULAR_ANALYTICS"
-                and session_id
-                and not route.filters.get("dataset_id")
-                and not route.filters.get("folder")
-            ):
-                session_scope = self._load_session_scope(session_id)
-                if session_scope and session_scope.get("dataset_id"):
-                    route.filters["_session_dataset_id"] = str(session_scope["dataset_id"])
-                    route.filters["_session_dataset_label"] = str(session_scope.get("label") or "")
             yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind})
 
             if route.intent == "META":
@@ -1654,42 +1642,6 @@ class RAGService:
             scores[ds] = score
         return scores
 
-    @staticmethod
-    def _collection_candidate(
-        dataset_id: str,
-        cards: list[dict[str, Any]],
-        *,
-        duplicate_of: tuple[str, str] | None = None,
-        same_schema_label: str | None = None,
-        fingerprint: str = "",
-    ) -> dict[str, Any]:
-        label = str(next((c.get("dataset_label") for c in cards if c.get("dataset_label")), "") or dataset_id)
-        tables = []
-        for card in cards:
-            sheet = str(card.get("sheet_name") or "").strip()
-            if sheet and sheet not in tables:
-                tables.append(sheet)
-        row_count = sum(int(c.get("row_count") or 0) for c in cards)
-        description = f"{len(tables)} table(s) · {row_count:,} rows"
-        if tables:
-            description += " · " + ", ".join(tables[:6]) + ("…" if len(tables) > 6 else "")
-        if duplicate_of or same_schema_label:
-            description += f" · same schema as {duplicate_of[1] if duplicate_of else same_schema_label}"
-        result = {
-            "dataset_id": dataset_id,
-            "label": label,
-            "description": description,
-            "dataset_root": str(cards[0].get("dataset_root") or ""),
-            "table_count": len(tables),
-            "row_count": row_count,
-            "tables": tables[:10],
-            "schema_fingerprint": fingerprint,
-        }
-        if duplicate_of:
-            result["duplicate_of"] = duplicate_of[0]
-            result["duplicate_of_label"] = duplicate_of[1]
-        return result
-
     async def _resolve_tabular_scope(
         self,
         message: str,
@@ -1726,7 +1678,7 @@ class RAGService:
             source_cards = all_cards or found_cards
         scoped = _apply_card_scope(source_cards, filters=filters)
         if not scoped:
-            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_tables"}
+            return {"cards": [], "dataset_root": None, "reason": "no_tables"}
 
         groups: dict[str, list[dict[str, Any]]] = {}
         for card in scoped:
@@ -1748,11 +1700,9 @@ class RAGService:
                     return {
                         "cards": selected,
                         "dataset_root": str(selected[0].get("dataset_root") or "") or None,
-                        "ambiguous": False,
-                        "candidates": [],
                         "reason": "explicit_dataset",
                     }
-            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "explicit_dataset_missing"}
+            return {"cards": [], "dataset_root": None, "reason": "explicit_dataset_missing"}
 
         query_distinct = _distinctive_schema_tokens(message)
         schema_scores: dict[str, float] = {}
@@ -1786,7 +1736,7 @@ class RAGService:
             candidate_ids = list(groups.keys())
 
         if not candidate_ids:
-            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_match"}
+            return {"cards": [], "dataset_root": None, "reason": "no_match"}
 
         mention_scores = self._collection_mention_scores(message, {ds: groups[ds] for ds in candidate_ids})
         candidate_roots = {
@@ -1833,56 +1783,10 @@ class RAGService:
                     and (second_score <= 0.0 or first_score >= second_score * 1.6)
                 ):
                     chosen = ranked[0]
+        auto_picked = False
         if chosen is None:
-            session_ds = str((filters or {}).get("_session_dataset_id") or "")
-            if session_ds and session_ds in groups:
-                chosen = session_ds
-        if chosen is None:
-            from backend.storage.tabular_catalog import (
-                collection_schema_fingerprint,
-                duplicate_collection_map,
-            )
-
-            duplicate_map = duplicate_collection_map({ds: groups[ds] for ds in ranked})
-            candidate_groups = {ds: groups[ds] for ds in ranked[:6]}
-            fingerprints = {
-                ds: collection_schema_fingerprint(candidate_groups[ds])
-                for ds in candidate_groups
-            }
-            members_by_fp: dict[str, list[str]] = {}
-            for ds, fp in fingerprints.items():
-                if fp:
-                    members_by_fp.setdefault(fp, []).append(ds)
-            candidates = []
-            for ds in ranked[:6]:
-                dup = duplicate_map.get(ds)
-                same_schema_label = None
-                fp = fingerprints.get(ds) or ""
-                if not dup and fp and len(members_by_fp.get(fp, [])) > 1:
-                    sibling = next((x for x in members_by_fp[fp] if x != ds), None)
-                    if sibling is not None:
-                        same_schema_label = str(
-                            next(
-                                (c.get("dataset_label") for c in groups[sibling] if c.get("dataset_label")),
-                                sibling,
-                            )
-                        )
-                candidates.append(
-                    self._collection_candidate(
-                        ds,
-                        candidate_groups[ds],
-                        duplicate_of=dup,
-                        same_schema_label=same_schema_label,
-                        fingerprint=fp,
-                    )
-                )
-            return {
-                "cards": [],
-                "dataset_root": None,
-                "ambiguous": True,
-                "candidates": candidates,
-                "reason": "ambiguous_dataset",
-            }
+            chosen = ranked[0]
+            auto_picked = True
 
         selected = select_tabular_schema_cards(
             message,
@@ -1894,13 +1798,16 @@ class RAGService:
             use_provided_cards=bool(found_cards and not catalog_matches_found),
         )
         if not selected:
-            return {"cards": [], "dataset_root": None, "ambiguous": False, "candidates": [], "reason": "no_match"}
-        reason = "only_candidate" if len(ranked) == 1 else "ranked_candidate"
+            return {"cards": [], "dataset_root": None, "reason": "no_match"}
+        if len(ranked) == 1:
+            reason = "only_candidate"
+        elif auto_picked:
+            reason = "top_ranked_auto"
+        else:
+            reason = "ranked_candidate"
         return {
             "cards": selected,
             "dataset_root": str(selected[0].get("dataset_root") or "") or None,
-            "ambiguous": False,
-            "candidates": [],
             "reason": reason,
         }
 
@@ -1909,10 +1816,10 @@ class RAGService:
         message: str,
         preset,
         filters: dict[str, Any],
-    ) -> tuple[list[dict[str, Any]], str | None, bool]:
+    ) -> tuple[list[dict[str, Any]], str | None]:
         """Resolve one coherent dataset and return its candidate tables."""
         result = await self._resolve_tabular_scope(message, preset, filters)
-        return result["cards"], result["dataset_root"], result["ambiguous"]
+        return result["cards"], result["dataset_root"]
 
     async def _stream_tabular_unavailable(
         self,
@@ -1967,108 +1874,11 @@ class RAGService:
             "session_id": ctx.session_id,
         })
 
-    async def _stream_tabular_clarification(
-        self,
-        message: str,
-        preset,
-        *,
-        session_id: int | None,
-        candidates: list[dict[str, Any]],
-    ) -> AsyncIterator[str]:
-        option_lines = []
-        for candidate in candidates:
-            option_lines.append(
-                f"- **{candidate.get('label') or candidate.get('dataset_id')}** — {candidate.get('description') or ''}"
-            )
-        answer = (
-            "I found matching data in more than one collection:\n\n"
-            + "\n".join(option_lines)
-            + "\n\nWhich collection should I use?"
-        )
-        clarification = {
-            "question": message,
-            "candidates": candidates,
-        }
-        yield _sse("status", {"message": "Multiple matching data collections found; asking which to use..."})
-        yield _sse("clarification", clarification)
-        yield _sse("token", {"text": answer})
-        yield _sse("citations", {"citations": []})
-        yield _sse("confidence", compute_answer_confidence(
-            route="sql",
-            outcome=None,
-            supporting_citations=0,
-            total_citations=0,
-            answer=answer,
-            sql_rows=None,
-            refused=True,
-            question=message,
-        ))
-        ctx = await self.context_manager.build_prompt_messages(
-            system_prompt=build_system_prompt(preset),
-            user_message=message,
-            session_id=session_id,
-            domain_profile=preset.key,
-            n_ctx=self._n_ctx(),
-            evidence_hits=[],
-        )
-        self.context_manager.persist_turn(
-            session_id=ctx.session_id,
-            user_message=message,
-            assistant_message=answer,
-            citations=[],
-        )
-        yield _sse("done", {
-            "ok": True,
-            "clarification": True,
-            "clarification_data": clarification,
-            "candidates": candidates,
-            "refused": False,
-            "citations": [],
-            "session_id": ctx.session_id,
-        })
-
-    def _save_session_scope(self, session_id: int | None, dataset_id: str, dataset_root: str, label: str) -> None:
-        if not session_id or not dataset_id:
-            return
-        try:
-            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
-            try:
-                set_chat_session_scope(conn, int(session_id), {
-                    "dataset_id": dataset_id,
-                    "dataset_root": dataset_root,
-                    "label": label,
-                })
-            finally:
-                conn.close()
-        except Exception:
-            pass
-
-    def _load_session_scope(self, session_id: int | None) -> dict[str, Any] | None:
-        if not session_id:
-            return None
-        try:
-            conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
-            try:
-                return get_chat_session_scope(conn, int(session_id))
-            finally:
-                conn.close()
-        except Exception:
-            return None
-
     async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
         scope = await self._resolve_tabular_scope(message, preset, filters)
         schema_cards = scope.get("cards") or []
         dataset_root = scope.get("dataset_root")
-        if scope.get("ambiguous"):
-            async for ev in self._stream_tabular_clarification(
-                message,
-                preset,
-                session_id=session_id,
-                candidates=list(scope.get("candidates") or []),
-            ):
-                yield ev
-            return
         fallback_filters = dict(filters or {})
         if dataset_root:
             fallback_filters["dataset_root"] = dataset_root
@@ -2367,7 +2177,6 @@ class RAGService:
         # Persist only Q/A citation IDs (no raw rows/chunks in history)
         ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        self._save_session_scope(ctx.session_id, selected_dataset_id, selected_dataset_root, selected_dataset_label)
         yield _sse("done", {
             "ok": True,
             "citations": citations,

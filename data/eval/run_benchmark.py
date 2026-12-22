@@ -705,7 +705,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     sql_attempts: list[dict[str, Any]] = []
     sql_diagnostics: list[dict[str, Any]] = []
     sql_result: dict[str, Any] = {}
-    clarification: dict[str, Any] = {}
     statuses: list[str] = []
     done: dict[str, Any] = {}
     verification: dict[str, Any] = {}
@@ -746,8 +745,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
                 sql_diagnostics.append(dict(data))
             elif event == "sql_result":
                 sql_result = dict(data)
-            elif event == "clarification":
-                clarification = dict(data)
             elif event == "status":
                 statuses.append(str(data.get("message") or ""))
             elif event == "thinking":
@@ -768,8 +765,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
             elif event == "done":
                 done = data
                 done_at = now
-                if data.get("clarification_data") and not clarification:
-                    clarification = dict(data.get("clarification_data") or {})
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     end = time.perf_counter()
@@ -784,17 +779,7 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     expected_intent = infer_expected_intent(case)
     actual_intent = str(route.get("intent") or "").upper()
     intent_correct = actual_intent == expected_intent
-    clarified = bool(clarification)
-    candidate_labels = {
-        str(c.get("label") or "") for c in (clarification.get("candidates") or []) if isinstance(c, dict)
-    }
-    expected_collection = str(case.get("expected_collection") or "").strip()
-    clarification_correct = clarified and (
-        bool(case.get("expects_clarification"))
-        or bool(expected_collection and expected_collection in candidate_labels)
-        or not (case.get("expects_clarification") or expected_collection)
-    )
-    refused = is_refusal(answer) or clarified
+    refused = is_refusal(answer)
     scoring = str(case.get("scoring") or "contains").lower()
     semantic_mode = scoring in {"semantic", "judge", "llm"}
     negative_case = scoring == "abstain" or case.get("answerable") is False
@@ -846,10 +831,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
             reason = reason + " (semantic judge unavailable)"
     else:
         gold_correct = det_correct
-    if clarified and clarification_correct and not gold_correct:
-        gold_correct = True
-        det_correct = True
-        reason = f"clarification offered candidates: {', '.join(sorted(candidate_labels))[:200]}"
     effective_correct = gold_correct or bool(judge_correct)
     hallucination = (not effective_correct) and not refused and not error
     effective_hallucination = hallucination
@@ -876,8 +857,6 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "sql_attempts": sql_attempts,
         "sql_diagnostics": sql_diagnostics,
         "sql_result": sql_result,
-        "clarification": clarification,
-        "clarified": clarified,
         "retrieval": retrieval,
         "retrieval_present": retrieval_present,
         "retrieval_source_hit": retrieval_source_hit,
