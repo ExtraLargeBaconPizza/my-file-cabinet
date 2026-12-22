@@ -2347,8 +2347,7 @@ class RAGService:
             return {"cards": [], "dataset_root": None, "reason": "explicit_dataset_missing"}
 
         query_distinct = _distinctive_schema_tokens(message)
-        schema_scores: dict[str, float] = {}
-        positive_cards_by_ds: dict[str, int] = {}
+        card_scores_by_ds: dict[str, list[float]] = {}
         for card in scoped:
             ds = str(card.get("dataset_id") or "")
             identity = " ".join([
@@ -2369,8 +2368,12 @@ class RAGService:
             broad_score = _tabular_card_score(message, card)
             rank_score = dist_score * 3.0 + broad_score
             if rank_score > 0:
-                schema_scores[ds] = schema_scores.get(ds, 0.0) + rank_score
-                positive_cards_by_ds[ds] = positive_cards_by_ds.get(ds, 0) + (1 if dist_score > 0 else 0)
+                card_scores_by_ds.setdefault(ds, []).append(rank_score)
+
+        schema_scores: dict[str, float] = {}
+        for ds, values in card_scores_by_ds.items():
+            ordered = sorted(values, reverse=True)
+            schema_scores[ds] = ordered[0] + (0.25 * ordered[1] if len(ordered) > 1 else 0.0)
 
         has_cue = _has_tabular_cue(message)
         candidate_ids = [ds for ds, score in schema_scores.items() if score > 0]
