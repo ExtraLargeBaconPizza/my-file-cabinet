@@ -237,8 +237,9 @@ def _build_diagnostics() -> dict[str, Any]:
         models = {"error": str(e)}
     try:
         from backend.ingestion.embeddings import embedding_status
+        from backend.rag.retriever import reranker_status
 
-        retrieval = {"embedding": embedding_status()}
+        retrieval = {"embedding": embedding_status(), "reranker": reranker_status()}
     except Exception as e:
         retrieval = {"error": str(e)}
     return {

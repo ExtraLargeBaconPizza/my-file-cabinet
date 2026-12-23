@@ -4,7 +4,7 @@
       "embedding_backend": "llama",
       "llm": [{"name":"Qwen3-4B-Q4_K_M","filename":"Qwen3-4B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-4B-GGUF","size_bytes":2500000000,"quant":"Q4_K_M","ctx_default":8192}],
       "embedding": [{"name":"Qwen3-Embedding-0.6B","filename":"Qwen3-Embedding-0.6B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-0.6B-GGUF","size_bytes":650000000,"quant":"Q8_0","cpu_only":true}],
-      "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L-6-v2.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":90000000,"cpu_only":true}]
+      "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L6-v2.onnx","source_filename":"onnx/model.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":91011230,"tokenizer_filename":"ms-marco-MiniLM-L6-v2-tokenizer.json","tokenizer_source_filename":"tokenizer.json","tokenizer_size_bytes":711396,"max_length":512,"refusal_threshold":0.02,"languages":["en"],"quant":"fp32","cpu_only":true}]
     },
     "tier2": {
       "embedding_backend": "llama",
@@ -13,7 +13,7 @@
         {"name":"Qwen3-14B-Q4_K_M","filename":"Qwen3-14B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-14B-GGUF","size_bytes":9001752960,"quant":"Q4_K_M","ctx_default":16384,"min_safe_vram_gb":12}
       ],
       "embedding": [{"name":"Qwen3-Embedding-0.6B","filename":"Qwen3-Embedding-0.6B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-0.6B-GGUF","size_bytes":650000000,"quant":"Q8_0","cpu_only":false}],
-      "reranker": [{"name":"bge-reranker-v2-m3","filename":"bge-reranker-v2-m3.onnx","repo_id":"BAAI/bge-reranker-v2-m3","size_bytes":1100000000,"cpu_only":false}]
+      "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L6-v2.onnx","source_filename":"onnx/model.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":91011230,"tokenizer_filename":"ms-marco-MiniLM-L6-v2-tokenizer.json","tokenizer_source_filename":"tokenizer.json","tokenizer_size_bytes":711396,"max_length":512,"refusal_threshold":0.02,"languages":["en"],"quant":"fp32","cpu_only":true}]
     },
     "tier3": {
       "embedding_backend": "llama",
@@ -22,7 +22,7 @@
         {"name":"Qwen3-32B-Q4_K_M","filename":"Qwen3-32B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-32B-GGUF","size_bytes":20000000000,"quant":"Q4_K_M","ctx_default":32768}
       ],
       "embedding": [{"name":"Qwen3-Embedding-4B","filename":"Qwen3-Embedding-4B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-4B-GGUF","size_bytes":4200000000,"quant":"Q8_0","cpu_only":false}],
-      "reranker": [{"name":"bge-reranker-v2-m3","filename":"bge-reranker-v2-m3.onnx","repo_id":"BAAI/bge-reranker-v2-m3","size_bytes":1100000000,"cpu_only":false}]
+      "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L6-v2.onnx","source_filename":"onnx/model.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":91011230,"tokenizer_filename":"ms-marco-MiniLM-L6-v2-tokenizer.json","tokenizer_source_filename":"tokenizer.json","tokenizer_size_bytes":711396,"max_length":512,"refusal_threshold":0.02,"languages":["en"],"quant":"fp32","cpu_only":true}]
     },
     "vlm": [
       {"name":"Qwen3-VL-2B","filename":"Qwen3VL-2B-Instruct-Q4_K_M.gguf","mmproj":"mmproj-Qwen3VL-2B-Instruct-F16.gguf","repo_id":"Qwen/Qwen3-VL-2B-Instruct-GGUF","size_bytes":1107409952,"required":true},

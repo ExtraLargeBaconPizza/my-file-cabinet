@@ -377,6 +377,12 @@ def select_model_tier(report: HardwareReport, catalog: dict[str, Any], model_sou
         m["target"] = target
         return m
 
+    reranker_selection = enrich(reranker, rerank_target)
+    tokenizer_filename = str(reranker.get("tokenizer_filename") or "")
+    reranker_selection["tokenizer_local_path"] = (
+        _resolve_local_model_path(tokenizer_filename, model_source_dirs) if tokenizer_filename else None
+    )
+
     return {
         "tier": tier,
         "safe_vram_budget_gb": safe_vram,
@@ -386,7 +392,7 @@ def select_model_tier(report: HardwareReport, catalog: dict[str, Any], model_sou
         "llm": enrich(chosen_llm, llm_target),
         "embedding": enrich(embedding, embed_target),
         "embedding_backend": embedding_backend,
-        "reranker": enrich(reranker, rerank_target),
+        "reranker": reranker_selection,
         "vlm": enrich(vlm, "gpu" if has_discrete else "cpu"),
         "vlm_policy": {"on_demand": False, "installed_at_setup": True, "concurrent_with_main_llm": bool(tier == "tier3"), "note": vlm_note},
         "notes": [],

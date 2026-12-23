@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import calendar
 import json
-import math
 import os
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +12,7 @@ from typing import Any
 from backend.config import BIN_DIR, MODELS_DIR
 from backend.ingestion.embeddings import resolve_embedder
 from backend.ingestion.indexer import LocalEmbedder
+from backend.rag.onnx_reranker import any_mostly_non_latin, load_onnx_cross_encoder
 from backend.rag.prompts import DomainPreset
 from backend.storage.lancedb_store import open_chunks_table, table_to_pandas
 from backend.storage.sqlite_store import get_connection
@@ -130,61 +131,219 @@ class LocalReranker:
         return scores
 
 
-class CrossEncoderReranker:
-    def __init__(self, *, model_name: str = "bge-reranker-v2-m3", model_path: Path | None = None, fallback: LocalReranker | None = None):
-        self.model_name = model_name
-        self.model_path = Path(model_path) if model_path else None
-        self.fallback = fallback or LocalReranker()
-        self._model = None
-        self._attempted = False
-        self.backend = "fallback"
-        self._load_model()
+def _sibling_tokenizer(model_path: Path) -> Path | None:
+    for candidate in (model_path.with_name(f"{model_path.stem}-tokenizer.json"), model_path.parent / "tokenizer.json"):
+        if candidate.is_file():
+            return candidate
+    return None
 
-    def _resolve_model_path(self) -> Path | None:
-        if self.model_path is not None:
-            return self.model_path
-        env_path = os.environ.get("FILECABINET_RERANKER_MODEL") or os.environ.get("BRIEFCASE_RERANKER_MODEL")
-        if env_path:
-            return Path(env_path)
-        for base in (MODELS_DIR, BIN_DIR):
-            candidates = [base / self.model_name, base / f"{self.model_name}.onnx", base / f"{self.model_name}.gguf"]
-            for candidate in candidates:
-                if candidate.exists():
-                    return candidate
+
+def _existing_file(local_path: Any, filename: str) -> Path | None:
+    if local_path and Path(str(local_path)).is_file():
+        return Path(str(local_path))
+    if not filename:
         return None
+    for base in (MODELS_DIR, BIN_DIR):
+        candidate = base / filename
+        if candidate.is_file():
+            return candidate
+    return None
 
-    def _load_model(self) -> None:
-        if self._attempted:
-            return
-        self._attempted = True
-        path = self._resolve_model_path()
-        if path is None or not path.exists():
-            return
+
+class CrossEncoderReranker:
+    """Rerank candidates with the ONNX cross-encoder chosen for the hardware tier.
+
+    The model and tokenizer come from the model catalog entry for the detected
+    tier. Until both files are present the built-in lexical scorer is used, and
+    they are checked again on each call so a model downloaded after launch is
+    used without a restart.
+    """
+
+    def __init__(self, *, model_path: Path | None = None, tokenizer_path: Path | None = None, fallback: LocalReranker | None = None):
+        self.fallback = fallback or LocalReranker()
+        self._explicit_model_path = Path(model_path) if model_path is not None else None
+        self._explicit_tokenizer_path = Path(tokenizer_path) if tokenizer_path is not None else None
+        self._load_lock = threading.RLock()
+        self._model: Any = None
+        self._failed_path: Path | None = None
+        self.backend = "fallback"
+        self.model_name: str | None = None
+        self.model_path: Path | None = None
+        self.max_length = 512
+        self.languages: tuple[str, ...] = ()
+        self.onnx_threshold: float | None = None
+        self.last_error: str | None = None
+        self.ensure_loaded()
+
+    @staticmethod
+    def _catalog_entry() -> dict[str, Any]:
         try:
-            from sentence_transformers import CrossEncoder  # type: ignore
+            from backend.hardware.probe import cached_model_selection
 
-            self._model = CrossEncoder(str(path))
-            self.backend = "cross_encoder"
+            entry = (cached_model_selection() or {}).get("reranker")
         except Exception:
-            self._model = None
-            self.backend = "fallback"
+            return {}
+        return entry if isinstance(entry, dict) else {}
+
+    def _resolve(self) -> dict[str, Any] | None:
+        if self._explicit_model_path is not None:
+            model = self._explicit_model_path if self._explicit_model_path.is_file() else None
+            tokenizer = None
+            if self._explicit_tokenizer_path is not None and self._explicit_tokenizer_path.is_file():
+                tokenizer = self._explicit_tokenizer_path
+            elif model is not None:
+                tokenizer = _sibling_tokenizer(model)
+            return {"model": model, "tokenizer": tokenizer, "max_length": 512, "languages": (), "name": None}
+        env_model = os.environ.get("FILECABINET_RERANKER_MODEL") or os.environ.get("BRIEFCASE_RERANKER_MODEL")
+        if env_model:
+            model = Path(env_model)
+            env_tokenizer = os.environ.get("BRIEFCASE_RERANKER_TOKENIZER")
+            tokenizer = Path(env_tokenizer) if env_tokenizer else _sibling_tokenizer(model)
+            return {
+                "model": model if model.is_file() else None,
+                "tokenizer": tokenizer if tokenizer is not None and tokenizer.is_file() else None,
+                "max_length": 512,
+                "languages": (),
+                "name": model.stem,
+            }
+        entry = self._catalog_entry()
+        filename = str(entry.get("filename") or "")
+        tokenizer_filename = str(entry.get("tokenizer_filename") or "")
+        if not filename:
+            return None
+        tokenizer = _existing_file(entry.get("tokenizer_local_path"), tokenizer_filename) if tokenizer_filename else None
+        try:
+            max_length = int(entry.get("max_length") or 512)
+        except Exception:
+            max_length = 512
+        return {
+            "model": _existing_file(entry.get("local_path"), filename),
+            "tokenizer": tokenizer,
+            "max_length": max_length,
+            "threshold": entry.get("refusal_threshold"),
+            "languages": tuple(str(lang) for lang in (entry.get("languages") or ())),
+            "name": str(entry.get("name") or Path(filename).stem),
+        }
+
+    def ensure_loaded(self) -> bool:
+        with self._load_lock:
+            if self._model is not None:
+                return True
+            resolved = self._resolve()
+            model_path = resolved.get("model") if resolved else None
+            tokenizer_path = resolved.get("tokenizer") if resolved else None
+            if model_path is None or tokenizer_path is None or self._failed_path == model_path:
+                return False
+            try:
+                self._model = load_onnx_cross_encoder(
+                    model_path,
+                    tokenizer_path,
+                    max_length=int(resolved.get("max_length") or 512),
+                    model_name=str(resolved.get("name") or ""),
+                )
+            except Exception as e:
+                self._failed_path = model_path
+                self.last_error = f"{type(e).__name__}: {e}"[:300]
+                return False
+            self.backend = "onnx"
+            self.model_path = model_path
+            self.model_name = str(resolved.get("name") or model_path.stem)
+            self.max_length = int(resolved.get("max_length") or 512)
+            self.languages = tuple(resolved.get("languages") or ())
+            try:
+                self.onnx_threshold = float(resolved["threshold"]) if resolved.get("threshold") is not None else None
+            except (TypeError, ValueError):
+                self.onnx_threshold = None
+            self.last_error = None
+            return True
+
+    @property
+    def english_only(self) -> bool:
+        return self.languages == ("en",)
+
+    def uses_lexical(self, query: str, texts: list[str]) -> bool:
+        """Return True when a call will be scored by the lexical fallback."""
+        if self._model is None:
+            self.ensure_loaded()
+        return self._model is None or (self.english_only and any_mostly_non_latin(query, texts))
+
+    def _release(self, error: str) -> None:
+        self._model = None
+        self.backend = "fallback"
+        self._failed_path = self.model_path
+        self.last_error = error[:300]
 
     def score(self, query: str, texts: list[str]) -> list[float]:
-        if self._model is not None and texts:
+        if not texts:
+            return []
+        if self._model is None:
+            self.ensure_loaded()
+        model = self._model
+        if model is not None and not self.uses_lexical(query, texts):
             try:
-                raw_scores = self._model.predict([(query, text) for text in texts])
-                scores: list[float] = []
-                for value in raw_scores:
-                    try:
-                        logit = float(value)
-                        scores.append(1.0 / (1.0 + math.exp(-logit)))
-                    except Exception:
-                        scores.append(0.0)
-                return scores
-            except Exception:
-                self._model = None
-                self.backend = "fallback"
+                return model.score(query, texts)
+            except Exception as e:
+                self._release(f"{type(e).__name__}: {e}")
         return self.fallback.score(query, texts)
+
+
+_DEFAULT_RERANKER: CrossEncoderReranker | None = None
+_DEFAULT_RERANKER_LOCK = threading.Lock()
+
+
+def default_reranker() -> CrossEncoderReranker:
+    """Return the process-wide reranker so its session is not rebuilt per chat request."""
+    global _DEFAULT_RERANKER
+    with _DEFAULT_RERANKER_LOCK:
+        if _DEFAULT_RERANKER is None:
+            _DEFAULT_RERANKER = CrossEncoderReranker()
+        return _DEFAULT_RERANKER
+
+
+def reranker_backend(reranker: Any) -> str:
+    return str(getattr(reranker, "backend", "") or "fallback")
+
+
+def refusal_threshold_for(reranker: Any, preset: DomainPreset | None, query: str, texts: list[str]) -> float:
+    """Return the refusal threshold on the scale of the scorer that ranks these texts.
+
+    Cross-encoder scores are not comparable with the lexical scorer's scores, so
+    the model catalog carries its own threshold for the ONNX reranker.
+    """
+    model_threshold = getattr(reranker, "onnx_threshold", None)
+    lexical = reranker_backend(reranker) != "onnx"
+    if not lexical and callable(getattr(reranker, "uses_lexical", None)):
+        lexical = bool(reranker.uses_lexical(query, texts))
+    if lexical or model_threshold is None:
+        return preset.refusal_threshold if preset else 0.18
+    return float(model_threshold)
+
+
+def reranker_status(reranker: Any = None) -> dict[str, Any]:
+    active = reranker if reranker is not None else default_reranker()
+    ensure_loaded = getattr(active, "ensure_loaded", None)
+    if callable(ensure_loaded):
+        try:
+            ensure_loaded()
+        except Exception as e:
+            active.last_error = f"{type(e).__name__}: {e}"[:300]
+    loaded = reranker_backend(active) == "onnx"
+    return {
+        "backend": reranker_backend(active),
+        "available": loaded,
+        "degraded": not loaded,
+        "warning": (
+            "A search ranking model is not loaded; using the built-in keyword ranker, so results may be less precise."
+            if not loaded
+            else None
+        ),
+        "model_name": getattr(active, "model_name", None),
+        "model_path": str(getattr(active, "model_path", None) or "") or None,
+        "max_length": getattr(active, "max_length", None),
+        "refusal_threshold": getattr(active, "onnx_threshold", None),
+        "languages": list(getattr(active, "languages", ()) or ()),
+        "error": getattr(active, "last_error", None),
+    }
 
 
 class HybridRetriever:
@@ -192,7 +351,7 @@ class HybridRetriever:
         self.lancedb_dir = lancedb_dir
         self.sqlite_path = sqlite_path
         self.embedder = embedder or resolve_embedder()
-        self.reranker = reranker or CrossEncoderReranker()
+        self.reranker = reranker or default_reranker()
 
     def _entity_boost_ids(self, query: str) -> dict[str, float]:
         # simple heuristic: tokens that look like IDs/names; lookup in sqlite entity_links
@@ -414,9 +573,8 @@ class HybridRetriever:
         """
         filters = filters or {}
         rows = [r for r in self.fetch_document_rows(file_paths) if self._passes_filters(r, filters)]
-        threshold = preset.refusal_threshold if preset else 0.18
         if not rows:
-            return {"chunks": [], "refused": True, "reason": "named_document_not_found", "best_rerank_score": 0.0, "threshold": threshold}
+            return {"chunks": [], "refused": True, "reason": "named_document_not_found", "best_rerank_score": 0.0, "threshold": self.refusal_threshold(preset, query)}
         texts = [f"{c.get('file_path', '')}\n{c.get('text', '')}" for c in rows]
         rerank_scores = self.reranker.score(query, texts)
         for row, score in zip(rows, rerank_scores):
@@ -427,12 +585,16 @@ class HybridRetriever:
         top = rows[:top_k]
         chunks = self._rows_to_chunks(top)
         best = float(top[0].get("rerank_score", 0.0)) if top else 0.0
+        threshold = refusal_threshold_for(self.reranker, preset, query, texts)
         return {
             "chunks": chunks,
             "refused": False,
             "best_rerank_score": best,
             "threshold": threshold,
         }
+
+    def refusal_threshold(self, preset: DomainPreset | None, query: str = "", texts: list[str] | None = None) -> float:
+        return refusal_threshold_for(self.reranker, preset, query, texts or [])
 
     @staticmethod
     def _mmr_select(candidates: list[dict[str, Any]], top_k: int, *, lambda_: float = 0.85) -> list[dict[str, Any]]:
@@ -566,7 +728,7 @@ class HybridRetriever:
         for c, s in zip(candidates, rerank_scores):
             c["rerank_score"] = float(s)
         candidates.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
-        threshold = preset.refusal_threshold if preset else 0.18
+        threshold = refusal_threshold_for(self.reranker, preset, query, texts)
         best = float(candidates[0]["rerank_score"]) if candidates else 0.0
         refused = best < threshold
         top = self._mmr_select(candidates, max(1, top_k))

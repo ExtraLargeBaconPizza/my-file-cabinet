@@ -13,7 +13,7 @@ from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.grounding import AnswerVerifier, compute_answer_confidence, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
-from backend.rag.retriever import HybridRetriever
+from backend.rag.retriever import HybridRetriever, reranker_backend
 from backend.rag.router import IntentRouter
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
@@ -1319,6 +1319,7 @@ class RAGService:
         best_rerank_score: float | None,
         threshold: float | None,
         limit: int = 16,
+        reranker: str = "fallback",
     ) -> dict[str, Any]:
         file_paths: list[str] = []
         chunk_ids: list[str] = []
@@ -1331,6 +1332,7 @@ class RAGService:
                 file_paths.append(path)
         return {
             "query": query,
+            "reranker_backend": reranker or "fallback",
             "chunk_ids": chunk_ids,
             "file_paths": file_paths,
             "refused": bool(refused),
@@ -1395,6 +1397,7 @@ class RAGService:
             refused=bool(result.get("refused") or not hits),
             best_rerank_score=best_rerank,
             threshold=rerank_threshold,
+            reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
         ))
         if result.get("refused") or not hits:
             answer = self._refusal_answer()
@@ -1515,7 +1518,12 @@ class RAGService:
         hits = result.get("chunks", [])
         citations = self._citations_from_hits(hits, 12)
         best_rerank = max((float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits), default=0.0)
-        rerank_threshold = getattr(preset, "refusal_threshold", 0.18)
+        threshold_for = getattr(self.retriever, "refusal_threshold", None)
+        rerank_threshold = (
+            threshold_for(preset, retrieval_query, [str(getattr(h, "text", "") or "") for h in hits])
+            if callable(threshold_for)
+            else getattr(preset, "refusal_threshold", 0.18)
+        )
         refused = (not hits) or best_rerank < rerank_threshold
         yield _sse("retrieval", self._retrieval_payload(
             retrieval_query,
@@ -1524,6 +1532,7 @@ class RAGService:
             best_rerank_score=best_rerank,
             threshold=rerank_threshold,
             limit=12,
+            reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
         ))
         if refused:
             answer = self._refusal_answer()

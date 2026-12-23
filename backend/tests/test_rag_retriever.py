@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.rag.retriever import CrossEncoderReranker, HybridRetriever, parse_date_range
+from backend.rag.retriever import CrossEncoderReranker, HybridRetriever, LocalReranker, parse_date_range
 from backend.rag.prompts import get_domain_preset
 from backend.storage.lancedb_store import init_lancedb
 from backend.storage.sqlite_store import init_sqlite
@@ -37,7 +37,7 @@ def test_hybrid_retrieval_metadata_filter_and_refusal(tmp_path: Path):
         })
     _seed_chunks(lance_dir, rows)
 
-    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder, reranker=LocalReranker())
     preset = get_domain_preset("legal_compliance")
 
     # metadata filter should keep only pdf/contracts
@@ -72,7 +72,7 @@ def test_retriever_accepts_string_date_range_filter(tmp_path: Path):
             "entities_json": "[]", "text": text, "vector": vec,
         })
     _seed_chunks(lance_dir, rows)
-    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder, reranker=LocalReranker())
     res = retriever.retrieve(
         "goodwill impairment charge fourth quarter 2019",
         filters={"date_range": "2019-10-01 to 2019-12-31"},
@@ -91,6 +91,49 @@ def test_cross_encoder_reranker_has_offline_fallback(tmp_path: Path):
     scores = reranker.score("indemnity clause", ["Vendor indemnity clause", "Vacation policy"])
     assert len(scores) == 2
     assert scores[0] > scores[1]
+
+
+class _FixedCrossEncoder:
+    backend = "onnx"
+    onnx_threshold = 0.02
+    languages = ("en",)
+
+    def __init__(self, score: float):
+        self.value = score
+
+    def uses_lexical(self, query: str, texts: list[str]) -> bool:
+        return False
+
+    def score(self, query: str, texts: list[str]) -> list[float]:
+        return [self.value] * len(texts)
+
+
+def test_retrieve_uses_the_cross_encoder_threshold_not_the_lexical_one(tmp_path: Path):
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    init_sqlite(sqlite_path)
+    init_lancedb(lance_dir)
+    embedder = LocalEmbedder(dim=1024)
+    text = "Vendor A indemnifies Client for losses."
+    rows = [{
+        "chunk_id": "1:0", "file_id": 1, "file_path": "C:/docs/contracts/a.pdf", "folder_tag": "contracts", "file_type": "pdf",
+        "page_number": 2, "bbox_json": "[]", "section_header": "Indemnity", "effective_date": "",
+        "entities_json": "[]", "text": text, "vector": embedder.embed_texts([text])[0],
+    }]
+    _seed_chunks(lance_dir, rows)
+    preset = get_domain_preset("legal_compliance")
+    common = {"lancedb_dir": lance_dir, "sqlite_path": sqlite_path, "embedder": embedder}
+
+    weak_match = HybridRetriever(reranker=_FixedCrossEncoder(0.03), **common).retrieve("who pays for losses", preset=preset, top_k=5)
+    off_topic = HybridRetriever(reranker=_FixedCrossEncoder(0.011), **common).retrieve("who pays for losses", preset=preset, top_k=5)
+    lexical = HybridRetriever(reranker=LocalReranker(), **common).retrieve("lunch options", preset=preset, top_k=5)
+
+    assert weak_match["refused"] is False
+    assert weak_match["threshold"] == 0.02
+    assert weak_match["chunks"][0].rerank_score == 0.03
+    assert off_topic["refused"] is True
+    assert off_topic["best_rerank_score"] < preset.refusal_threshold
+    assert lexical["threshold"] == preset.refusal_threshold
 
 
 def test_retrieve_document_chunks_scopes_to_named_document(tmp_path: Path):
@@ -113,7 +156,7 @@ def test_retrieve_document_chunks_scopes_to_named_document(tmp_path: Path):
             "entities_json": "[]", "text": text, "vector": vec,
         })
     _seed_chunks(lance_dir, rows)
-    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder)
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder, reranker=LocalReranker())
     res = retriever.retrieve_document_chunks(
         "reverse engineer restriction",
         ["C:/docs/nda.txt"],
