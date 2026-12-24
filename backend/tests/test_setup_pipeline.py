@@ -165,3 +165,108 @@ def test_ocr_detects_rapidocr_fallback_and_reads_text(tmp_path: Path, monkeypatc
     assert result.backend == "rapidocr"
     assert result.text == "hello ocr"
     assert result.warning is None
+
+
+def _reranker_selection(tier: str) -> dict:
+    from backend.hardware.probe import load_model_catalog
+
+    selection = _selection(tier, "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf")
+    selection["reranker"] = dict(load_model_catalog()["models"][tier]["reranker"][0])
+    return selection
+
+
+def test_every_tier_reranker_entry_declares_its_files_and_threshold():
+    from backend.hardware.probe import load_model_catalog
+
+    for tier in ("tier1", "tier2", "tier3"):
+        entry = load_model_catalog()["models"][tier]["reranker"][0]
+        for key in ("filename", "source_filename", "repo_id", "tokenizer_filename", "tokenizer_source_filename"):
+            assert entry.get(key), f"{tier} reranker is missing {key}"
+        assert int(entry["size_bytes"]) > 0
+        assert int(entry["tokenizer_size_bytes"]) > 0
+        assert entry["tokenizer_filename"] != entry["tokenizer_source_filename"]
+        assert 0 < float(entry["refusal_threshold"]) < 1
+
+
+def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
+    from backend.setup_components import build_setup_items
+
+    items = build_setup_items(_reranker_selection("tier1"))
+    assert [item["role"] for item in items] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker", "reranker_tokenizer"]
+
+    model = items[4]
+    assert model["filename"] == "ms-marco-MiniLM-L6-v2.onnx"
+    assert model["source_filename"] == "onnx/model.onnx"
+    assert model["repo_id"] == "cross-encoder/ms-marco-MiniLM-L6-v2"
+    assert model["total_bytes"] == 91011230
+
+    tokenizer = items[5]
+    assert tokenizer["filename"] == "ms-marco-MiniLM-L6-v2-tokenizer.json"
+    assert tokenizer["source_filename"] == "tokenizer.json"
+    assert tokenizer["repo_id"] == model["repo_id"]
+
+    assert model["optional"] is True
+    assert tokenizer["optional"] is True
+    assert all(not item.get("optional") for item in items[:4])
+
+
+def test_missing_reranker_does_not_count_as_incomplete_setup(tmp_path: Path):
+    from backend.setup_components import build_setup_items, setup_missing_items
+
+    items = build_setup_items(_reranker_selection("tier2"))
+    empty = tmp_path / "empty-models"
+    roles = ["llm", "embedding", "vlm", "vlm_mmproj", "reranker", "reranker_tokenizer"]
+
+    assert [item["role"] for item in setup_missing_items(items, models_dir=empty, include_optional=False)] == roles[:4]
+    assert [item["role"] for item in setup_missing_items(items, models_dir=empty)] == roles
+
+
+def test_downloader_builds_repository_path_from_source_filename():
+    from backend.inference.downloader import ModelDownloader
+
+    downloader = ModelDownloader(models_dir=Path("unused"), base_url="https://example.invalid")
+    routed = downloader._build_url(filename="reranker.onnx", repo_id="org/repo", url=None, source_filename="onnx/model.onnx")
+    plain = downloader._build_url(filename="plain.gguf", repo_id="org/repo", url=None)
+
+    assert routed == "https://example.invalid/org/repo/resolve/main/onnx/model.onnx"
+    assert plain == "https://example.invalid/org/repo/resolve/main/plain.gguf"
+
+
+def test_downloader_setup_reports_a_failed_optional_file_as_a_warning(tmp_path: Path):
+    from backend.inference.downloader import ModelDownloader
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "llm.gguf").write_bytes(b"x" * 10)
+    llm_item = {"filename": "llm.gguf", "repo_id": "org/llm", "total_bytes": 10, "model_id": "Test LLM", "role": "llm"}
+    unreachable = {"url": "http://127.0.0.1:9/reranker.onnx"}
+    optional_reranker = {
+        "filename": "reranker.onnx",
+        "source_filename": "onnx/model.onnx",
+        "repo_id": "org/reranker",
+        "total_bytes": 5,
+        "model_id": "Test Reranker",
+        "role": "reranker",
+        "optional": True,
+        **unreachable,
+    }
+
+    async def run(items):
+        downloader = ModelDownloader(models_dir=models_dir)
+        await downloader.start_setup(items=items)
+        await downloader._task
+        return downloader.snapshot()
+
+    snap = asyncio.run(run([llm_item, optional_reranker]))
+    assert snap["status"] == "ready"
+    assert snap["verified"] is True
+    assert snap["error"] is None
+    assert [item["status"] for item in snap["files"]] == ["ready", "skipped"]
+    assert len(snap["warnings"]) == 1
+    assert "Test Reranker" in snap["warnings"][0]
+
+    snap = asyncio.run(run([llm_item, {**optional_reranker, "optional": False}]))
+    assert snap["status"] == "error"
+    assert snap["verified"] is False
+    assert snap["error"]
+    assert snap["files"][1]["status"] == "error"

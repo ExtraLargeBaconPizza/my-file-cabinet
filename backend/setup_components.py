@@ -153,18 +153,49 @@ def build_setup_items(selection: dict[str, Any] | None = None) -> list[dict[str,
                 "filename": str(vlm["mmproj"]),
                 "repo_id": vlm.get("repo_id"),
                 "total_bytes": 0,
-                "model_id": f"{vlm_name} projector",
-                "role": "vlm_mmproj",
+            "model_id": f"{vlm_name} projector",
+            "role": "vlm_mmproj",
+        })
+
+    reranker = selection.get("reranker") or {}
+    if isinstance(reranker, dict) and reranker.get("filename"):
+        reranker_name = str(reranker.get("name") or Path(str(reranker["filename"])).stem)
+        items.append({
+            "filename": str(reranker["filename"]),
+            "source_filename": reranker.get("source_filename"),
+            "repo_id": reranker.get("repo_id"),
+            "total_bytes": int(reranker.get("size_bytes") or 0),
+            "expected_sha256": reranker.get("sha256"),
+            "model_id": reranker_name,
+            "role": "reranker",
+            "optional": True,
+        })
+        if reranker.get("tokenizer_filename"):
+            items.append({
+                "filename": str(reranker["tokenizer_filename"]),
+                "source_filename": reranker.get("tokenizer_source_filename") or "tokenizer.json",
+                "repo_id": reranker.get("repo_id"),
+                "total_bytes": int(reranker.get("tokenizer_size_bytes") or 0),
+                "model_id": f"{reranker_name} tokenizer",
+                "role": "reranker_tokenizer",
+                "optional": True,
             })
 
     return _unique_items(items)
 
 
-def setup_missing_items(items: list[dict[str, Any]] | None = None, *, models_dir: Path | None = None) -> list[dict[str, Any]]:
+def setup_missing_items(
+    items: list[dict[str, Any]] | None = None,
+    *,
+    models_dir: Path | None = None,
+    include_optional: bool = True,
+) -> list[dict[str, Any]]:
     resolved_items = build_setup_items() if items is None else items
     root = Path(models_dir or MODELS_DIR)
     missing: list[dict[str, Any]] = []
     for item in resolved_items:
+        if not include_optional and item.get("optional"):
+            continue
         destination = root / Path(str(item.get("filename") or "")).name
         try:
             size = destination.stat().st_size if destination.exists() and destination.is_file() else 0
@@ -176,4 +207,4 @@ def setup_missing_items(items: list[dict[str, Any]] | None = None, *, models_dir
 
 
 def setup_incomplete(*, models_dir: Path | None = None) -> bool:
-    return bool(setup_missing_items(models_dir=models_dir) or missing_ocr_packages())
+    return bool(setup_missing_items(models_dir=models_dir, include_optional=False) or missing_ocr_packages())

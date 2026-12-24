@@ -70,6 +70,7 @@ class ModelDownloader:
             "setup": False,
             "stage": None,
             "files": [],
+            "warnings": [],
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -111,12 +112,13 @@ class ModelDownloader:
             files=[],
         )
 
-    def _build_url(self, *, filename: str, repo_id: str | None, url: str | None) -> str:
+    def _build_url(self, *, filename: str, repo_id: str | None, url: str | None, source_filename: str | None = None) -> str:
         if url:
             return url
         if not repo_id:
             raise ValueError("A model download URL or repository id is required")
-        return f"{self.base_url}/{repo_id}/resolve/main/{quote(filename)}"
+        remote_name = Path(str(source_filename or filename)).as_posix()
+        return f"{self.base_url}/{repo_id}/resolve/main/{quote(remote_name)}"
 
     async def _download_one(
         self,
@@ -127,11 +129,12 @@ class ModelDownloader:
         total_bytes: int = 0,
         expected_sha256: str | None = None,
         progress_cb: Any = None,
+        source_filename: str | None = None,
     ) -> dict[str, Any]:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         destination = self.models_dir / filename
         partial = destination.with_name(destination.name + ".part")
-        target_url = self._build_url(filename=filename, repo_id=repo_id, url=url)
+        target_url = self._build_url(filename=filename, repo_id=repo_id, url=url, source_filename=source_filename)
         if progress_cb is not None:
             progress_cb(0, int(total_bytes or 0), "downloading")
         resume_offset = partial.stat().st_size if partial.exists() else 0
@@ -241,10 +244,11 @@ class ModelDownloader:
                 "expected_sha256": expected_sha256,
                 "verified": False,
                 "error": None,
-                "setup": False,
-                "stage": None,
-                "files": [],
-            }
+            "setup": False,
+            "stage": None,
+            "files": [],
+            "warnings": [],
+        }
             self._task = asyncio.create_task(
                 self._run_single(
                     filename=safe_name,
@@ -325,6 +329,7 @@ class ModelDownloader:
             total = int(raw.get("total_bytes") or 0)
             prepared.append({
                 "filename": filename,
+                "source_filename": str(raw.get("source_filename") or "") or None,
                 "repo_id": raw.get("repo_id"),
                 "url": raw.get("url"),
                 "total_bytes": total,
@@ -332,6 +337,7 @@ class ModelDownloader:
                 "expected_sha256": raw.get("expected_sha256"),
                 "model_id": raw.get("model_id") or filename.removesuffix(".gguf").lower(),
                 "role": raw.get("role") or "model",
+                "optional": bool(raw.get("optional")),
                 "downloaded_bytes": 0,
                 "percent": 0.0,
                 "status": "pending",
@@ -362,6 +368,7 @@ class ModelDownloader:
                 "setup": True,
                 "stage": "preparing",
                 "files": prepared,
+                "warnings": [],
             }
             self._task = asyncio.create_task(self._run_setup(prepared, pre_install))
             return self.snapshot()
@@ -405,6 +412,7 @@ class ModelDownloader:
 
     async def _run_setup(self, files: list[dict[str, Any]], pre_install: Any = None) -> None:
         errors: list[str] = []
+        warnings: list[str] = []
         try:
             if pre_install is not None:
                 self._sync_batch(
@@ -497,11 +505,24 @@ class ModelDownloader:
                         total_bytes=total,
                         expected_sha256=item.get("expected_sha256"),
                         progress_cb=progress_cb,
+                        source_filename=item.get("source_filename"),
                     )
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
-                    item.update({"status": "error", "error": str(e), "percent": 0.0})
+                    optional = bool(item.get("optional"))
+                    item.update({"status": "skipped" if optional else "error", "error": str(e), "percent": 0.0})
+                    if optional:
+                        warnings.append(f"{model_id}: {e}")
+                        self._sync_batch(
+                            files,
+                            status="downloading" if index < len(files) - 1 else "verifying",
+                            stage=f"skipped:{profile}",
+                            filename=filename,
+                            model_id=model_id,
+                            destination=None,
+                        )
+                        continue
                     errors.append(f"{model_id}: {e}")
                     self._sync_batch(
                         files,
@@ -545,7 +566,7 @@ class ModelDownloader:
                     model_id=None,
                     destination=None,
                 )
-                self._update(error="; ".join(errors), verified=False)
+                self._update(error="; ".join(errors), verified=False, warnings=list(warnings))
             else:
                 downloaded = sum(int(item.get("downloaded_bytes") or 0) for item in files)
                 total = sum(max(int(item.get("total_bytes") or 0), int(item.get("downloaded_bytes") or 0)) for item in files)
@@ -564,6 +585,7 @@ class ModelDownloader:
                     filename=None,
                     model_id=None,
                     destination=None,
+                    warnings=list(warnings),
                 )
         except asyncio.CancelledError:
             self._update(status="idle", speed_mbps=0.0, eta_seconds=0, stage=None)

@@ -8,6 +8,8 @@ const ROLE_LABELS: Record<string, string> = {
   embedding: "Search embedding model",
   vlm: "Image captioning model",
   vlm_mmproj: "Image captioning projector",
+  reranker: "Search ranking model",
+  reranker_tokenizer: "Search ranking model support files",
 };
 
 function setupIsReady(snapshot: DownloadProgress | null): boolean {
@@ -103,6 +105,7 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
   const failed = !checking && !ready && (progress?.status === "error" || Boolean(progress?.error) || Boolean(error));
   const busy = checking || starting || (downloading && !failed);
   const files = progress?.files || [];
+  const skippedOptional = files.some((item) => item.status === "skipped");
 
   let statusLine = "Starting download...";
   if (checking) statusLine = "Checking setup...";
@@ -151,6 +154,11 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
         </div>
         {failed && progress?.error && progress.error !== statusLine ? (
           <div className="mt-2 text-[11px] text-muted">{progress.error}</div>
+        ) : null}
+        {ready && skippedOptional ? (
+          <div className="mt-2 text-[11px] text-muted">
+            The search ranking model was not downloaded. Search still works, but results may be less precise.
+          </div>
         ) : null}
       </div>
 

@@ -183,6 +183,7 @@ export type DownloadProgress = {
   setup?: boolean;
   stage?: string | null;
   files?: SetupFileProgress[];
+  warnings?: string[];
 };
 
 export type ActiveModel = {
