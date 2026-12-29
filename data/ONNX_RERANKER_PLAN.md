@@ -202,9 +202,39 @@ with the model staged:
 | Answerable questions refused | 3 | 18 |
 | Of those, right document not found | 3 | 17 |
 
-These are retrieval-level numbers from a single retrieval per question. They are not benchmark
-answer scores. Answer-level accuracy still needs `data/eval/run_benchmark.py --rebuild-stores`
-before and after staging the reranker files in `bin/llama/models`.
+These are retrieval-level numbers from a single retrieval per question. Answer-level results came
+from the full benchmark below.
+
+### Full benchmark
+
+`run_benchmark.py --rebuild-stores` on all 200 cases, compared with the previous full run on the
+same machine, model and settings (commit 42879af). Both runs used `enforce` verification, rebuilt
+isolated stores and no LLM judge. Reports: `full_eval_onnx_reranker_summary.{md,json}` and
+`full_eval_perf_wins_final_summary.{md,json}` under `data/eval/reports/`.
+
+| Metric | Before | After |
+|---|---|---|
+| Gold-Answer Accuracy | 67.00% | 69.00% |
+| Accuracy (answerable cases) | 69.10% | 70.22% |
+| Hallucination Rate | 20.50% | 19.00% |
+| Negative (unanswerable) Accuracy | 50.00% | 59.09% |
+| Retrieval source-doc hit rate | 94.16% | 95.59% |
+| Citation source-doc hit rate | 79.29% | 81.82% |
+| Citation precision | 61.67% | 63.04% |
+| TTFT mean / median | 16.3 s / 11.8 s | 19.1 s / 14.5 s |
+| Total response time mean | 19.4 s | 21.6 s |
+| Duration (200 cases) | 3874 s | 4320 s |
+| Error rate | 0% | 0% |
+
+Per-domain Gold-Answer Accuracy: multihop_reasoning 84 to 92, accounting_finance 24 to 32,
+legal_compliance 76 to 80, real_estate_trades 80 to 84, explicit_abstention 72 to 68,
+healthcare 80 to 76, general_business and clinic_info unchanged. 9 cases went from fail to pass
+and 5 from pass to fail. With 200 cases one case is 0.5 points and generation runs at a nonzero
+temperature, so per-case changes include run-to-run variation. The reranker ranked all 138 cases
+that emitted a retrieval event; the other 62 took the SQL or fixed-reply paths.
+
+Cost: about 2.2 s added per answer on average (11.5% longer run) from CPU reranking of up to 45
+candidates per retrieval.
 
 ## Rollback
 

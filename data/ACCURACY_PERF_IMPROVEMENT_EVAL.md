@@ -76,8 +76,16 @@ question, right document matched by file):
 | Right document not found, answered from other evidence | 19 | 2 |
 
 The reranker now catches most cases where the right document was never retrieved, which previously
-went on to be answered from unrelated passages. Answer-level benchmark scores have not been
-re-measured yet; see "How to measure".
+went on to be answered from unrelated passages.
+
+The full benchmark (`run_benchmark.py --rebuild-stores`, 200 cases) confirms the change at the
+answer level: Gold-Answer Accuracy rose from 67.00% to 69.00%, Hallucination Rate fell from 20.50%
+to 19.00%, and loop accuracy on unanswerable cases rose from 50.00% to 59.09%. Retrieval source-doc
+hit rate rose from 94.16% to 95.59% and citation source-doc hit rate from 79.29% to 81.82%.
+Multihop (+8 points), accounting (+8), legal (+4) and real estate (+4) improved; explicit
+abstention (-4) and healthcare (-4) slipped. Per answer, the CPU rerank adds about 2.2 s on
+average (TTFT mean 16.3 s to 19.1 s; run duration 3874 s to 4320 s). Full tables are in
+`ONNX_RERANKER_PLAN.md`.
 
 ## Roadmap
 
@@ -102,9 +110,11 @@ re-measured yet; see "How to measure".
    - `llama-server --rerank` with a GGUF reranker. The bundled `llama-server.exe` supports
      `--rerank`, which would reuse the existing supervised server and its GPU offload. It needs a
      second server process and a VRAM budget.
-2. **Re-measure answer-level accuracy.** Run the full benchmark with and without the reranker
-   files staged. The retrieval numbers above predict fewer wrong-evidence answers, but that has
-   not been confirmed with generated answers.
+2. **Investigate the regressions behind the +2-point gain.** Explicit abstention and healthcare
+   each lost one more case than they gained, and 5 cases in total went from pass to fail. Inspect
+   those cases (for example `explicit_abstention-006`, refused after the cross-encoder scored it
+   0.0121 against the 0.02 threshold) to see whether the threshold or the evidence ordering is the
+   cause.
 3. **Show degraded retrieval in the answer.** The `retrieval` event already carries
    `reranker_backend`. Add a chat notice when the reranker or embedder is running in fallback.
 4. **Tune the remaining weights.** Compare hybrid weight settings and the lexical fallback's
