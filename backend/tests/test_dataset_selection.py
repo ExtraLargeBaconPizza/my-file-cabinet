@@ -101,3 +101,67 @@ def test_scope_selection_rejects_unrelated_tabular_datasets(monkeypatch):
     ))
     assert scope["cards"] == []
     assert scope["reason"] == "no_match"
+
+
+def test_scope_selection_prefers_document_table_matching_row_labels_and_years(tmp_path):
+    from pathlib import Path
+    from backend.ingestion.indexer import LocalEmbedder
+    from backend.ingestion.service import ingest_file
+    from backend.rag.retriever import HybridRetriever
+    from backend.storage.duckdb_store import init_duckdb
+    from backend.storage.lancedb_store import init_lancedb
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    lance_dir = tmp_path / "lancedb"
+    init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    init_lancedb(lance_dir)
+    docs = tmp_path / "finance"
+    docs.mkdir()
+    first = docs / "statement_a.txt"
+    first.write_text(
+        "Document: statement A\n\nTable:\n"
+        " | 2015 | 2016 | 2017 | 2018 | 2019\n"
+        "Operating income | 13000 | 13100 | 13200 | 13300 | 13400\n"
+        "Net sales | 39000 | 39100 | 39200 | 39300 | 39400\n",
+        encoding="utf-8",
+    )
+    second = docs / "statement_b.txt"
+    second.write_text(
+        "Document: statement B\n\nTable:\n"
+        " | 2016 | 2017\n"
+        "Cost of sales | 100 | 110\n"
+        "Operating income | 900 | 950\n",
+        encoding="utf-8",
+    )
+    embedder = LocalEmbedder()
+    for path in (first, second):
+        result = ingest_file(
+            path,
+            sqlite_path=sqlite_path,
+            duckdb_path=duck_path,
+            lancedb_dir=lance_dir,
+            watched_roots=[str(docs)],
+            embedder=embedder,
+        )
+        assert result["status"] in {"indexed", "warning"}, result
+    svc = RAGService(
+        llm=type("_Disabled", (), {"enabled": False})(),
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+        lancedb_dir=lance_dir,
+    )
+    svc.retriever = HybridRetriever(
+        lancedb_dir=lance_dir,
+        sqlite_path=sqlite_path,
+        embedder=embedder,
+    )
+    scope = asyncio.run(svc._resolve_tabular_scope(
+        "How much was the average operating income from 2015 to 2019?",
+        get_domain_preset("accounting_finance"),
+        {},
+    ))
+    assert scope["cards"]
+    assert Path(scope["dataset_root"]).name == "statement_a.txt"

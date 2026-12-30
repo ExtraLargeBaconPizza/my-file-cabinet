@@ -211,7 +211,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                 if include_samples:
                     try:
                         safe_table = table_name.replace('"', '""')
-                        rel = conn.execute(f'SELECT * FROM "{safe_table}" LIMIT 2')
+                        rel = conn.execute(f'SELECT * FROM "{safe_table}" LIMIT 6')
                         sample_cols = [str(d[0]) for d in rel.description] if rel.description else column_names
                         for sample_row in rel.fetchall():
                             record = {str(col): str(value)[:120] for col, value in zip(sample_cols, sample_row)}
@@ -399,6 +399,38 @@ def _distinctive_schema_tokens(text: str) -> set[str]:
 
 def _identity_text(value: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[_\-/.]+", " ", str(value or "").lower())).strip()
+
+
+_YEAR_TOKEN_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+
+
+def _year_tokens(text: str) -> set[str]:
+    return set(_YEAR_TOKEN_RE.findall(str(text or "")))
+
+
+def _card_year_tokens(card: dict[str, Any]) -> set[str]:
+    parts = [
+        " ".join(str(x) for x in (card.get("column_names") or [])),
+        " ".join(str(x) for x in (card.get("column_headers") or [])),
+        str(card.get("context_text") or ""),
+    ]
+    return _year_tokens(" ".join(parts))
+
+
+def _table_sample_tokens(card: dict[str, Any]) -> set[str]:
+    parts: list[str] = []
+    for row in (card.get("sample_rows") or [])[:8]:
+        if isinstance(row, dict):
+            parts.append(" ".join(f"{k} {v}" for k, v in row.items()))
+        else:
+            parts.append(str(row))
+    if not parts:
+        text = str(card.get("text") or "")
+        if "Sample rows:" in text:
+            parts.append(text.split("Sample rows:", 1)[1])
+    if not parts:
+        return set()
+    return _distinctive_schema_tokens(" ".join(parts))
 
 
 def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
@@ -600,12 +632,23 @@ def _card_match_details(query: str, card: dict[str, Any]) -> dict[str, Any] | No
             continue
         if re.search(rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])", q_lower):
             phrase_hits.add(value)
-    score = 3 * len(meta_overlap) + len(col_overlap) + 3 * len(phrase_hits)
+    sample_tokens = _table_sample_tokens(card)
+    sample_overlap = (q_tokens & sample_tokens) - meta_overlap - col_overlap
+    year_overlap = _year_tokens(query) & _card_year_tokens(card)
+    score = (
+        3 * len(meta_overlap)
+        + len(col_overlap)
+        + 3 * len(phrase_hits)
+        + 2 * min(4, len(sample_overlap))
+        + 2 * min(4, len(year_overlap))
+    )
     return {
         "score": score,
         "meta_overlap": meta_overlap,
         "col_overlap": col_overlap,
         "phrase_hits": phrase_hits,
+        "sample_overlap": sample_overlap,
+        "year_overlap": year_overlap,
     }
 
 
@@ -650,8 +693,13 @@ def match_indexed_tabular_tables(
             meta_overlap = details["meta_overlap"]
             col_overlap = details["col_overlap"]
             phrase_hits = details["phrase_hits"]
+            sample_overlap = details.get("sample_overlap") or set()
+            year_overlap = details.get("year_overlap") or set()
             explicit_ref = _references_table_identity(query, card)
-            evidence_hits = len(meta_overlap) + len(col_overlap) + len(phrase_hits)
+            evidence_hits = (
+                len(meta_overlap) + len(col_overlap) + len(phrase_hits)
+                + len(sample_overlap) + len(year_overlap)
+            )
             if _is_extracted_card(card):
                 legacy_accepted = bool(
                     explicit_ref
@@ -777,6 +825,8 @@ def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
     ]
     col_tokens = _query_tokens(" ".join(columns))
     score = 3 * len(query_tokens & id_tokens) + len(query_tokens & col_tokens)
+    score += 2 * min(4, len(_distinctive_schema_tokens(query) & _table_sample_tokens(card)))
+    score += 2 * min(4, len(_year_tokens(query) & _card_year_tokens(card)))
     if _references_table_identity(query, card):
         score += 10
     return score
@@ -2080,6 +2130,8 @@ class RAGService:
             ]
             col_tokens = _distinctive_schema_tokens(" ".join(columns))
             dist_score = 3 * len(query_distinct & id_tokens) + len(query_distinct & col_tokens)
+            dist_score += 2 * min(4, len(query_distinct & _table_sample_tokens(card)))
+            dist_score += 2 * min(4, len(_year_tokens(message) & _card_year_tokens(card)))
             if _references_table_identity(message, card):
                 dist_score += 15
             broad_score = _tabular_card_score(message, card)
@@ -2150,7 +2202,7 @@ class RAGService:
                 if (
                     len(evidence_leaders) == 1
                     and top_evidence >= 2.5
-                    and (second_val == 0.0 or top_evidence >= second_val * 1.5)
+                    and (second_val == 0.0 or top_evidence >= second_val * 2.0)
                 ):
                     chosen = evidence_leaders[0]
             if chosen is None:
