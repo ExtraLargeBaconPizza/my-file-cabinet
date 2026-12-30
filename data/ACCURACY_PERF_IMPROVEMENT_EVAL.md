@@ -91,41 +91,61 @@ average (TTFT mean 16.3 s to 19.1 s; run duration 3874 s to 4320 s). Full tables
 
 | # | Item | Status |
 |---|---|---|
-| 1 | ONNX reranker with catalog-driven per-tier model selection | Done (Phase 18) |
-| 2 | Make retrieval degradation visible and recalibrate per backend | Partly done: reranker backend is reported in the `retrieval` event and diagnostics, and the cross-encoder has its own threshold. No notice in the chat answer yet. |
-| 3 | Reduce over-fetch and truncation | Not started |
-| 4 | Remove unnecessary serial model calls | Not started |
-| 5 | Tune hybrid weights and refusal thresholds per backend | Partly done: cross-encoder threshold measured at 0.02. Hybrid weights and lexical thresholds not tuned. |
+| 1 | ONNX reranker with catalog-driven per-tier model selection | Done: tier 1 ONNX MiniLM (Phase 18); tiers 2/3 GPU Qwen3-Reranker-0.6B via `llama-server --rerank` (Phase 19) |
+| 2 | Make retrieval degradation visible and recalibrate per backend | Partly done: reranker backend is reported in the `retrieval` event and diagnostics, and every cross-encoder backend has its own measured threshold (MiniLM 0.02, Qwen3 0.1). No notice in the chat answer yet. |
+| 3 | Reduce over-fetch and truncation | Done (Phase 19): direct lookups take 8 chunks, neighbour cap 2, Zone D uses unused summary/history budget |
+| 4 | Remove unnecessary serial model calls | Partly done (Phase 19): LLM router skipped for decisive heuristics, follow-up rewrite skipped for standalone questions |
+| 5 | Tune hybrid weights and refusal thresholds per backend | Partly done: cross-encoder thresholds measured (0.02 MiniLM, 0.1 Qwen3). Hybrid weights and lexical thresholds not tuned. |
+
+### Phase 19 results
+
+Retrieval sweep with Qwen3 on the 175 non-tabular questions: gold document ranked first in 126 of
+139 cases (MiniLM 123, lexical 108); at threshold 0.1 no gold-found case is refused and 12 of 19
+gold-missed cases are refused.
+
+Benchmark runs: the 50-case targeted run (`explicit_abstention` + `general_business`) scored
+54% gold accuracy, the same as MiniLM on those cases (lexical 56%), with explicit_abstention back
+at 72%. A full 200-case run stopped after 95 cases; on those 95 it scored 81.1% against 77.9%
+lexical and 78.9% MiniLM on the same cases, at TTFT mean 16.4 s against 15.3 s for MiniLM.
+Details and per-case flips are in `ONNX_RERANKER_PLAN.md`.
 
 ### Next steps
 
-1. **Larger reranker for tiers 2 and 3 through a GPU provider.** The multilingual
-   `bge-reranker-v2-m3` ranks better than MiniLM and covers non-English documents, but on CPU it
-   takes 8.3 s for 45 candidates on a high-end desktop, against 1.1 s for MiniLM. Options:
-   - `onnxruntime` DirectML provider. Works on NVIDIA, AMD and Intel GPUs on Windows. It ships as a
-     different wheel with the same `onnxruntime` module name, so it must be checked against the
-     CPU build that `rapidocr-onnxruntime` relies on.
-   - `onnxruntime` CUDA provider. NVIDIA only, and it needs CUDA and cuDNN libraries that match the
-     onnxruntime build.
-   - `llama-server --rerank` with a GGUF reranker. The bundled `llama-server.exe` supports
-     `--rerank`, which would reuse the existing supervised server and its GPU offload. It needs a
-     second server process and a VRAM budget.
-2. **Investigate the regressions behind the +2-point gain.** Explicit abstention and healthcare
-   each lost one more case than they gained, and 5 cases in total went from pass to fail. Inspect
-   those cases (for example `explicit_abstention-006`, refused after the cross-encoder scored it
-   0.0121 against the 0.02 threshold) to see whether the threshold or the evidence ordering is the
-   cause.
-3. **Show degraded retrieval in the answer.** The `retrieval` event already carries
-   `reranker_backend`. Add a chat notice when the reranker or embedder is running in fallback.
-4. **Tune the remaining weights.** Compare hybrid weight settings and the lexical fallback's
-   thresholds against benchmark retrieval hits, now that the measurement method exists.
-5. **Feed fewer, whole chunks.** Try 6 to 8 chunks for direct lookups and compare benchmark
-   accuracy with the current 16.
-6. **Skip model calls that a heuristic already settles.** Use the intent classification call only
-   when the heuristic router has no decision, and the follow-up rewrite only when the question
-   refers to earlier turns.
-7. **Multilingual reranking.** MiniLM is English-only. Non-Latin queries fall back to the lexical
-   scorer; other languages are not detected.
+1. **Finish the full benchmark run.** The 200-case run under Phase 19 stopped after 95 cases; the
+   remaining 105 (accounting, legal, general business, clinic info) have not been measured.
+2. **Improve abstention on near-miss questions** (see Finding 6 below).
+3. **Account for auxiliary GPU models in the LLM context budget.** On a 16 GB card with a 14B
+   model at 32k context, the resident GPU reranker adds about 0.4 GB and the benchmark showed the
+   chat model running slower (TTFT 16.4 s vs 15.3 s for MiniLM on the same cases). Reserving the
+   reranker's VRAM in `choose_context_size` would drop the context one step on tight cards.
+4. **Show degraded retrieval in the answer.** The `retrieval` event already carries
+   `reranker_backend`; add a chat notice when the reranker or embedder is running in fallback.
+5. **Tune the remaining weights.** Compare hybrid weight settings and the lexical fallback's
+   thresholds against benchmark retrieval hits.
+6. **Minimise avoidable answer variance.** Some cases flip with wording alone (a `semantic` case
+   failed because the answer paraphrased one word of its quote, with no LLM judge to accept it).
+
+### Finding 6: unanswerable questions about near-miss passages
+
+`explicit_abstention` stays around 68–72%. Seven of the 25 cases are SQuAD 2.0 questions whose
+answer is absent while the same article is retrieved:
+
+- 012: asks about "the 1000's and 1100's"; the passage says "the 10th and 11th centuries".
+- 015: asks when the Frankish identity emerged; the passage is about the Normans.
+- 016: asks about impact on modern Europe; the passage says medieval Europe.
+- 018: asks who assimilated the "Roman language"; the passage says Gallo-Romance.
+- 019: asks who ruled the "country" of Normandy; the passage says Duchy.
+- 014: passive-voice misreading ("was sworn fealty to by X").
+- 017: asks about "Christian spirit"; the passage says "Christian piety".
+
+Retrieval cannot catch these: topically relevant passages score 0.2–0.9998 under both
+cross-encoders, and the threshold must stay low enough not to refuse real answers. Every failure is
+the model answering a nearby statement about a different period, entity, or attribute. Possible
+levers: a stronger pre-answer check in the answer policy (quote the supporting sentence first and
+refuse if it does not satisfy every constraint: period, entity, attribute, direction of relation),
+enabling thinking mode for short factual lookups, or a question-type check that requires the
+evidence to contain the requested kind of fact. All are LLM-side; none is a reranker or retrieval
+change.
 
 ## Measurement method
 

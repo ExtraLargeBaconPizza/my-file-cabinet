@@ -1,6 +1,7 @@
 # ONNX Reranker Plan
 
-Status: implemented (Phase 18). Last updated 2026-12-23.
+Status: tier 1 ONNX reranker implemented (Phase 18); tiers 2 and 3 use a GPU reranker through
+`llama-server --rerank` (Phase 19). Last updated 2026-12-30.
 
 Companion document: `ACCURACY_PERF_IMPROVEMENT_EVAL.md` (overall review and remaining roadmap).
 
@@ -87,8 +88,23 @@ to avoid regressing non-English documents, the reranker checks the query and pas
 script and uses `LocalReranker` for that call when the active model is marked English-only. Latin-script
 languages other than English are not detected.
 
-Enabling the large multilingual model for tiers 2 and 3 needs GPU execution; see the next steps in
-the companion document.
+Enabling a larger model for tiers 2 and 3 needs GPU execution. Phase 19 added it:
+
+- **Engine**: `backend/rag/llama_reranker.py` supervises `llama-server --rerank --pooling rank`
+  on port 8084 (Windows Job Object as with the other servers, shut down with the auxiliary
+  models) and calls `/v1/rerank`. The bundled `llama-server` build supports both flags.
+- **Model**: `Qwen3-Reranker-0.6B` Q8_0 GGUF from `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`
+  (639,153,184 bytes). llama.cpp returns probabilities in 0..1 for Qwen3 rerankers, so the catalog
+  sets `score_transform: "identity"`; bge-style rerankers return raw logits and use `"sigmoid"`.
+- **Latency**: 45 documents in 0.42 s on the RTX 5060 Ti, against 1.1 s for MiniLM on the CPU and
+  about 8 s for the large bge model on the CPU.
+- **Context**: 4096 (`max_length`). A request the server rejects is retried with halved document
+  lengths, because one 6000-character email-list chunk caused a silent permanent fallback to the
+  lexical scorer before this retry existed.
+- **Tier 1** (no discrete GPU) keeps the CPU MiniLM ONNX model.
+- **VRAM**: the rerank server stays resident once started, adding roughly 0.4 GB next to the
+  embedding server. On a 16 GB card already near full with a 14B model at 32k context, this is
+  enough to push the chat model into paging; see the companion document's next steps.
 
 ## Refusal threshold
 
@@ -119,6 +135,24 @@ from weak evidence. On this corpus the margin is narrow (0.0176 for a not-found 
 for a found one), so the value should be re-checked if the corpus or model changes. The 17
 explicitly unanswerable questions retrieve topically related passages and score high under either
 scorer, so the threshold does not catch them; 2 of 17 are refused, against 0 of 17 before.
+
+### Qwen3-Reranker threshold (Phase 19)
+
+Qwen3 scores are probabilities (relevant 0.5 to 1.0, unrelated near 0.0). Same retrieval run with
+the GPU reranker on the 175 non-tabular questions:
+
+| Threshold (158 answerable) | Right document found and answered | Wrongly refused | Right document not found, answered from other evidence | Rightly refused |
+|---|---|---|---|---|
+| 0.01 | 139 | 0 | 13 | 6 |
+| 0.05 | 139 | 0 | 8 | 11 |
+| **0.1** | **139** | **0** | **7** | **12** |
+| 0.2 | 138 | 1 | 6 | 13 |
+| 0.5 | 137 | 2 | 3 | 16 |
+
+The lowest gold-found best score was 0.175 (`explicit_abstention-004`), so 0.1 keeps margin below
+every gold-found case while refusing 12 of the 19 cases whose right document was not retrieved.
+The right document was ranked first in 126 of 139 cases, against 123 for MiniLM and 108 for the
+lexical scorer.
 
 ## Changes
 
@@ -240,3 +274,38 @@ candidates per retrieval.
 
 Remove the `reranker` entries from the catalog, or delete the model file. The retriever then uses
 `LocalReranker`, which is the behaviour before this change.
+
+## Phase 19 changes and results
+
+- **GPU reranker**: tier 2/3 catalog entry switched to Qwen3-Reranker-0.6B GGUF with
+  `engine: llama_rerank`; `CrossEncoderReranker` dispatches on the engine, applies the catalog
+  threshold to any cross-encoder backend, retries the llama engine once after a runtime error,
+  and `shutdown_default_reranker()` stops the server with the other auxiliary models.
+- **Quoted-heading boost**: chunks whose file name, section header, `Subject:`/`Title:`-style line
+  or first line contains a quoted phrase from the question get a rerank floor of 0.8
+  (`backend/rag/retriever.py`). Body-only mentions do not count.
+- **Refusal wording**: "not described as", "no passage/document ... states/mentions" and
+  "none ... address/mention" added to the weak refusal patterns in `backend/rag/grounding.py` and
+  `data/eval/run_benchmark.py`.
+- **Evidence budget**: direct lookups fetch 8 chunks (was 16), neighbour expansion caps at 2 (was
+  4), and Zone D receives unused summary/history budget (`n_ctx - used - 10%`).
+- **Latency**: LLM router skipped for decisive heuristics (tabular analytics, statements);
+  follow-up rewrite skipped for standalone questions.
+
+Validation: 262 backend tests and `npm run build` pass. The reranker was checked against the
+downloaded GGUF through the catalog (45 documents in 0.42 s).
+
+Targeted benchmark (`explicit_abstention` and `general_business`, 50 cases, rebuilt stores,
+`iter_reranker_gpu`): explicit_abstention 72% (MiniLM 68%), general_business 36% (MiniLM 40%),
+0 errors, all 50 retrieval cases used `llama_rerank` at threshold 0.1, TTFT mean 11.6 s. The
+`general_business` drop was `general_business-008` (an answer reworded slightly so the
+deterministic rubric no longer matched; no LLM judge was enabled) and `general_business-019`,
+which ran before the quoted-phrase boost was restricted to headings.
+
+A full 200-case run (`full_eval_gpu_reranker`) was stopped after 95 cases (`explicit_abstention`,
+`multihop_reasoning`, `real_estate_trades` complete, 20 of 25 `healthcare`). On those 95 cases:
+Gold-Answer Accuracy 81.1% against 77.9% (lexical) and 78.9% (MiniLM) on the same cases;
+hallucinations 15 (lexical 14, MiniLM 15); TTFT mean 16.4 s against 15.3 s for MiniLM. Ten cases
+flipped versus the MiniLM run: six fixed (`explicit_abstention-006/-013/-025`,
+`multihop_reasoning-004`, `healthcare-003/-016`) and four lost (`explicit_abstention-008/-015/-018`,
+`multihop_reasoning-003`). The remaining 105 cases have not been run under Phase 19.
