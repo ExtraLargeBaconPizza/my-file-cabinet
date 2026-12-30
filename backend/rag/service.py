@@ -983,6 +983,31 @@ def _extract_sql_from_text(text: str) -> str:
     return text.strip().rstrip(";")
 
 
+_FOLLOWUP_OPENER_RE = re.compile(
+    r"^(?:and|but|so|also|then|or|plus|what about|how about|what else|anything else|why|else|more|"
+    r"continue|go on|next|same|instead|explain more|tell me more|elaborate)\b",
+    re.IGNORECASE,
+)
+_ANAPHORA_RE = re.compile(
+    r"\b(?:it|its|it's|they|them|their|theirs|he|him|his|she|her|hers|this|that|these|those|"
+    r"the same|such|former|latter|above|previous|previously|earlier|aforementioned|mentioned|"
+    r"(?:the|this|that|first|second|third|last|next|other|another|each)\s+one)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_standalone_query(message: str) -> bool:
+    """Return True when a question does not depend on earlier turns for meaning."""
+    text = re.sub(r"\s+", " ", str(message or "")).strip()
+    if not text:
+        return False
+    if len(re.findall(r"[a-z0-9]+", text.lower())) < 5:
+        return False
+    if _FOLLOWUP_OPENER_RE.match(text):
+        return False
+    return not _ANAPHORA_RE.search(text)
+
+
 class RAGService:
     def __init__(
         self,
@@ -1265,6 +1290,8 @@ class RAGService:
         """Resolve conversational follow-ups into a standalone retrieval query."""
         original = str(message or "").strip()
         if not original or session_id is None or not getattr(self.llm, "enabled", False):
+            return original
+        if _is_standalone_query(original):
             return original
         try:
             conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()

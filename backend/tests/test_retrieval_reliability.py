@@ -269,6 +269,38 @@ def test_followup_query_rewrite_uses_recent_history(tmp_path: Path):
     assert llm.calls == 1
 
 
+def test_followup_query_rewrite_skipped_for_standalone_question(tmp_path: Path):
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    llm = _RewriteLLM()
+    svc = RAGService(llm=llm, sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None, domain_profile="legal_compliance")
+    conn = get_connection(db)
+    try:
+        add_chat_message(conn, session_id=sid, role="user", content="Compare Vendor A and Vendor B payment terms.")
+        add_chat_message(conn, session_id=sid, role="assistant", content="Vendor A pays in 30 days. [[cite:1:1:c1]]")
+    finally:
+        conn.close()
+    question = "What is the termination notice period in the Vendor A agreement?"
+    assert asyncio.run(svc._rewrite_followup_query(question, sid, lambda: False)) == question
+    assert llm.calls == 0
+
+
+def test_standalone_query_detection():
+    from backend.rag.service import _is_standalone_query
+
+    assert _is_standalone_query("What is the termination notice period in the Vendor A agreement?")
+    assert _is_standalone_query('What does the contract "LIMEENERGYCO" say about renewals?')
+    for followup in (
+        "What about the second one?",
+        "And the notice period?",
+        "What does it say about indemnity?",
+        "Summarize that",
+        "How about their payment terms?",
+    ):
+        assert not _is_standalone_query(followup), followup
+
+
 def test_followup_query_rewrite_falls_back_when_llm_fails(tmp_path: Path):
     class FailingLLM:
         enabled = True

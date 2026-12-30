@@ -242,13 +242,24 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
         return None
 
 
+_DECISIVE_HEURISTIC_REASONS = frozenset({
+    "heuristic: tabular analytics",
+    "heuristic: non-question request (grounded lookup)",
+})
+
+
+def _heuristic_is_decisive(decision: RouteDecision) -> bool:
+    """Return True when the heuristic decision does not need model confirmation."""
+    return decision.reason in _DECISIVE_HEURISTIC_REASONS
+
+
 class IntentRouter:
     def __init__(self, llm_client: LlamaCppClient | None = None):
         self.llm = llm_client
 
     async def route(self, query: str, *, use_llm: bool = True) -> RouteDecision:
         heur = _heuristic_route(query)
-        if heur and (heur.intent == "META" or not use_llm or self.llm is None):
+        if heur and (heur.intent == "META" or _heuristic_is_decisive(heur) or not use_llm or self.llm is None):
             return heur
         if not use_llm or self.llm is None:
             return heur or RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback")

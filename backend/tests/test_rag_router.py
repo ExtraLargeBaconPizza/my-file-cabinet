@@ -85,13 +85,35 @@ def test_router_heuristic_override_keeps_llm_domain_hint():
     class OverrideLLM:
         async def chat_completion(self, messages, **kwargs):
             class R:
-                content = '{"intent":"DIRECT_LOOKUP","domain":"legal_compliance","filters":{},"subqueries":[],"reason":"test"}'
+                content = '{"intent":"TABULAR_ANALYTICS","domain":"accounting_finance","filters":{},"subqueries":[],"reason":"test"}'
             return R()
 
     router = IntentRouter(llm_client=OverrideLLM())
-    d = asyncio.run(router.route("What is the total amount by vendor in the spreadsheet?", use_llm=True))
-    assert d.intent == "TABULAR_ANALYTICS"
-    assert d.domain_hint == "legal_compliance"
+    d = asyncio.run(router.route("What is our clinic's copay policy?", use_llm=True))
+    assert d.intent == "DIRECT_LOOKUP"
+    assert d.domain_hint == "accounting_finance"
+
+
+def test_router_skips_llm_for_decisive_heuristics():
+    calls = []
+
+    class CountingLLM:
+        async def chat_completion(self, messages, **kwargs):
+            calls.append(1)
+            class R:
+                content = '{"intent":"DIRECT_LOOKUP","domain":"legal_compliance","filters":{},"subqueries":[],"reason":"x"}'
+            return R()
+
+    router = IntentRouter(llm_client=CountingLLM())
+    tabular = asyncio.run(router.route("What is the total amount by vendor in the spreadsheet?", use_llm=True))
+    statement = asyncio.run(router.route("this is just a statement", use_llm=True))
+    assert tabular.intent == "TABULAR_ANALYTICS"
+    assert statement.intent == "DIRECT_LOOKUP"
+    assert calls == []
+
+    lookup = asyncio.run(router.route("What is our clinic's copay policy?", use_llm=True))
+    assert lookup.intent == "DIRECT_LOOKUP"
+    assert len(calls) == 1
 
 
 def test_router_heuristic_lookup_overrides_llm_meta():
