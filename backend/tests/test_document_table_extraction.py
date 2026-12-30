@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+from backend.ingestion.indexer import LocalEmbedder
+from backend.ingestion.parsers.document_parser import DocumentParser
+from backend.ingestion.parsers.table_extract import extract_pipe_tables
+from backend.ingestion.service import ingest_file
+from backend.storage.duckdb_store import init_duckdb, open_duckdb
+from backend.storage.lancedb_store import init_lancedb
+from backend.storage.sqlite_store import init_sqlite
+
+
+def test_pipe_table_extraction_supports_gfm_and_delimiter_grids():
+    markdown = (
+        "| Name | Amount | Date |\n"
+        "| --- | ---: | --- |\n"
+        "| Alpha | 100 | 2024-01-02 |\n"
+        "| Beta | 200 | 2024-02-03 |\n"
+    )
+    tables = extract_pipe_tables(markdown, name_prefix="sample")
+    assert len(tables) == 1
+    table = tables[0]
+    assert table["columns"] == ["name", "amount", "date"]
+    assert len(table["rows"]) == 2
+    assert table["rows"][0]["name"] == "Alpha"
+    assert table["rows"][0]["amount"] == 100
+
+    delimiter_grid = (
+        "Table:\n"
+        " | 2004 | 2003 | 2002\n"
+        "net sales | $ 8279 | $ 6207 | $ 5742\n"
+        "cost of sales | 6020 | 4499 | 4139\n"
+    )
+    grid_tables = extract_pipe_tables(delimiter_grid, name_prefix="fin")
+    assert len(grid_tables) == 1
+    assert len(grid_tables[0]["rows"]) == 2
+    assert grid_tables[0]["rows"][0]["item"] == "net sales"
+    assert grid_tables[0]["rows"][0]["c_2004"] == 8279
+
+
+def test_document_parser_html_and_markdown_tables(tmp_path: Path):
+    html = """
+    <html><body>
+      <h1>Report</h1>
+      <p>Summary text about quarterly results.</p>
+      <table>
+        <tr><th>Region</th><th>Sales</th></tr>
+        <tr><td>North</td><td>10</td></tr>
+        <tr><td>South</td><td>20</td></tr>
+      </table>
+    </body></html>
+    """
+    html_path = tmp_path / "report.html"
+    html_path.write_text(html, encoding="utf-8")
+    res = DocumentParser().parse(str(html_path))
+    assert res.tables
+    assert any(t["columns"] == ["region", "sales"] for t in res.tables)
+    assert any("quarterly results" in b.text for b in res.blocks)
+    assert any("Table Schema" in b.section_header for b in res.blocks)
+
+    md_path = tmp_path / "notes.md"
+    md_path.write_text("# Notes\n\n| Col A | Col B |\n|---|---|\n| x | y |\n| z | w |\n", encoding="utf-8")
+    res2 = DocumentParser().parse(str(md_path))
+    assert res2.tables and res2.tables[0]["columns"] == ["col_a", "col_b"]
+    assert res2.tables[0]["extraction_method"] == "text_pipe"
+
+
+def test_document_parser_docx_extracts_paragraphs_and_tables(tmp_path: Path):
+    import docx
+
+    doc = docx.Document()
+    doc.add_heading("Clause 4 - Payment", level=1)
+    doc.add_paragraph("Payment is due in thirty days from receipt of invoice.")
+    table = doc.add_table(rows=3, cols=2)
+    data = [["Item", "Fee"], ["Audit", "1200"], ["Review", "800"]]
+    for r, row in enumerate(data):
+        for c, value in enumerate(row):
+            table.cell(r, c).text = value
+    path = tmp_path / "contract.docx"
+    doc.save(str(path))
+
+    res = DocumentParser().parse(str(path))
+    assert any("thirty days" in b.text for b in res.blocks)
+    assert res.tables
+    assert res.tables[0]["columns"] == ["item", "fee"]
+    assert len(res.tables[0]["rows"]) == 2
+    assert res.tables[0]["rows"][0]["fee"] == 1200
+    assert res.tables[0]["context_text"] == "Clause 4 - Payment"
+    assert res.tables[0]["extraction_method"] == "docx"
+
+
+def test_document_parser_pptx_extracts_table(tmp_path: Path):
+    slide_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+           xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:sp><p:txBody><a:p><a:r><a:t>Quarterly Results</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:graphicFrame><a:graphic><a:graphicData><a:tbl>
+          <a:tr><a:tc><a:txBody><a:p><a:r><a:t>Quarter</a:t></a:r></a:p></a:txBody></a:tc>
+                <a:tc><a:txBody><a:p><a:r><a:t>Revenue</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+          <a:tr><a:tc><a:txBody><a:p><a:r><a:t>Q1</a:t></a:r></a:p></a:txBody></a:tc>
+                <a:tc><a:txBody><a:p><a:r><a:t>100</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+          <a:tr><a:tc><a:txBody><a:p><a:r><a:t>Q2</a:t></a:r></a:p></a:txBody></a:tc>
+                <a:tc><a:txBody><a:p><a:r><a:t>150</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+        </a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+      </p:spTree></p:cSld>
+    </p:sld>"""
+    path = tmp_path / "deck.pptx"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("ppt/slides/slide1.xml", slide_xml)
+
+    res = DocumentParser().parse(str(path))
+    assert res.tables
+    table = res.tables[0]
+    assert table["columns"] == ["quarter", "revenue"]
+    assert table["rows"][1]["revenue"] == 150
+    assert table["page_number"] == 1
+    assert table["extraction_method"] == "pptx"
+
+
+def test_document_parser_odt_extracts_table(tmp_path: Path):
+    content_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <office:document-content
+      xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+      xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+      xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+      <office:body><office:text>
+        <text:p>Budget summary</text:p>
+        <table:table table:name="Budget">
+          <table:table-row>
+            <table:table-cell><text:p>Category</text:p></table:table-cell>
+            <table:table-cell><text:p>Amount</text:p></table:table-cell>
+          </table:table-row>
+          <table:table-row>
+            <table:table-cell><text:p>Rent</text:p></table:table-cell>
+            <table:table-cell><text:p>1200</text:p></table:table-cell>
+          </table:table-row>
+          <table:table-row>
+            <table:table-cell><text:p>Travel</text:p></table:table-cell>
+            <table:table-cell><text:p>300</text:p></table:table-cell>
+          </table:table-row>
+        </table:table>
+      </office:text></office:body>
+    </office:document-content>"""
+    path = tmp_path / "budget.odt"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("content.xml", content_xml)
+
+    res = DocumentParser().parse(str(path))
+    assert res.tables
+    table = res.tables[0]
+    assert table["columns"] == ["category", "amount"]
+    assert table["rows"][0]["amount"] == 1200
+    assert table["extraction_method"] == "odt"
+
+
+def test_document_parser_rtf_extracts_simple_table(tmp_path: Path):
+    rtf = (
+        "{\\rtf1\\ansi\n"
+        "{\\trowd Item\\cell Fee\\cell\\row}\n"
+        "{\\trowd Audit\\cell 1200\\cell\\row}\n"
+        "{\\trowd Review\\cell 800\\cell\\row}\n"
+        "\\par Supporting note}"
+    )
+    path = tmp_path / "fees.rtf"
+    path.write_text(rtf, encoding="utf-8")
+    res = DocumentParser().parse(str(path))
+    assert res.tables
+    table = res.tables[0]
+    assert table["columns"] == ["item", "fee"]
+    assert len(table["rows"]) == 2
+    assert table["rows"][0]["fee"] == 1200
+
+
+def test_text_pipe_tables_are_ingested_into_duckdb_with_document_scope(tmp_path: Path):
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    lance_dir = tmp_path / "lancedb"
+    init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    init_lancedb(lance_dir)
+    docs = tmp_path / "accounting" / "docs"
+    docs.mkdir(parents=True)
+    first = docs / "statement_a.txt"
+    first.write_text(
+        "Document: statement A\n\nTable:\n"
+        " | 2024 | 2023\n"
+        "Revenue | 100 | 90\n"
+        "Cost | 40 | 35\n",
+        encoding="utf-8",
+    )
+    second = docs / "statement_b.txt"
+    second.write_text(
+        "Document: statement B\n\nTable:\n"
+        " | 2024 | 2023\n"
+        "Revenue | 500 | 450\n"
+        "Cost | 210 | 190\n",
+        encoding="utf-8",
+    )
+    results = []
+    for path in (first, second):
+        result = ingest_file(
+            path,
+            sqlite_path=sqlite_path,
+            duckdb_path=duck_path,
+            lancedb_dir=lance_dir,
+            watched_roots=[str(docs)],
+            embedder=LocalEmbedder(),
+        )
+        results.append(result)
+        assert result["status"] in {"indexed", "warning"}, result
+        assert result["tables"] == 1
+    with open_duckdb(duck_path) as conn:
+        rows = conn.execute(
+            "SELECT file_path, table_name, dataset_id, dataset_root, source_kind, extraction_method, page_number "
+            "FROM tabular_files ORDER BY file_path"
+        ).fetchall()
+        assert len(rows) == 2
+        dataset_ids = {row[2] for row in rows}
+        assert len(dataset_ids) == 2
+        for file_path, table_name, dataset_id, dataset_root, source_kind, extraction_method, page_number in rows:
+            assert Path(dataset_root).resolve() == Path(file_path).resolve()
+            assert source_kind == "document_extracted"
+            assert extraction_method == "text_pipe"
+            assert page_number == 0
+            data = conn.execute(
+                f'SELECT item, c_2024 FROM "{table_name}" WHERE item = \'Revenue\''
+            ).fetchall()
+            assert len(data) == 1
+            assert data[0][1] in (100, 500)
+    from backend.storage.lancedb_store import connect_lancedb
+
+    db = connect_lancedb(lance_dir)
+    frame = db.open_table("chunks").to_pandas()
+    assert any("Table Schema" in str(value) for value in frame["section_header"].tolist())
