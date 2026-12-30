@@ -11,6 +11,11 @@ import pandas as pd
 _SEPARATOR_CELL_RE = re.compile(r"^:?-{2,}:?$")
 _YEAR_HEADER_RE = re.compile(r"^(?:19|20)\d{2}(?:\s*\([^)]*\))?$")
 _CURRENCY_RE = re.compile(r"^[\s$€£¥]+|[\s$€£¥]+$")
+_UNIT_NOTE_RE = re.compile(
+    r"\(\s*in\s+(?:millions|thousands|billions|dollars|euros|pounds)"
+    r"|except (?:per share|share)|amounts?\s+in\b",
+    re.IGNORECASE,
+)
 
 
 def max_table_rows() -> int:
@@ -109,10 +114,12 @@ def _header_names(header: list[str]) -> list[str]:
     year_like = sum(1 for name in names[1:] if _YEAR_HEADER_RE.match(name))
     out: list[str] = []
     for index, name in enumerate(names):
-        if name:
-            out.append(name)
-        elif index == 0 and year_like:
+        if index == 0 and (not name or (year_like and _UNIT_NOTE_RE.search(name))):
             out.append("item")
+        elif index == 1 and len(names) == 2 and _UNIT_NOTE_RE.search(name):
+            out.append("value")
+        elif name:
+            out.append(name)
         else:
             out.append(f"column_{index + 1}")
     return out
@@ -120,6 +127,10 @@ def _header_names(header: list[str]) -> list[str]:
 
 def _is_sparse_row(row: list[str]) -> bool:
     return sum(1 for cell in row if cell) < 2
+
+
+def _is_value_header_row(row: list[str]) -> bool:
+    return len(row) == 2 and not row[0] and bool(row[1]) and bool(_UNIT_NOTE_RE.search(row[1]))
 
 
 def _quality_ok(rows: list[list[str]], *, min_data_rows: int = 1, require_numeric: bool = False) -> bool:
@@ -175,13 +186,18 @@ def rows_to_table(
     if not normalized or len(normalized[0]) < 2:
         return None
     if trim_sparse:
-        while len(normalized) > 2 and _is_sparse_row(normalized[0]):
+        while len(normalized) > 2 and _is_sparse_row(normalized[0]) and not _is_value_header_row(normalized[0]):
             normalized.pop(0)
-        while len(normalized) > 2 and _is_sparse_row(normalized[-1]):
+        while len(normalized) > 2 and _is_sparse_row(normalized[-1]) and not _is_value_header_row(normalized[-1]):
             normalized.pop()
     if not _quality_ok(normalized, min_data_rows=min_data_rows, require_numeric=require_numeric):
         return None
-    header = _header_names(normalized[0])
+    raw_header = normalized[0]
+    if _UNIT_NOTE_RE.search(raw_header[0] or "") and any(_YEAR_HEADER_RE.match(cell) for cell in raw_header[1:]):
+        context_text = f"{raw_header[0]} {context_text}".strip()
+    elif len(raw_header) == 2 and _UNIT_NOTE_RE.search(raw_header[1] or ""):
+        context_text = f"{raw_header[1]} {context_text}".strip()
+    header = _header_names(raw_header)
     data_rows: list[list[Any]] = []
     for row in normalized[1:]:
         data_rows.append([_coerce_cell(cell) for cell in row])

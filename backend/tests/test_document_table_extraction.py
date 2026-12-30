@@ -454,3 +454,30 @@ def test_pdf_low_quality_page_uses_ocr_table_lines(tmp_path: Path, monkeypatch):
     assert table["extraction_method"] == "pdf_ocr"
     assert table["page_number"] == 1
     assert table["rows"][0]["region"] == "North"
+
+
+def test_pipe_table_recognizes_value_columns_and_unit_notes():
+    text = (
+        "Table:\n"
+        " | ( in millions )\n"
+        "2002 net revenue | $ 922.9\n"
+        "deferred fuel cost revisions | 59.1\n"
+        "asset retirement obligation | 8.2\n"
+    )
+    tables = extract_pipe_tables(text, name_prefix="etr")
+    assert len(tables) == 1
+    table = tables[0]
+    assert table["columns"] == ["item", "value"]
+    assert table["rows"][0]["item"] == "2002 net revenue"
+    assert table["rows"][0]["value"] == 922.9
+    assert "in millions" in table["context_text"]
+
+    years = (
+        "Table:\n"
+        " | 2019 | 2018\n"
+        "Operating income | 13000 | 12000\n"
+        "Net sales | 39000 | 38000\n"
+    )
+    year_tables = extract_pipe_tables(years, name_prefix="stmt")
+    assert year_tables[0]["columns"] == ["item", "c_2019", "c_2018"]
+    assert year_tables[0]["rows"][0]["item"] == "Operating income"
