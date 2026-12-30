@@ -95,7 +95,7 @@ def test_cross_encoder_reranker_has_offline_fallback(tmp_path: Path):
 
 class _FixedCrossEncoder:
     backend = "onnx"
-    onnx_threshold = 0.02
+    refusal_threshold = 0.02
     languages = ("en",)
 
     def __init__(self, score: float):

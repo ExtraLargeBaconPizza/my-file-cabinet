@@ -85,10 +85,10 @@ def test_onnx_cross_encoder_feeds_only_declared_inputs():
 
 
 def test_mostly_non_latin_detects_unsupported_scripts():
-    assert mostly_non_latin("分包商损坏房屋由谁承担费用？")
-    assert mostly_non_latin("Какой срок уведомления о расторжении договора?")
+    assert mostly_non_latin("\u5206\u5305\u5546\u635f\u574f\u623f\u5c4b\u7531\u8c01\u627f\u62c5\u8d39\u7528\uff1f")
+    assert mostly_non_latin("\u041a\u0430\u043a\u043e\u0439 \u0441\u0440\u043e\u043a \u0443\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u044f \u043e \u0440\u0430\u0441\u0442\u043e\u0440\u0436\u0435\u043d\u0438\u0438 \u0434\u043e\u0433\u043e\u0432\u043e\u0440\u0430?")
     assert not mostly_non_latin("What is the notice period for terminating the agreement?")
-    assert not mostly_non_latin("Notice period in 合同?")
+    assert not mostly_non_latin("Notice period in \u5408\u540c?")
 
 
 def _catalog(monkeypatch, tmp_path: Path, *, threshold=0.02, languages=("en",)) -> dict:
@@ -127,7 +127,7 @@ def test_reranker_starts_on_fallback_and_loads_a_model_added_later(monkeypatch, 
     assert reranker.score("notice period", ["a", "b"]) == [0.5, 0.5]
     assert reranker.backend == "onnx"
     assert loaded == [(models / "reranker.onnx", models / "reranker-tokenizer.json")]
-    assert reranker.onnx_threshold == 0.02
+    assert reranker.refusal_threshold == 0.02
     assert reranker.languages == ("en",)
     assert reranker.english_only is True
 
@@ -166,12 +166,14 @@ def test_english_only_model_defers_to_lexical_scorer_for_non_latin_text(monkeypa
     (models / "reranker.onnx").write_bytes(b"model")
     (models / "reranker-tokenizer.json").write_bytes(b"tokenizer")
     reranker = CrossEncoderReranker()
+    chinese_query = "\u7ec8\u6b62\u901a\u77e5\u671f"
+    chinese_passage = "\u5408\u540c\u53ef\u63d0\u524d\u4e5d\u5341\u5929\u901a\u77e5\u7ec8\u6b62"
     assert reranker.backend == "onnx"
     assert reranker.uses_lexical("notice period", ["Either party may terminate"]) is False
-    assert reranker.uses_lexical("终止通知期", ["Either party may terminate"]) is True
-    assert reranker.uses_lexical("notice period", ["合同可提前九十天通知终止"]) is True
+    assert reranker.uses_lexical(chinese_query, ["Either party may terminate"]) is True
+    assert reranker.uses_lexical("notice period", [chinese_passage]) is True
 
-    assert reranker.score("终止通知期", ["Either party may terminate"]) == LocalReranker().score("终止通知期", ["Either party may terminate"])
+    assert reranker.score(chinese_query, ["Either party may terminate"]) == LocalReranker().score(chinese_query, ["Either party may terminate"])
 
 
 def test_a_model_error_during_scoring_falls_back(monkeypatch, tmp_path: Path):
@@ -206,7 +208,7 @@ def _raise(query, texts):
 def test_refusal_threshold_follows_the_scorer_that_ranks_the_text(backend, threshold, expected):
     reranker = CrossEncoderReranker(model_path=Path("missing-onnx"))
     reranker.backend = backend
-    reranker.onnx_threshold = threshold
+    reranker.refusal_threshold = threshold
     reranker._model = object() if backend == "onnx" else None
 
     assert refusal_threshold_for(reranker, get_domain_preset("general_business"), "notice period", ["Either party may terminate"]) == pytest.approx(expected)
@@ -216,12 +218,12 @@ def test_refusal_threshold_keeps_preset_for_non_latin_text_on_english_only_model
     reranker = CrossEncoderReranker(model_path=Path("missing-onnx"))
     reranker.backend = "onnx"
     reranker._model = object()
-    reranker.onnx_threshold = 0.02
+    reranker.refusal_threshold = 0.02
     reranker.languages = ("en",)
     preset = get_domain_preset("general_business")
 
     assert refusal_threshold_for(reranker, preset, "notice period", ["Either party may terminate"]) == pytest.approx(0.02)
-    assert refusal_threshold_for(reranker, preset, "通知期", ["Either party may terminate"]) == pytest.approx(preset.refusal_threshold)
+    assert refusal_threshold_for(reranker, preset, "\u901a\u77e5\u671f", ["Either party may terminate"]) == pytest.approx(preset.refusal_threshold)
 
 
 def test_lexical_reranker_keeps_the_preset_threshold():

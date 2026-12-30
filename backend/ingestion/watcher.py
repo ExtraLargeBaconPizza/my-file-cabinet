@@ -500,6 +500,12 @@ class FolderWatcherService:
             shutdown_gpu_embedding_service()
         except Exception:
             pass
+        try:
+            from backend.rag.retriever import shutdown_default_reranker
+
+            shutdown_default_reranker()
+        except Exception:
+            pass
 
     def _refresh_retrieval_indexes(self) -> None:
         try:

@@ -180,12 +180,21 @@ def test_every_tier_reranker_entry_declares_its_files_and_threshold():
 
     for tier in ("tier1", "tier2", "tier3"):
         entry = load_model_catalog()["models"][tier]["reranker"][0]
-        for key in ("filename", "source_filename", "repo_id", "tokenizer_filename", "tokenizer_source_filename"):
+        for key in ("filename", "repo_id", "size_bytes"):
             assert entry.get(key), f"{tier} reranker is missing {key}"
         assert int(entry["size_bytes"]) > 0
-        assert int(entry["tokenizer_size_bytes"]) > 0
-        assert entry["tokenizer_filename"] != entry["tokenizer_source_filename"]
         assert 0 < float(entry["refusal_threshold"]) < 1
+        engine = entry.get("engine", "onnx")
+        if engine == "onnx":
+            for key in ("source_filename", "tokenizer_filename", "tokenizer_source_filename"):
+                assert entry.get(key), f"{tier} onnx reranker is missing {key}"
+            assert int(entry["tokenizer_size_bytes"]) > 0
+            assert entry["tokenizer_filename"] != entry["tokenizer_source_filename"]
+            assert entry.get("languages")
+        else:
+            assert engine == "llama_rerank"
+            assert not entry.get("tokenizer_filename")
+            assert entry.get("score_transform") in {"identity", "sigmoid"}
 
 
 def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
@@ -209,16 +218,23 @@ def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
     assert tokenizer["optional"] is True
     assert all(not item.get("optional") for item in items[:4])
 
+    gpu_items = build_setup_items(_reranker_selection("tier2"))
+    assert [item["role"] for item in gpu_items] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker"]
+    gpu_model = gpu_items[4]
+    assert gpu_model["filename"] == "qwen3-reranker-0.6b-q8_0.gguf"
+    assert gpu_model["repo_id"] == "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF"
+    assert gpu_model["total_bytes"] == 639153184
+    assert gpu_model["optional"] is True
+
 
 def test_missing_reranker_does_not_count_as_incomplete_setup(tmp_path: Path):
     from backend.setup_components import build_setup_items, setup_missing_items
 
     items = build_setup_items(_reranker_selection("tier2"))
     empty = tmp_path / "empty-models"
-    roles = ["llm", "embedding", "vlm", "vlm_mmproj", "reranker", "reranker_tokenizer"]
 
-    assert [item["role"] for item in setup_missing_items(items, models_dir=empty, include_optional=False)] == roles[:4]
-    assert [item["role"] for item in setup_missing_items(items, models_dir=empty)] == roles
+    assert [item["role"] for item in setup_missing_items(items, models_dir=empty, include_optional=False)] == ["llm", "embedding", "vlm", "vlm_mmproj"]
+    assert [item["role"] for item in setup_missing_items(items, models_dir=empty)] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker"]
 
 
 def test_downloader_builds_repository_path_from_source_filename():

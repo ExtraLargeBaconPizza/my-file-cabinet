@@ -358,13 +358,11 @@ def select_model_tier(report: HardwareReport, catalog: dict[str, Any], model_sou
     # placement rules
     llm_target = "gpu" if has_discrete else "cpu"
     embed_target = "cpu"
-    rerank_target = "cpu"
+    rerank_target = "gpu" if has_discrete else "cpu"
     if tier == "tier2":
         embed_target = "cpu" if total_vram <= 12 else "gpu"
-        rerank_target = "cpu" if total_vram <= 12 else "gpu"
     elif tier == "tier3":
         embed_target = "gpu" if has_discrete else "cpu"
-        rerank_target = "gpu" if has_discrete else "cpu"
 
     vlm = catalog["models"]["vlm"][0]
     vlm_note = "Installed during setup; loaded on demand and never concurrent with main LLM on <24GB GPUs."

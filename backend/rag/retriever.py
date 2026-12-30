@@ -12,6 +12,7 @@ from typing import Any
 from backend.config import BIN_DIR, MODELS_DIR
 from backend.ingestion.embeddings import resolve_embedder
 from backend.ingestion.indexer import LocalEmbedder
+from backend.rag.llama_reranker import load_llama_reranker
 from backend.rag.onnx_reranker import any_mostly_non_latin, load_onnx_cross_encoder
 from backend.rag.prompts import DomainPreset
 from backend.storage.lancedb_store import open_chunks_table, table_to_pandas
@@ -151,12 +152,12 @@ def _existing_file(local_path: Any, filename: str) -> Path | None:
 
 
 class CrossEncoderReranker:
-    """Rerank candidates with the ONNX cross-encoder chosen for the hardware tier.
+    """Rerank candidates with the cross-encoder chosen for the hardware tier.
 
-    The model and tokenizer come from the model catalog entry for the detected
-    tier. Until both files are present the built-in lexical scorer is used, and
-    they are checked again on each call so a model downloaded after launch is
-    used without a restart.
+    The engine, model and tokenizer come from the model catalog entry for the
+    detected tier. Until the files are present the built-in lexical scorer is
+    used, and they are checked again on each call so a model downloaded after
+    launch is used without a restart.
     """
 
     def __init__(self, *, model_path: Path | None = None, tokenizer_path: Path | None = None, fallback: LocalReranker | None = None):
@@ -166,12 +167,13 @@ class CrossEncoderReranker:
         self._load_lock = threading.RLock()
         self._model: Any = None
         self._failed_path: Path | None = None
+        self._runtime_failures = 0
         self.backend = "fallback"
         self.model_name: str | None = None
         self.model_path: Path | None = None
         self.max_length = 512
         self.languages: tuple[str, ...] = ()
-        self.onnx_threshold: float | None = None
+        self.refusal_threshold: float | None = None
         self.last_error: str | None = None
         self.ensure_loaded()
 
@@ -193,7 +195,7 @@ class CrossEncoderReranker:
                 tokenizer = self._explicit_tokenizer_path
             elif model is not None:
                 tokenizer = _sibling_tokenizer(model)
-            return {"model": model, "tokenizer": tokenizer, "max_length": 512, "languages": (), "name": None}
+            return {"model": model, "tokenizer": tokenizer, "max_length": 512, "languages": (), "name": None, "engine": "onnx"}
         env_model = os.environ.get("FILECABINET_RERANKER_MODEL") or os.environ.get("BRIEFCASE_RERANKER_MODEL")
         if env_model:
             model = Path(env_model)
@@ -205,6 +207,7 @@ class CrossEncoderReranker:
                 "max_length": 512,
                 "languages": (),
                 "name": model.stem,
+                "engine": "onnx",
             }
         entry = self._catalog_entry()
         filename = str(entry.get("filename") or "")
@@ -223,6 +226,8 @@ class CrossEncoderReranker:
             "threshold": entry.get("refusal_threshold"),
             "languages": tuple(str(lang) for lang in (entry.get("languages") or ())),
             "name": str(entry.get("name") or Path(filename).stem),
+            "engine": str(entry.get("engine") or "onnx"),
+            "score_transform": str(entry.get("score_transform") or "sigmoid"),
         }
 
     def ensure_loaded(self) -> bool:
@@ -230,30 +235,44 @@ class CrossEncoderReranker:
             if self._model is not None:
                 return True
             resolved = self._resolve()
-            model_path = resolved.get("model") if resolved else None
-            tokenizer_path = resolved.get("tokenizer") if resolved else None
-            if model_path is None or tokenizer_path is None or self._failed_path == model_path:
+            if not resolved:
                 return False
+            model_path = resolved.get("model")
+            tokenizer_path = resolved.get("tokenizer")
+            engine = str(resolved.get("engine") or "onnx")
+            if model_path is None or self._failed_path == model_path:
+                return False
+            if engine != "llama_rerank" and tokenizer_path is None:
+                return False
+            max_length = int(resolved.get("max_length") or (2048 if engine == "llama_rerank" else 512))
             try:
-                self._model = load_onnx_cross_encoder(
-                    model_path,
-                    tokenizer_path,
-                    max_length=int(resolved.get("max_length") or 512),
-                    model_name=str(resolved.get("name") or ""),
-                )
+                if engine == "llama_rerank":
+                    self._model = load_llama_reranker(
+                        model_path,
+                        model_name=str(resolved.get("name") or ""),
+                        score_transform=str(resolved.get("score_transform") or "sigmoid"),
+                        n_ctx=max_length,
+                    )
+                else:
+                    self._model = load_onnx_cross_encoder(
+                        model_path,
+                        tokenizer_path,
+                        max_length=max_length,
+                        model_name=str(resolved.get("name") or ""),
+                    )
             except Exception as e:
                 self._failed_path = model_path
                 self.last_error = f"{type(e).__name__}: {e}"[:300]
                 return False
-            self.backend = "onnx"
+            self.backend = "llama_rerank" if engine == "llama_rerank" else "onnx"
             self.model_path = model_path
             self.model_name = str(resolved.get("name") or model_path.stem)
-            self.max_length = int(resolved.get("max_length") or 512)
+            self.max_length = max_length
             self.languages = tuple(resolved.get("languages") or ())
             try:
-                self.onnx_threshold = float(resolved["threshold"]) if resolved.get("threshold") is not None else None
+                self.refusal_threshold = float(resolved["threshold"]) if resolved.get("threshold") is not None else None
             except (TypeError, ValueError):
-                self.onnx_threshold = None
+                self.refusal_threshold = None
             self.last_error = None
             return True
 
@@ -268,10 +287,20 @@ class CrossEncoderReranker:
         return self._model is None or (self.english_only and any_mostly_non_latin(query, texts))
 
     def _release(self, error: str) -> None:
+        model = self._model
+        shutdown = getattr(model, "shutdown", None)
+        if callable(shutdown):
+            try:
+                shutdown()
+            except Exception:
+                pass
         self._model = None
         self.backend = "fallback"
-        self._failed_path = self.model_path
         self.last_error = error[:300]
+        self._runtime_failures += 1
+        if getattr(model, "backend", "") == "llama_rerank" and self._runtime_failures <= 1:
+            return
+        self._failed_path = self.model_path
 
     def score(self, query: str, texts: list[str]) -> list[float]:
         if not texts:
@@ -281,7 +310,9 @@ class CrossEncoderReranker:
         model = self._model
         if model is not None and not self.uses_lexical(query, texts):
             try:
-                return model.score(query, texts)
+                scores = model.score(query, texts)
+                self._runtime_failures = 0
+                return scores
             except Exception as e:
                 self._release(f"{type(e).__name__}: {e}")
         return self.fallback.score(query, texts)
@@ -300,6 +331,20 @@ def default_reranker() -> CrossEncoderReranker:
         return _DEFAULT_RERANKER
 
 
+def shutdown_default_reranker() -> None:
+    global _DEFAULT_RERANKER
+    with _DEFAULT_RERANKER_LOCK:
+        active = _DEFAULT_RERANKER
+        _DEFAULT_RERANKER = None
+    model = getattr(active, "_model", None) if active is not None else None
+    shutdown = getattr(model, "shutdown", None)
+    if callable(shutdown):
+        try:
+            shutdown()
+        except Exception:
+            pass
+
+
 def reranker_backend(reranker: Any) -> str:
     return str(getattr(reranker, "backend", "") or "fallback")
 
@@ -308,10 +353,10 @@ def refusal_threshold_for(reranker: Any, preset: DomainPreset | None, query: str
     """Return the refusal threshold on the scale of the scorer that ranks these texts.
 
     Cross-encoder scores are not comparable with the lexical scorer's scores, so
-    the model catalog carries its own threshold for the ONNX reranker.
+    the model catalog carries its own threshold for each reranker model.
     """
-    model_threshold = getattr(reranker, "onnx_threshold", None)
-    lexical = reranker_backend(reranker) != "onnx"
+    model_threshold = getattr(reranker, "refusal_threshold", None)
+    lexical = reranker_backend(reranker) == "fallback"
     if not lexical and callable(getattr(reranker, "uses_lexical", None)):
         lexical = bool(reranker.uses_lexical(query, texts))
     if lexical or model_threshold is None:
@@ -327,7 +372,7 @@ def reranker_status(reranker: Any = None) -> dict[str, Any]:
             ensure_loaded()
         except Exception as e:
             active.last_error = f"{type(e).__name__}: {e}"[:300]
-    loaded = reranker_backend(active) == "onnx"
+    loaded = reranker_backend(active) != "fallback"
     return {
         "backend": reranker_backend(active),
         "available": loaded,
@@ -340,7 +385,7 @@ def reranker_status(reranker: Any = None) -> dict[str, Any]:
         "model_name": getattr(active, "model_name", None),
         "model_path": str(getattr(active, "model_path", None) or "") or None,
         "max_length": getattr(active, "max_length", None),
-        "refusal_threshold": getattr(active, "onnx_threshold", None),
+        "refusal_threshold": getattr(active, "refusal_threshold", None),
         "languages": list(getattr(active, "languages", ()) or ()),
         "error": getattr(active, "last_error", None),
     }
