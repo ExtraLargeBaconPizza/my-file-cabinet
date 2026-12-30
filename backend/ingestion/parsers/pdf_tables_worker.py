@@ -18,8 +18,14 @@ def _call_find_tables(page: Any, **kwargs: Any) -> Any:
     try:
         return page.find_tables(**kwargs)
     except TypeError:
+        kwargs.pop("use_layout", None)
         try:
-            return page.find_tables()
+            return page.find_tables(**kwargs)
+        except TypeError:
+            try:
+                return page.find_tables()
+            except Exception:
+                return None
         except Exception:
             return None
     except Exception:
