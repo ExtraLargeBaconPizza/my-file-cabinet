@@ -232,6 +232,36 @@ def test_direct_lookup_bumps_to_full_thinking_for_marginal_evidence():
     assert llm.stream_kwargs[0]["max_tokens"] == 2400
 
 
+def test_answer_stream_done_event_reports_duration():
+    svc = RAGService(llm=_FakeLLM())
+
+    async def fake_route(query, *, use_llm=True):
+        return RouteDecision(intent="META", thinking_enabled=False, filters={}, reason="test", domain_hint="general_business", meta_kind="greeting")
+
+    async def fake_meta(message, preset, *, session_id, meta_kind="", cancel_check=lambda: False):
+        yield 'event: done\ndata: {"ok": true}\n\n'
+
+    svc.router.route = fake_route
+    svc._stream_meta = fake_meta
+
+    async def collect():
+        return [chunk async for chunk in svc.answer_stream(message="hello")]
+
+    events = _parse_sse(asyncio.run(collect()))
+    done = next(data for name, data in events if name == "done")
+    assert isinstance(done.get("duration_seconds"), (int, float))
+    assert done["duration_seconds"] >= 0
+
+
+def test_chat_metadata_captures_done_duration():
+    from backend.api.chat import _collect_metadata
+
+    metadata: dict = {}
+    done, metadata = _collect_metadata('event: done\ndata: {"ok": true, "duration_seconds": 12.5}\n\n', metadata)
+    assert done["duration_seconds"] == 12.5
+    assert metadata["duration_seconds"] == 12.5
+
+
 def test_direct_lookup_deep_effort_uses_full_thinking_and_zero_temperature():
     llm = _RecordingLLM()
     svc = _service_with_retrieval(0.95, 0.1, llm)

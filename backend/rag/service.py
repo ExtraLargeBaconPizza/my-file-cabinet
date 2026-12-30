@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
@@ -1206,7 +1207,31 @@ class RAGService:
         finally:
             conn.close()
 
+    @staticmethod
+    def _tag_done_duration(chunk: str, started: float) -> str:
+        if not chunk.startswith("event: done"):
+            return chunk
+        _, _, payload = chunk.partition("data: ")
+        try:
+            data = json.loads(payload.strip())
+        except Exception:
+            return chunk
+        if isinstance(data, dict) and "duration_seconds" not in data:
+            data["duration_seconds"] = round(time.monotonic() - started, 2)
+        return _sse("done", data)
+
     async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
+        started = time.monotonic()
+        async for event in self._answer_stream_events(
+            message=message,
+            session_id=session_id,
+            filters=filters,
+            cancel_check=cancel_check,
+            effort=effort,
+        ):
+            yield self._tag_done_duration(event, started)
+
+    async def _answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
         cancelled = cancel_check or (lambda: False)
         effort_name = "deep" if str(effort or "").strip().lower() == "deep" else "standard"
         deep = effort_name == "deep"

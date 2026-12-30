@@ -132,7 +132,7 @@ export type ChatSession = {
 };
 
 export type ChatMessageMetadata = {
-  route?: { intent?: string; domain_hint?: string; thinking_enabled?: boolean; reason?: string; filters?: Record<string, any>; meta_kind?: string };
+  route?: { intent?: string; domain_hint?: string; thinking_enabled?: boolean; thinking_level?: string; reason?: string; filters?: Record<string, any>; meta_kind?: string };
   verification?: Record<string, any>;
   confidence?: {
     level?: string;
@@ -141,6 +141,7 @@ export type ChatMessageMetadata = {
     signals?: Record<string, any>;
   };
   refused?: boolean;
+  duration_seconds?: number;
 };
 
 export type ChatSessionMessage = {

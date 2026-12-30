@@ -38,9 +38,19 @@ export type ChatMessage = {
   streaming?: boolean;
   confidence?: ConfidenceInfo;
   route?: RouteMeta;
+  durationSeconds?: number;
   failed?: boolean;
   error?: string;
 };
+
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds < 10) return `${seconds.toFixed(1)} s`;
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes} m ${String(rest).padStart(2, "0")} s`;
+}
 
 const DEEPER_SEARCH_VERDICTS = new Set(["fail", "escalated", "llm_unsupported", "llm_uncertain"]);
 

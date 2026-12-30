@@ -66,11 +66,13 @@ export function useChatController(backendOk: boolean) {
     chatRequestIdRef.current = requestId;
     setBusy(true);
     setStatusLine("Reading your question...");
+    const startedAt = performance.now();
     let answer = "";
     let thinking = "";
     let citations: Citation[] = [];
     let routeMeta: RouteMeta | undefined;
     let confidence: ConfidenceInfo | undefined;
+    let durationSeconds: number | undefined;
     let cancelled = false;
     let failed = false;
     let failureError = "";
@@ -105,6 +107,7 @@ export function useChatController(backendOk: boolean) {
         if (event.type === "done") {
           if (event.data?.session_id) setSessionId(event.data.session_id);
           if (event.data?.title) setChatTitle(String(event.data.title));
+          if (typeof event.data?.duration_seconds === "number") durationSeconds = event.data.duration_seconds;
           if (event.data?.cancelled) cancelled = true;
           if (event.data?.ok === false && !event.data?.cancelled) {
             failed = true;
@@ -113,7 +116,7 @@ export function useChatController(backendOk: boolean) {
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta, durationSeconds } : message));
       }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
@@ -128,6 +131,9 @@ export function useChatController(backendOk: boolean) {
         chatRequestIdRef.current = null;
       }
       if (!failed) delete retryPromptsRef.current[assistantId];
+      if (!durationSeconds && !cancelled && !failed) {
+        durationSeconds = Math.round((performance.now() - startedAt) / 100) / 10;
+      }
       setBusy(false);
       setStatusLine("");
       setMessages((current) => current.map((message) => {
@@ -139,6 +145,7 @@ export function useChatController(backendOk: boolean) {
           ...message,
           text: message.text || (cancelled ? "Stopped." : message.text),
           streaming: false,
+          durationSeconds: cancelled ? undefined : (durationSeconds ?? message.durationSeconds),
         };
       }));
     }
@@ -214,6 +221,7 @@ export function useChatController(backendOk: boolean) {
           citations: message.citations || [],
           confidence: message.metadata?.confidence,
           route: message.metadata?.route,
+          durationSeconds: typeof message.metadata?.duration_seconds === "number" ? message.metadata.duration_seconds : undefined,
           question: message.role === "assistant" ? lastQuestion : undefined,
         };
       }));

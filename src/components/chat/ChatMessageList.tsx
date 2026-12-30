@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceLabel, confidenceTooltip, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
+import { confidenceLabel, confidenceTooltip, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
 import { CitationText } from "./CitationText";
 import { LoaderIcon, MyFileCabiNetMark, cx } from "../ui";
 
@@ -63,21 +63,31 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                   ) : (
                     <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
                   )}
-                  {!message.failed && message.confidence ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <div
-                        className="inline-flex items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
-                        title={confidenceTooltip(message.confidence)}
-                      >
-                        {confidenceLabel(message.confidence)}
-                      </div>
+                  {!message.failed && (message.confidence || typeof message.durationSeconds === "number") ? (
+                    <div className="mt-2 flex flex-nowrap items-center gap-2 overflow-x-auto">
+                      {message.confidence ? (
+                        <div
+                          className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
+                          title={confidenceTooltip(message.confidence)}
+                        >
+                          {confidenceLabel(message.confidence)}
+                        </div>
+                      ) : null}
+                      {typeof message.durationSeconds === "number" ? (
+                        <span
+                          className="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted"
+                          title="Time to answer"
+                        >
+                          {formatDuration(message.durationSeconds)}
+                        </span>
+                      ) : null}
                       {!busy && !message.streaming && needsDeeperSearch(message.confidence) ? (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => onDeeperSearch(message.id)}
                           title="Search more broadly and think longer for a better-grounded answer"
-                          className="shrink-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex shrink-0 items-center whitespace-nowrap rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Search deeper
                         </button>
