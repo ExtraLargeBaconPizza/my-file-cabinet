@@ -726,6 +726,11 @@ def test_refusal_detection_handles_adverbs():
     assert is_refusal_answer("The contract does not explicitly contain a clause about notice periods.")
     assert is_refusal_answer("The document does not specifically mention that term.")
     assert is_refusal_answer("No such clause found.")
+    assert is_refusal_answer("France is not described as a region of another entity in the provided evidence.")
+    assert is_refusal_answer("France is not a region of another entity, and no passage states that it is.")
+    assert is_refusal_answer("The documents discuss several topics, but none address the requested detail.")
+    assert is_refusal_answer("Yes, the contract includes an automatic renewal clause.") is False
+    assert is_refusal_answer("No, the notice period is thirty days, not sixty.") is False
 
 
 def test_summarization_number_mismatch_escalates_not_hard_fails():

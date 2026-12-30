@@ -132,6 +132,62 @@ class LocalReranker:
         return scores
 
 
+_QUOTED_PHRASE_RE = re.compile(
+    r'"([^"\n]{3,200})"'
+    r"|\u201c([^\u201d\n]{3,200})\u201d"
+    r"|(?<![A-Za-z0-9])'([^'\n]{3,200})'(?![A-Za-z0-9])"
+)
+_SPACE_RE = re.compile(r"\s+")
+QUOTED_PHRASE_FLOOR = 0.8
+
+
+def quoted_phrases(query: str) -> list[str]:
+    phrases: list[str] = []
+    for groups in _QUOTED_PHRASE_RE.findall(str(query or "")):
+        raw = (groups[0] or groups[1] or groups[2] or "").strip()
+        phrase = _SPACE_RE.sub(" ", raw).lower().strip(" .,;:!?")
+        if len(phrase) >= 3 and phrase not in phrases:
+            phrases.append(phrase)
+    return phrases[:8]
+
+
+_QUOTED_LABEL_RE = re.compile(
+    r"(?im)^\s*(?:subject|title|document|case|matter|file|filename|name)\s*[:#-]\s*(.{0,300})$"
+)
+
+
+def _row_head_text(row: dict[str, Any]) -> str:
+    parts = [str(row.get("file_path") or ""), str(row.get("section_header") or "")]
+    text = str(row.get("text") or "")
+    for match in _QUOTED_LABEL_RE.finditer(text[:4000]):
+        parts.append(match.group(1))
+    stripped = text.strip()
+    if stripped:
+        first_line = stripped.splitlines()[0]
+        if len(first_line) <= 200:
+            parts.append(first_line)
+    return _SPACE_RE.sub(" ", " ".join(parts).lower())
+
+
+def _apply_quoted_phrase_boost(query: str, rows: list[dict[str, Any]]) -> None:
+    """Lift chunks whose heading names a phrase the question quoted verbatim.
+
+    A cross-encoder scores meaning, so a chunk that is mostly a list of email
+    addresses under a quoted subject line can score near zero even though it is
+    the exact document asked for. Only headings and labels count, so a related
+    document that merely mentions the phrase in its body is not lifted.
+    """
+    phrases = quoted_phrases(query)
+    if not phrases:
+        return
+    for row in rows:
+        if float(row.get("rerank_score", 0.0) or 0.0) >= QUOTED_PHRASE_FLOOR:
+            continue
+        head = _row_head_text(row)
+        if any(phrase in head for phrase in phrases):
+            row["rerank_score"] = QUOTED_PHRASE_FLOOR
+
+
 def _sibling_tokenizer(model_path: Path) -> Path | None:
     for candidate in (model_path.with_name(f"{model_path.stem}-tokenizer.json"), model_path.parent / "tokenizer.json"):
         if candidate.is_file():
@@ -626,6 +682,7 @@ class HybridRetriever:
             row["rerank_score"] = float(score)
             row.setdefault("score", float(score))
             row["source"] = "document_scope"
+        _apply_quoted_phrase_boost(query, rows)
         rows.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
         top = rows[:top_k]
         chunks = self._rows_to_chunks(top)
@@ -772,12 +829,13 @@ class HybridRetriever:
         rerank_scores = self.reranker.score(query, texts)
         for c, s in zip(candidates, rerank_scores):
             c["rerank_score"] = float(s)
+        _apply_quoted_phrase_boost(query, candidates)
         candidates.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
         threshold = refusal_threshold_for(self.reranker, preset, query, texts)
         best = float(candidates[0]["rerank_score"]) if candidates else 0.0
         refused = best < threshold
         top = self._mmr_select(candidates, max(1, top_k))
         if not refused:
-            top = self._expand_neighbors(top, extra_limit=4)
+            top = self._expand_neighbors(top, extra_limit=2)
         chunks = self._rows_to_chunks(top)
         return {"chunks": chunks, "refused": refused, "best_rerank_score": best, "threshold": threshold, "filter_pushdown": bool(where)}

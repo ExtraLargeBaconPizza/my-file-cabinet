@@ -40,9 +40,11 @@ _WEAK_REFUSAL_PATTERNS = [
         r"\bnot mentioned\b",
         r"\bno such clause\b",
         r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include)\b",
-        r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned)\b",
+        r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned|described)\b",
         r"\bevidence (?:does not|doesn'?t) (?:establish|support|mention|state|provide)\b",
         r"\bdoes not provide information\b",
+        r"\bno (?:passage|document|documents|evidence|source|sources|text|record|records|section|excerpt)\s+(?:states?|says?|mentions?|addresses?|identifies?|specifies?|indicates?|contains?|provides?|shows?|confirms?|describes?|references?)\b",
+        r"\bnone (?:of the [a-z][a-z ]{0,40}\s?)?(?:address|addresses|mention|mentions|state|states|indicate|indicates|contain|contains|provide|provides|specify|specifies)\b",
     )
 ]
 

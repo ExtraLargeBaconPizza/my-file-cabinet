@@ -86,11 +86,13 @@ REFUSAL_PATTERNS = [
     r"\bunable to (?:answer|determine|find)\b",
     r"\bno information\b",
     r"\bno evidence\b",
-    r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned)\b",
+    r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned|described)\b",
     r"\bcould not be found\b",
     r"\bcould not be determined\b",
     r"\bcould not (?:compute|calculate|determine)\b",
     r"\bnot found in the (?:provided )?evidence\b",
+    r"\bno (?:passage|document|documents|evidence|source|sources|text|record|records|section|excerpt)\s+(?:states?|says?|mentions?|addresses?|identifies?|specifies?|indicates?|contains?|provides?|shows?|confirms?|describes?|references?)\b",
+    r"\bnone (?:of the [a-z][a-z ]{0,40}\s?)?(?:address|addresses|mention|mentions|state|states|indicate|indicates|contain|contains|provide|provides|specify|specifies)\b",
 ]
 
 GREEK_MAP = str.maketrans(

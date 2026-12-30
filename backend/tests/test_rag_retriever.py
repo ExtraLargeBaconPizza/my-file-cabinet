@@ -136,6 +136,48 @@ def test_retrieve_uses_the_cross_encoder_threshold_not_the_lexical_one(tmp_path:
     assert lexical["threshold"] == preset.refusal_threshold
 
 
+def test_quoted_phrases_extract_double_curly_and_single_quotes():
+    from backend.rag.retriever import quoted_phrases
+
+    assert quoted_phrases('what does the contract say about "Renewal Term"?') == ["renewal term"]
+    assert quoted_phrases("check \u201cNotice Period\u201d please") == ["notice period"]
+    assert quoted_phrases("check 'Notice   Period' please") == ["notice period"]
+    assert quoted_phrases("the company's obligation and the client's duty") == []
+    assert quoted_phrases('about "ab" only') == []
+
+
+def test_exact_quoted_phrase_lifts_a_chunk_out_of_a_low_cross_encoder_score(tmp_path: Path):
+    lance_dir = tmp_path / "lance"
+    sqlite_path = tmp_path / "state.db"
+    init_sqlite(sqlite_path)
+    init_lancedb(lance_dir)
+    embedder = LocalEmbedder(dim=1024)
+    rows = []
+    texts = [
+        ("1:0", 1, "C:/docs/enron_03.eml", "mail", "eml", 1, "From: a@enron.com\nTo: a@enron.com, b@enron.com\nSubject: Winter Ops - KC Hotel Information\nBody", "Subject: Winter Ops - KC Hotel Information"),
+        ("2:0", 2, "C:/docs/enron_04.eml", "mail", "eml", 1, "From: b@enron.com\nTo: a@enron.com\nSubject: Winter Ops Meeting\nPlease attend.", "Subject: Winter Ops Meeting"),
+        ("3:0", 3, "C:/docs/enron_05.eml", "mail", "eml", 1, "From: c@enron.com\nTo: a@enron.com\nSubject: Draft - Winter Ops Agenda\nBody mentions the Winter Ops - KC Hotel Information meeting.", "Subject: Draft - Winter Ops Agenda"),
+    ]
+    vecs = embedder.embed_texts([t[6] for t in texts])
+    for (cid, fid, path, folder, ftype, page, text, header), vec in zip(texts, vecs):
+        rows.append({
+            "chunk_id": cid, "file_id": fid, "file_path": path, "folder_tag": folder, "file_type": ftype,
+            "page_number": page, "bbox_json": "[]", "section_header": header, "effective_date": "",
+            "entities_json": "[]", "text": text, "vector": vec,
+        })
+    _seed_chunks(lance_dir, rows)
+    query = 'Who was the recipient of the email with subject "Winter Ops - KC Hotel Information"?'
+    retriever = HybridRetriever(lancedb_dir=lance_dir, sqlite_path=sqlite_path, embedder=embedder, reranker=_FixedCrossEncoder(0.001))
+
+    result = retriever.retrieve(query, preset=get_domain_preset("general_business"), top_k=5)
+
+    assert result["chunks"][0].file_path.endswith("enron_03.eml")
+    assert result["chunks"][0].rerank_score == 0.8
+    body_only = [c for c in result["chunks"] if c.file_path.endswith("enron_05.eml")]
+    assert body_only and all(c.rerank_score == 0.001 for c in body_only)
+    assert result["refused"] is False
+
+
 def test_retrieve_document_chunks_scopes_to_named_document(tmp_path: Path):
     lance_dir = tmp_path / "lance"
     sqlite_path = tmp_path / "state.db"
