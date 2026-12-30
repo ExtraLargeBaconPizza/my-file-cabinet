@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.rag.answer_policy import detect_question_shape
 from backend.rag.llm_client import LlamaCppClient
+from backend.rag.thinking import thinking_level_for_question
 
 
 @dataclass
@@ -18,6 +19,18 @@ class RouteDecision:
     subqueries: list[str] = field(default_factory=list)
     domain_hint: str = "general_business"
     meta_kind: str = ""
+    thinking_level: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.thinking_level:
+            self.thinking_level = "brief" if self.thinking_enabled else "off"
+        self.thinking_enabled = self.thinking_level != "off"
+
+
+def _with_thinking_level(decision: RouteDecision, query: str) -> RouteDecision:
+    decision.thinking_level = thinking_level_for_question(query, decision.intent, reason=decision.reason)
+    decision.thinking_enabled = decision.thinking_level != "off"
+    return decision
 
 
 INTENTS = {"META", "DIRECT_LOOKUP", "MULTIHOP_REASONING", "TABULAR_ANALYTICS"}
@@ -259,10 +272,12 @@ class IntentRouter:
 
     async def route(self, query: str, *, use_llm: bool = True) -> RouteDecision:
         heur = _heuristic_route(query)
+        if heur is not None:
+            _with_thinking_level(heur, query)
         if heur and (heur.intent == "META" or _heuristic_is_decisive(heur) or not use_llm or self.llm is None):
             return heur
         if not use_llm or self.llm is None:
-            return heur or RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback")
+            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback"), query)
 
         prompt = {
             "role": "system",
@@ -328,27 +343,27 @@ class IntentRouter:
                 else:
                     filters.pop("file_type", None)
             subqueries = _coerce_subqueries(obj.get("subqueries"))[:4]
-            decision = RouteDecision(
+            decision = _with_thinking_level(RouteDecision(
                 intent=intent,
-                thinking_enabled=(intent in {"MULTIHOP_REASONING", "TABULAR_ANALYTICS"}),
+                thinking_enabled=False,
                 filters=filters,
                 reason=str(obj.get("reason") or "llm classification"),
                 subqueries=subqueries,
                 domain_hint=domain_hint,
                 meta_kind=(heur.meta_kind if heur and intent == "META" else ""),
-            )
+            ), query)
             if heur is not None:
                 heur.domain_hint = domain_hint
             if heur and heur.intent == "META":
                 return heur
             if intent == "META":
-                return heur or RouteDecision(
+                return heur or _with_thinking_level(RouteDecision(
                     intent="DIRECT_LOOKUP",
                     thinking_enabled=False,
                     filters=filters,
                     reason="llm meta rejected; grounded lookup fallback",
                     domain_hint=domain_hint,
-                )
+                ), query)
             if heur and heur.intent == "MULTIHOP_REASONING" and heur.reason == "heuristic: multihop bridge" and intent != "MULTIHOP_REASONING":
                 return heur
             if heur and heur.intent == "TABULAR_ANALYTICS" and intent != "TABULAR_ANALYTICS":
@@ -359,4 +374,4 @@ class IntentRouter:
                     return heur
             return decision
         except Exception:
-            return heur or RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="fallback after llm error")
+            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="fallback after llm error"), query)

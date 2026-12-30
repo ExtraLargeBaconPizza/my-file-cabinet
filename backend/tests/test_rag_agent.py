@@ -9,7 +9,7 @@ from backend.rag.prompts import get_domain_preset
 class FakeRetriever:
     def __init__(self):
         self.calls = []
-    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35):
+    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35, neighbor_limit=2):
         self.calls.append(query)
         # return a chunk containing a reference only on first query to trigger followup logic
         class C:

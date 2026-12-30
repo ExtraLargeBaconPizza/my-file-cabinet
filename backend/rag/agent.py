@@ -210,12 +210,12 @@ class AgenticMultihop:
             subs.insert(0, query)
         return subs[:4]
 
-    async def search_subqueries(self, subqueries: list[str], *, filters: dict[str, Any], preset) -> list[Any]:
+    async def search_subqueries(self, subqueries: list[str], *, filters: dict[str, Any], preset, top_k: int = 6, candidate_k: int = 35) -> list[Any]:
         async def one(q: str):
             q = str(q or "").strip()
             if not q:
                 return {"chunks": []}
-            return await asyncio.to_thread(self.retriever.retrieve, q, filters=filters, preset=preset, top_k=6, candidate_k=35)
+            return await asyncio.to_thread(self.retriever.retrieve, q, filters=filters, preset=preset, top_k=top_k, candidate_k=candidate_k)
         results = await asyncio.gather(*[one(q) for q in subqueries])
         merged_by_id: dict[str, Any] = {}
         for r in results:
@@ -284,7 +284,9 @@ class AgenticMultihop:
         )
         return {"answer": resp.content, "thinking": resp.thinking, "citations": _dedupe_citations(chunks[:12])}
 
-    async def run(self, query: str, *, filters: dict[str, Any], preset, seed_subqueries: list[str] | None = None) -> dict[str, Any]:
+    async def run(self, query: str, *, filters: dict[str, Any], preset, seed_subqueries: list[str] | None = None, deep: bool = False) -> dict[str, Any]:
+        hop_top_k = 8 if deep else 6
+        hop_candidate_k = 60 if deep else 35
         hops = 0
         seed = [str(s).strip() for s in (seed_subqueries or []) if str(s).strip()]
         decomposed = await self.decompose(query)
@@ -316,7 +318,7 @@ class AgenticMultihop:
         followups: list[str] = []
         # Hop 1: parallel subquery searches
         hops += 1
-        first = await self.search_subqueries(subqueries, filters=filters, preset=preset)
+        first = await self.search_subqueries(subqueries, filters=filters, preset=preset, top_k=hop_top_k, candidate_k=hop_candidate_k)
         hop_groups.append(list(first))
         for c in first:
             if c.chunk_id not in seen_chunk_ids:
@@ -339,7 +341,7 @@ class AgenticMultihop:
             followups = merged_followups[:4]
             if followups:
                 hops += 1
-                more = await self.search_subqueries(followups[:4], filters=filters, preset=preset)
+                more = await self.search_subqueries(followups[:4], filters=filters, preset=preset, top_k=hop_top_k, candidate_k=hop_candidate_k)
                 hop_groups.append(list(more))
                 for c in more:
                     if c.chunk_id not in seen_chunk_ids:
@@ -347,7 +349,7 @@ class AgenticMultihop:
         # Hop 3 (optional): one more targeted pass if still obviously missing and we found nothing new
         if hops < 3 and not all_chunks:
             hops += 1
-            retry = await self.search_subqueries([query], filters=filters, preset=preset)
+            retry = await self.search_subqueries([query], filters=filters, preset=preset, top_k=hop_top_k, candidate_k=hop_candidate_k)
             hop_groups.append(list(retry))
             for c in retry:
                 if c.chunk_id not in seen_chunk_ids:

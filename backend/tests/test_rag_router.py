@@ -8,30 +8,31 @@ from backend.rag.router import IntentRouter
 def test_router_heuristics_all_paths():
     router = IntentRouter(llm_client=None)
     cases = [
-        ("hello there", "META", False),
-        ("thank you", "META", False),
-        ("test", "META", False),
-        ("how are you?", "META", False),
-        ("this is just a statement", "DIRECT_LOOKUP", False),
-        ("ts", "DIRECT_LOOKUP", False),
-        ("What folders do you have access to?", "META", False),
-        ("What can you do?", "META", False),
-        ("How do citations work?", "META", False),
-        ("hello, what is our clinic's copay policy?", "DIRECT_LOOKUP", False),
-        ("write a poem about our company", "DIRECT_LOOKUP", False),
-        ("summarize that", "DIRECT_LOOKUP", False),
-        ("What files mention the copayment policy?", "DIRECT_LOOKUP", False),
-        ("What is our clinic's copay policy?", "DIRECT_LOOKUP", False),
-        ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", False),
-        ("Who is the spouse of the Green performer?", "MULTIHOP_REASONING", True),
-        ("Who founded the company that distributed the film UHF?", "MULTIHOP_REASONING", True),
-        ("Compare the indemnification clauses across Vendor A and Vendor B and flag discrepancies", "MULTIHOP_REASONING", True),
-        ("What is the total amount by vendor in the spreadsheet?", "TABULAR_ANALYTICS", True),
+        ("hello there", "META", "off"),
+        ("thank you", "META", "off"),
+        ("test", "META", "off"),
+        ("how are you?", "META", "off"),
+        ("this is just a statement", "DIRECT_LOOKUP", "off"),
+        ("ts", "DIRECT_LOOKUP", "off"),
+        ("What folders do you have access to?", "META", "off"),
+        ("What can you do?", "META", "off"),
+        ("How do citations work?", "META", "off"),
+        ("hello, what is our clinic's copay policy?", "DIRECT_LOOKUP", "brief"),
+        ("write a poem about our company", "DIRECT_LOOKUP", "off"),
+        ("summarize that", "DIRECT_LOOKUP", "full"),
+        ("What files mention the copayment policy?", "DIRECT_LOOKUP", "brief"),
+        ("What is our clinic's copay policy?", "DIRECT_LOOKUP", "brief"),
+        ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", "brief"),
+        ("Who is the spouse of the Green performer?", "MULTIHOP_REASONING", "full"),
+        ("Who founded the company that distributed the film UHF?", "MULTIHOP_REASONING", "full"),
+        ("Compare the indemnification clauses across Vendor A and Vendor B and flag discrepancies", "MULTIHOP_REASONING", "full"),
+        ("What is the total amount by vendor in the spreadsheet?", "TABULAR_ANALYTICS", "off"),
     ]
-    for q, expected, thinking in cases:
+    for q, expected, level in cases:
         d = asyncio.run(router.route(q, use_llm=False))
-        assert d.intent == expected
-        assert d.thinking_enabled is thinking
+        assert d.intent == expected, q
+        assert d.thinking_level == level, q
+        assert d.thinking_enabled is (level != "off"), q
 
 
 def test_router_heuristic_domain_hints():
@@ -126,7 +127,8 @@ def test_router_heuristic_lookup_overrides_llm_meta():
     router = IntentRouter(llm_client=MetaLLM())
     d = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=True))
     assert d.intent == "DIRECT_LOOKUP"
-    assert d.thinking_enabled is False
+    assert d.thinking_level == "brief"
+    assert d.thinking_enabled is True
     assert d.domain_hint == "accounting_finance"
 
 
@@ -250,7 +252,8 @@ def test_router_uses_general_quantitative_cues_for_tabular_intent():
     ):
         d = asyncio.run(router.route(q, use_llm=False))
         assert d.intent == "TABULAR_ANALYTICS", q
-        assert d.thinking_enabled is True
+        assert d.thinking_enabled is False
+        assert d.thinking_level == "off"
     lookup = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=False))
     assert lookup.intent == "DIRECT_LOOKUP"
 

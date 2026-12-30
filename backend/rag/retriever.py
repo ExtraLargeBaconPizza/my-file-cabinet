@@ -786,7 +786,7 @@ class HybridRetriever:
                 added += 1
         return expanded
 
-    def retrieve(self, query: str, *, filters: dict[str, Any] | None = None, preset: DomainPreset | None = None, top_k: int = 8, candidate_k: int = 35) -> dict[str, Any]:
+    def retrieve(self, query: str, *, filters: dict[str, Any] | None = None, preset: DomainPreset | None = None, top_k: int = 8, candidate_k: int = 35, neighbor_limit: int = 2) -> dict[str, Any]:
         filters = filters or {}
         preset_weights = (preset.vector_weight, preset.bm25_weight) if preset else (0.5, 0.5)
         where = self._filter_where(filters)
@@ -836,6 +836,6 @@ class HybridRetriever:
         refused = best < threshold
         top = self._mmr_select(candidates, max(1, top_k))
         if not refused:
-            top = self._expand_neighbors(top, extra_limit=2)
+            top = self._expand_neighbors(top, extra_limit=neighbor_limit)
         chunks = self._rows_to_chunks(top)
         return {"chunks": chunks, "refused": refused, "best_rerank_score": best, "threshold": threshold, "filter_pushdown": bool(where)}

@@ -415,7 +415,7 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
     )
     called = {"fallback": False}
 
-    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         called["fallback"] = True
         yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
 
@@ -608,7 +608,7 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
     )
     called = {"fallback": False}
 
-    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         called["fallback"] = True
         yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
@@ -32,6 +32,7 @@ class ChatRequest(BaseModel):
     session_id: int | None = None
     filters: dict[str, Any] = Field(default_factory=dict)
     request_id: str | None = None
+    effort: Literal["standard", "deep"] = "standard"
 
 
 class CancelChatRequest(BaseModel):
@@ -186,6 +187,7 @@ async def chat(req: ChatRequest):
                     session_id=req.session_id,
                     filters=req.filters,
                     cancel_check=cancel_check,
+                    effort=req.effort,
                 ):
                     done_data, stream_metadata = _collect_metadata(chunk, stream_metadata)
                     if done_data is not None and done_data.get("session_id") is not None and not done_data.get("cancelled") and done_data.get("ok"):

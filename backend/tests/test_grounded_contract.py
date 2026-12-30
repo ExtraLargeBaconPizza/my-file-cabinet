@@ -43,13 +43,13 @@ class _RefusingRetriever:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35):
+    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35, neighbor_limit=2):
         self.calls.append(query)
         return {"chunks": [], "refused": True, "reason": "test", "best_rerank_score": 0.0, "threshold": 0.2}
 
 
 class _LowScoreRetriever:
-    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35):
+    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35, neighbor_limit=2):
         return {"chunks": [], "refused": False, "best_rerank_score": 0.0, "threshold": 0.2}
 
 

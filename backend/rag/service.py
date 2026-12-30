@@ -14,6 +14,7 @@ from backend.rag.grounding import AnswerVerifier, compute_answer_confidence, tri
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
 from backend.rag.retriever import HybridRetriever, reranker_backend
+from backend.rag.thinking import bump_thinking_level, level_enables_thinking, max_tokens_for_level
 from backend.rag.router import IntentRouter
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
@@ -1205,12 +1206,17 @@ class RAGService:
         finally:
             conn.close()
 
-    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None) -> AsyncIterator[str]:
+    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
         cancelled = cancel_check or (lambda: False)
+        effort_name = "deep" if str(effort or "").strip().lower() == "deep" else "standard"
+        deep = effort_name == "deep"
         try:
             route = await self.router.route(message, use_llm=self.llm.enabled)
             if cancelled():
                 return
+            if deep and route.intent not in {"META", "TABULAR_ANALYTICS"}:
+                route.thinking_level = "full"
+                route.thinking_enabled = True
             preset = get_domain_preset(route.domain_hint)
             if filters:
                 route.filters = {**route.filters, **filters}
@@ -1225,7 +1231,8 @@ class RAGService:
                 )
                 if matched_tables:
                     route.intent = "TABULAR_ANALYTICS"
-                    route.thinking_enabled = True
+                    route.thinking_level = "off"
+                    route.thinking_enabled = False
                     matched_names = ", ".join(
                         str(card.get("sheet_name") or card.get("table_name") or "") for card in matched_tables[:2]
                     )
@@ -1234,21 +1241,21 @@ class RAGService:
                         if route.reason
                         else f"indexed table metadata: {matched_names}"
                     )
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind})
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "thinking_level": route.thinking_level, "effort": effort_name, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind})
 
             if route.intent == "META":
                 async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):
                     yield ev
                 return
             if route.intent == "TABULAR_ANALYTICS":
-                async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
+                async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, effort=effort_name):
                     yield ev
                 return
             if route.intent == "MULTIHOP_REASONING":
-                async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
+                async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
                     yield ev
                 return
-            async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, enable_thinking=route.thinking_enabled):
+            async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
                 yield ev
         except asyncio.CancelledError:
             raise
@@ -1347,6 +1354,7 @@ class RAGService:
         threshold: float | None,
         limit: int = 12,
         reranker: str = "fallback",
+        thinking_level: str = "",
     ) -> dict[str, Any]:
         file_paths: list[str] = []
         chunk_ids: list[str] = []
@@ -1357,7 +1365,7 @@ class RAGService:
             path = str(getattr(hit, "file_path", "") or "")
             if path and path not in file_paths:
                 file_paths.append(path)
-        return {
+        payload = {
             "query": query,
             "reranker_backend": reranker or "fallback",
             "chunk_ids": chunk_ids,
@@ -1366,6 +1374,9 @@ class RAGService:
             "best_rerank_score": round(float(best_rerank_score), 4) if isinstance(best_rerank_score, (int, float)) else None,
             "threshold": round(float(threshold), 4) if isinstance(threshold, (int, float)) else None,
         }
+        if thinking_level:
+            payload["thinking_level"] = thinking_level
+        return payload
 
     def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
         cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
@@ -1391,10 +1402,112 @@ class RAGService:
             })())
         return hits
 
-    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
+    async def _search_alternates(self, message: str, cancel_check: Callable[[], bool]) -> list[str]:
+        original = str(message or "").strip()
+        if not original or not getattr(self.llm, "enabled", False):
+            return []
+        system = (
+            "Generate up to two alternative search queries for retrieving evidence from local documents "
+            "for the user's question. Use synonyms, alternate phrasings, and related terms; keep names, "
+            "dates, numbers, and identifiers exactly as written. Return a JSON array of plain strings only; "
+            "return [] if the question is already a precise keyword search."
+        )
+        user = f"Question: {original}\nJSON:"
+        try:
+            if cancel_check():
+                return []
+            resp = await self.llm.chat_completion(
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                temperature=0.3,
+                max_tokens=120,
+                enable_thinking=False,
+            )
+        except Exception:
+            return []
+        text = str(getattr(resp, "content", "") or "")
+        items: list[str] = []
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                items = [str(item) for item in parsed if isinstance(item, str)]
+        except Exception:
+            match = re.search(r"\[.*\]", text, re.DOTALL)
+            if match:
+                try:
+                    parsed = json.loads(match.group(0))
+                    if isinstance(parsed, list):
+                        items = [str(item) for item in parsed if isinstance(item, str)]
+                except Exception:
+                    items = []
+        alternates: list[str] = []
+        for item in items:
+            candidate = re.sub(r"\s+", " ", item).strip().strip("\"'")
+            if (
+                candidate
+                and candidate.lower() != original.lower()
+                and candidate.lower() not in {alt.lower() for alt in alternates}
+                and len(candidate) <= 240
+            ):
+                alternates.append(candidate)
+        return alternates[:2]
+
+    async def _deep_document_retrieval(self, message: str, retrieval_query: str, filters: dict[str, Any], preset, cancel_check: Callable[[], bool]) -> dict[str, Any]:
+        primary = await asyncio.to_thread(
+            self.retriever.retrieve,
+            retrieval_query,
+            filters=filters,
+            preset=preset,
+            top_k=16,
+            candidate_k=80,
+            neighbor_limit=4,
+        )
+        merged: dict[str, Any] = {}
+        for chunk in primary.get("chunks", []) or []:
+            merged[str(chunk.chunk_id)] = chunk
+        threshold = primary.get("threshold")
+        for alternate in await self._search_alternates(message, cancel_check):
+            if cancel_check():
+                break
+            try:
+                alt_result = await asyncio.to_thread(
+                    self.retriever.retrieve,
+                    alternate,
+                    filters=filters,
+                    preset=preset,
+                    top_k=8,
+                    candidate_k=45,
+                    neighbor_limit=2,
+                )
+            except Exception:
+                continue
+            for chunk in alt_result.get("chunks", []) or []:
+                key = str(chunk.chunk_id)
+                existing = merged.get(key)
+                if existing is None or float(getattr(chunk, "rerank_score", 0.0) or 0.0) > float(getattr(existing, "rerank_score", 0.0) or 0.0):
+                    merged[key] = chunk
+        chunks = sorted(
+            merged.values(),
+            key=lambda c: float(getattr(c, "rerank_score", 0.0) or 0.0),
+            reverse=True,
+        )[:16]
+        best = max((float(getattr(c, "rerank_score", 0.0) or 0.0) for c in chunks), default=0.0)
+        refused = (not chunks) or (isinstance(threshold, (int, float)) and threshold > 0 and best < float(threshold))
+        return {
+            "chunks": chunks,
+            "refused": refused,
+            "best_rerank_score": best,
+            "threshold": threshold if threshold is not None else getattr(preset, "refusal_threshold", 0.18),
+        }
+
+    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[str]:
+        deep = str(effort or "").strip().lower() == "deep"
         yield _sse("status", {"message": "Searching local documents..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
-        result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=8, candidate_k=45)
+        if deep:
+            yield _sse("status", {"message": "Searching more broadly with alternative queries..."})
+            result = await self._deep_document_retrieval(message, retrieval_query, filters, preset, cancel_check)
+        else:
+            result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=8, candidate_k=45, neighbor_limit=2)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
@@ -1407,24 +1520,35 @@ class RAGService:
                 sorted(named_paths),
                 filters=filters,
                 preset=preset,
-                top_k=8,
+                top_k=16 if deep else 8,
             )
             if scoped_result.get("chunks"):
                 result = scoped_result
                 hits = scoped_result["chunks"]
         hits = _scope_hits_to_named_document(message, hits)
-        citations = self._citations_from_hits(hits, 8)
+        citations = self._citations_from_hits(hits, 16 if deep else 8)
         best_rerank = result.get("best_rerank_score")
         if best_rerank is None and hits:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
         rerank_threshold = result.get("threshold", getattr(preset, "refusal_threshold", 0.18))
+        distinct_files = len({str(getattr(h, "file_path", "") or "") for h in hits if getattr(h, "file_path", "")})
+        effective_level = "full" if deep else bump_thinking_level(
+            thinking_level,
+            best_rerank_score=best_rerank,
+            threshold=rerank_threshold,
+            distinct_files=distinct_files,
+        )
+        enable_thinking = level_enables_thinking(effective_level)
+        answer_limit = max_tokens_for_level(effective_level, standard=1024)
         yield _sse("retrieval", self._retrieval_payload(
             retrieval_query,
             hits,
             refused=bool(result.get("refused") or not hits),
             best_rerank_score=best_rerank,
             threshold=rerank_threshold,
+            limit=16 if deep else 12,
             reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
+            thinking_level=effective_level,
         ))
         if result.get("refused") or not hits:
             answer = self._refusal_answer()
@@ -1449,7 +1573,7 @@ class RAGService:
             return
         yield _sse("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
-        used_hits = hits[:12]
+        used_hits = hits[:16 if deep else 12]
         ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=used_hits)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
@@ -1477,13 +1601,15 @@ class RAGService:
         answer_parts: list[str] = []
         was_cancelled = False
         try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=1024, enable_thinking=enable_thinking):
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=answer_limit, enable_thinking=enable_thinking):
                 if cancel_check():
                     was_cancelled = True
                     break
                 if ev["type"] == "token":
                     answer_parts.append(ev["text"])
                     yield _sse("token", {"text": ev["text"]})
+                elif ev["type"] == "thinking":
+                    yield _sse("thinking", {"text": ev["text"]})
                 elif ev["type"] == "done" and ev.get("meta", {}).get("thinking_fallback"):
                     yield _sse("status", {"message": "Thinking control fallback used for model compatibility."})
         except Exception as e:
@@ -1498,13 +1624,15 @@ class RAGService:
         if not answer:
             yield _sse("status", {"message": "The first pass produced no answer; retrying..."})
             try:
-                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=1024, enable_thinking=False):
+                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=answer_limit, enable_thinking=False):
                     if cancel_check():
                         was_cancelled = True
                         break
                     if ev["type"] == "token":
                         answer_parts.append(ev["text"])
                         yield _sse("token", {"text": ev["text"]})
+                    elif ev["type"] == "thinking":
+                        yield _sse("thinking", {"text": ev["text"]})
             except Exception as e:
                 retry_error = e
                 yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
@@ -1533,12 +1661,14 @@ class RAGService:
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
 
-    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
+    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[str]:
+        deep = str(effort or "").strip().lower() == "deep"
+        effective_level = "full" if deep or thinking_level not in {"brief", "full"} else thinking_level
         yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
         if subqueries:
             yield _sse("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
-        result = await self.agent.run(query=retrieval_query, filters=filters, preset=preset, seed_subqueries=subqueries)
+        result = await self.agent.run(query=retrieval_query, filters=filters, preset=preset, seed_subqueries=subqueries, deep=deep)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
@@ -1560,6 +1690,7 @@ class RAGService:
             threshold=rerank_threshold,
             limit=12,
             reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
+            thinking_level=effective_level,
         ))
         if refused:
             answer = self._refusal_answer()
@@ -1612,7 +1743,7 @@ class RAGService:
         answer_parts: list[str] = []
         was_cancelled = False
         try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=3600, enable_thinking=enable_thinking):
+            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=3600, enable_thinking=True):
                 if cancel_check():
                     was_cancelled = True
                     break
@@ -1635,7 +1766,7 @@ class RAGService:
         if not answer:
             yield _sse("status", {"message": "The first synthesis pass produced no answer; retrying without thinking..."})
             try:
-                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=preset.temperature, max_tokens=1400, enable_thinking=False):
+                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=1400, enable_thinking=False):
                     if cancel_check():
                         was_cancelled = True
                         break
@@ -2047,7 +2178,8 @@ class RAGService:
             "session_id": ctx.session_id,
         })
 
-    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = True) -> AsyncIterator[str]:
+    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, effort: str = "standard") -> AsyncIterator[str]:
+        deep = str(effort or "").strip().lower() == "deep"
         yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
         scope = await self._resolve_tabular_scope(message, preset, filters)
         schema_cards = scope.get("cards") or []
@@ -2057,7 +2189,7 @@ class RAGService:
             fallback_filters["dataset_root"] = dataset_root
         if not schema_cards:
             yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                 yield ev
             return
         selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
@@ -2107,7 +2239,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                     yield ev
                 return
             sql_text = _extract_sql_from_text(resp.content)
@@ -2142,7 +2274,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                     yield ev
                 return
             repaired_sql_text = _extract_sql_from_text(resp2.content)
@@ -2164,7 +2296,7 @@ class RAGService:
                     yield ev
                 return
             yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                 yield ev
             return
         sql = validation.normalized_sql
@@ -2235,7 +2367,7 @@ class RAGService:
                         yield ev
                     return
                 yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                     yield ev
                 return
             fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
@@ -2269,7 +2401,7 @@ class RAGService:
                     yield ev
                 return
             yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                 yield ev
             return
         post_problem = classify_result_problem(result, message)
@@ -2292,7 +2424,7 @@ class RAGService:
                 strong_matches = []
             if not strong_matches:
                 yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                     yield ev
                 return
         if rows and len(rows) == 1 and columns and all(str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns):
@@ -2301,7 +2433,7 @@ class RAGService:
                     yield ev
                 return
             yield _sse("status", {"message": "No matching table row found; searching local documents instead..."})
-            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, enable_thinking=enable_thinking):
+            async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                 yield ev
             return
         row_count = int(result.get("row_count") or len(rows))

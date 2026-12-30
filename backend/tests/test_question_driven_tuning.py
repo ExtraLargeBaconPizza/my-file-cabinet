@@ -34,9 +34,9 @@ def test_answer_stream_resolves_preset_from_route_domain_hint():
     async def fake_route(query, *, use_llm=True):
         return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=True, filters={}, reason="test", domain_hint="healthcare")
 
-    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         captured["preset"] = preset
-        captured["enable_thinking"] = enable_thinking
+        captured["thinking_level"] = thinking_level
         yield "event: done\ndata: {\"ok\": true}\n\n"
 
     svc.router.route = fake_route
@@ -47,7 +47,7 @@ def test_answer_stream_resolves_preset_from_route_domain_hint():
 
     events = _parse_sse(asyncio.run(collect()))
     assert captured["preset"].key == "healthcare"
-    assert captured["enable_thinking"] is True
+    assert captured["thinking_level"] == "brief"
     route_events = [data for name, data in events if name == "route"]
     assert route_events and route_events[0]["domain_hint"] == "healthcare"
 
@@ -79,8 +79,8 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
     svc = RAGService(llm=type("_DisabledLLM", (), {"enabled": False})())
     captured: dict = {}
 
-    async def fake_direct(message, preset, filters, *, session_id, cancel_check, enable_thinking=False):
-        captured["enable_thinking"] = enable_thinking
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
+        captured["thinking_level"] = thinking_level
         yield "event: done\ndata: {\"ok\": true}\n\n"
 
     card = {
@@ -109,9 +109,8 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
                 {},
                 session_id=None,
                 cancel_check=lambda: False,
-                enable_thinking=True,
             )
         ]
 
     asyncio.run(collect())
-    assert captured["enable_thinking"] is True
+    assert captured["thinking_level"] == "brief"

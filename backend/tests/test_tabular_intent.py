@@ -198,9 +198,9 @@ def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_pa
     async def fake_route(query, *, use_llm=True):
         return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters={}, reason="test", domain_hint="general_business")
 
-    async def fake_tabular(message, preset, filters, *, session_id, cancel_check, enable_thinking=True):
+    async def fake_tabular(message, preset, filters, *, session_id, cancel_check, effort="standard"):
         captured["called"] = True
-        captured["enable_thinking"] = enable_thinking
+        captured["effort"] = effort
         yield 'event: done\ndata: {"ok": true}\n\n'
 
     svc.router.route = fake_route
@@ -212,10 +212,11 @@ def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_pa
     events = _parse_sse(asyncio.run(collect()))
     route = next(data for name, data in events if name == "route")
     assert route["intent"] == "TABULAR_ANALYTICS"
-    assert route["thinking_enabled"] is True
+    assert route["thinking_enabled"] is False
+    assert route["thinking_level"] == "off"
     assert "indexed table metadata" in route["reason"]
     assert captured.get("called") is True
-    assert captured.get("enable_thinking") is True
+    assert captured.get("effort") == "standard"
 
 
 def test_record_matching_ignores_quoted_contract_identifiers_and_classification(tmp_path: Path):

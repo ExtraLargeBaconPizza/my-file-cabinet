@@ -485,7 +485,7 @@ class _FakeRetriever:
         self.chunks = chunks
         self.calls = []
 
-    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35):
+    def retrieve(self, query, *, filters=None, preset=None, top_k=8, candidate_k=35, neighbor_limit=2):
         self.calls.append(query)
         return {"chunks": list(self.chunks), "refused": False, "best_rerank_score": 0.9, "threshold": 0.1}
 
@@ -727,6 +727,7 @@ def test_refusal_detection_handles_adverbs():
     assert is_refusal_answer("The document does not specifically mention that term.")
     assert is_refusal_answer("No such clause found.")
     assert is_refusal_answer("France is not described as a region of another entity in the provided evidence.")
+    assert is_refusal_answer("France is a country, and the evidence provided does not describe France as a region of another entity.")
     assert is_refusal_answer("France is not a region of another entity, and no passage states that it is.")
     assert is_refusal_answer("The documents discuss several topics, but none address the requested detail.")
     assert is_refusal_answer("Yes, the contract includes an automatic renewal clause.") is False

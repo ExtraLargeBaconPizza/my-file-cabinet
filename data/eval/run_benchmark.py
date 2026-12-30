@@ -82,7 +82,7 @@ REFUSAL_PATTERNS = [
     r"\bcouldn'?t find\b",
     r"\bnot mentioned\b",
     r"\bno such clause\b",
-    r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include)\b",
+    r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include|describe|identify|indicate|confirm|refer to)\b",
     r"\bunable to (?:answer|determine|find)\b",
     r"\bno information\b",
     r"\bno evidence\b",

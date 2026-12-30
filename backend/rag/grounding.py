@@ -39,7 +39,7 @@ _WEAK_REFUSAL_PATTERNS = [
     for p in (
         r"\bnot mentioned\b",
         r"\bno such clause\b",
-        r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include)\b",
+        r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include|describe|identify|indicate|confirm|refer to)\b",
         r"\bnot (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:addressed|discussed|stated|specified|mentioned|described)\b",
         r"\bevidence (?:does not|doesn'?t) (?:establish|support|mention|state|provide)\b",
         r"\bdoes not provide information\b",
