@@ -696,7 +696,7 @@ async def judge_answer(
     return None, f"unparsed judge response: {content[:200]}"
 
 
-async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm, eval_root: Path) -> dict[str, Any]:
+async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm, eval_root: Path, *, effort: str = "standard") -> dict[str, Any]:
     answer = ""
     thinking = ""
     citations: list[dict[str, Any]] = []
@@ -720,7 +720,7 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     route_at: float | None = None
     done_at: float | None = None
     try:
-        async for chunk in service.answer_stream(message=case["question"], session_id=None, filters=None):
+        async for chunk in service.answer_stream(message=case["question"], session_id=None, filters=None, effort=effort):
             if not chunk.startswith("event: "):
                 continue
             head, _, payload = chunk.partition("\ndata: ")
@@ -845,6 +845,7 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     return {
         "id": case.get("id"),
         "domain": case.get("domain"),
+        "effort": effort,
         "source_dataset": case.get("source_dataset"),
         "question": case.get("question"),
         "expected_answer": case.get("expected_answer"),
@@ -1054,11 +1055,40 @@ def aggregate(records: list[dict[str, Any]], *, resources: dict[str, Any] | None
         by_domain[domain] = _group_summary([r for r in records if str(r.get("domain")) == domain])
     for dataset in sorted({str(r.get("source_dataset")) for r in records if r.get("source_dataset")}):
         by_dataset[dataset] = _group_summary([r for r in records if str(r.get("source_dataset")) == dataset])
+    deep_block = None
+    retried = [r for r in records if isinstance(r.get("deep_retry"), dict)]
+    if retried:
+        fixed = [r for r in retried if r["deep_retry"].get("effective_correct")]
+        still = [r for r in retried if not r["deep_retry"].get("effective_correct")]
+        deep_times = [float(r["deep_retry"].get("total_response_time_seconds") or 0.0) for r in retried]
+        std_times = [float(r.get("total_response_time_seconds") or 0.0) for r in retried]
+        fixed_by_domain: dict[str, int] = {}
+        failed_by_domain: dict[str, int] = {}
+        for r in retried:
+            domain = str(r.get("domain"))
+            failed_by_domain[domain] = failed_by_domain.get(domain, 0) + 1
+            if r["deep_retry"].get("effective_correct"):
+                fixed_by_domain[domain] = fixed_by_domain.get(domain, 0) + 1
+        original_correct = sum(1 for r in records if r.get("effective_correct"))
+        deep_block = {
+            "failed_cases": len(retried),
+            "fixed_by_deep_retry": len(fixed),
+            "still_failing": len(still),
+            "fix_rate_pct": pct(len(fixed), len(retried)),
+            "gold_accuracy_after_deep_retry_pct": pct(original_correct + len(fixed), len(records)),
+            "original_total_time_mean_seconds": round(sum(std_times) / len(std_times), 2),
+            "deep_total_time_mean_seconds": round(sum(deep_times) / len(deep_times), 2),
+            "failed_by_domain": failed_by_domain,
+            "fixed_by_domain": fixed_by_domain,
+            "fixed_case_ids": [r.get("id") for r in fixed],
+            "still_failing_case_ids": [r.get("id") for r in still],
+        }
     return {
         "overall": overall,
         "by_domain": by_domain,
         "by_source_dataset": by_dataset,
         "resources": resources or {},
+        "deep_retry": deep_block,
     }
 
 
@@ -1140,6 +1170,33 @@ def write_markdown_report(
     lines.append(f"| Throughput est. mean (tokens/s) | {_fmt(overall.get('tokens_per_second_est_mean'))} |")
     lines.append(f"| Error Rate (%) | {_fmt(overall.get('error_rate_pct'))} |")
     lines.append("")
+    deep = summary.get("deep_retry")
+    if deep:
+        lines.append("## Deep Retry (effort=deep on initially failed cases)")
+        lines.append("")
+        lines.append(f"- Failed cases retried: {deep.get('failed_cases')}")
+        lines.append(f"- Fixed by deep retry: {deep.get('fixed_by_deep_retry')} ({_fmt(deep.get('fix_rate_pct'))}%)")
+        lines.append(f"- Still failing after deep retry: {deep.get('still_failing')}")
+        lines.append(f"- Gold accuracy after deep retry: {_fmt(deep.get('gold_accuracy_after_deep_retry_pct'))}%")
+        lines.append(
+            f"- Retried cases total time mean: standard {_fmt(deep.get('original_total_time_mean_seconds'))} s vs deep "
+            f"{_fmt(deep.get('deep_total_time_mean_seconds'))} s"
+        )
+        lines.append("")
+        lines.append("| Case | Domain | Standard | Deep | Deep Time s | Deep Answer / Reason |")
+        lines.append("| :--- | :--- | :--- | :--- | ---: | :--- |")
+        for r in records:
+            d = r.get("deep_retry")
+            if not isinstance(d, dict):
+                continue
+            outcome = "PASS" if d.get("effective_correct") else "FAIL"
+            snippet = str(d.get("answer") or "") if d.get("effective_correct") else str(d.get("reason") or "")
+            snippet = snippet.replace("|", "\\|").replace("\n", " ")[:140]
+            lines.append(
+                f"| `{r.get('id')}` | {r.get('domain')} | {'PASS' if r.get('effective_correct') else 'FAIL'} | "
+                f"{outcome} | {_fmt(d.get('total_response_time_seconds'), 1)} | {snippet} |"
+            )
+        lines.append("")
     lines.append("## Per-Domain Metrics")
     lines.append("")
     lines.append("| Domain | Cases | Gold Acc % | Answer Acc % | Halluc % | Intent Acc % | Top-1 Source Hit % | TTFT mean s | Total mean s |")
@@ -1356,6 +1413,7 @@ async def main_async(args: argparse.Namespace) -> int:
         "verification_mode": service.verifier.mode,
         "isolated_state": bool(args.isolate_state),
         "rebuilt_stores": bool(args.isolate_state and args.rebuild_stores),
+        "deep_retry_failed": bool(args.deep_retry_failed),
     }
     print(f"Running {len(all_cases)} cases from {eval_root} -> {cases_path}", flush=True)
     try:
@@ -1375,6 +1433,43 @@ async def main_async(args: argparse.Namespace) -> int:
                         f"ttft={rec['ttft_seconds']}",
                         flush=True,
                     )
+        if args.deep_retry_failed:
+            failed = [r for r in records if not r.get("effective_correct")]
+            print(f"Deep-retrying {len(failed)} failed cases with effort=deep...", flush=True)
+            cases_by_id = {str(case.get("id")): case for case in all_cases}
+            for idx, rec in enumerate(failed, start=1):
+                case = cases_by_id.get(str(rec.get("id")))
+                if case is None:
+                    continue
+                deep_rec = await run_case(service, case, args, llm, eval_root, effort="deep")
+                rec["deep_retry"] = {
+                    "effort": "deep",
+                    "effective_correct": deep_rec["effective_correct"],
+                    "gold_correct": deep_rec["gold_correct"],
+                    "hallucination": deep_rec["effective_hallucination"],
+                    "refused": deep_rec["refused"],
+                    "answer": deep_rec["answer"],
+                    "reason": deep_rec["reason"],
+                    "route": deep_rec["route"],
+                    "retrieval": deep_rec.get("retrieval"),
+                    "confidence": deep_rec.get("confidence"),
+                    "verification": deep_rec.get("verification"),
+                    "statuses": deep_rec["statuses"],
+                    "citations": deep_rec["citations"],
+                    "ttft_seconds": deep_rec["ttft_seconds"],
+                    "total_response_time_seconds": deep_rec["total_response_time_seconds"],
+                    "thinking_chars": deep_rec["thinking_chars"],
+                }
+                print(
+                    f"[deep {idx:03d}/{len(failed)}] {'PASS' if deep_rec['effective_correct'] else 'FAIL'} "
+                    f"{rec.get('id')} {deep_rec['total_response_time_seconds']:.1f}s "
+                    f"intent={deep_rec['route'].get('intent')} thinking={deep_rec['route'].get('thinking_level')}",
+                    flush=True,
+                )
+            cases_path.write_text(
+                "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
+                encoding="utf-8",
+            )
     finally:
         duration = round(time.perf_counter() - started_mono, 2)
         metadata["duration_seconds"] = duration
@@ -1429,6 +1524,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-judge", action="store_true",
                         help="Use local LLM judge for failed long-form/summary answers")
     parser.add_argument("--judge-min-expected-chars", type=int, default=180)
+    parser.add_argument("--deep-retry-failed", action="store_true",
+                        help="Re-run initially failed cases with effort=deep and track whether the deeper search fixes them")
     parser.add_argument("--no-resource-monitor", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     return parser

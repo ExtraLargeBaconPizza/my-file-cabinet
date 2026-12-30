@@ -109,18 +109,46 @@ at 72%. A full 200-case run stopped after 95 cases; on those 95 it scored 81.1% 
 lexical and 78.9% MiniLM on the same cases, at TTFT mean 16.4 s against 15.3 s for MiniLM.
 Details and per-case flips are in `ONNX_RERANKER_PLAN.md`.
 
+### Phase 20 full benchmark results
+
+Full 200-case run with `--rebuild-stores --deep-retry-failed` (run `full_eval_p20_deep`), compared
+with the full runs at the same settings:
+
+| Metric | Lexical (Phase 17) | MiniLM (Phase 18) | Phase 20 standard | Phase 20 + deep retry |
+|---|---|---|---|---|
+| Gold-Answer Accuracy | 67.00% | 69.00% | 74.00% | 75.50% |
+| Accuracy (answerable cases) | 69.10% | 70.22% | 74.16% | — |
+| Hallucination Rate | 20.50% | 19.00% | 18.00% | — |
+| Intent Routing Accuracy | 87.50% | 87.50% | 87.50% | — |
+| TTFT mean | 16.3 s | 19.1 s | 18.8 s | — |
+| Run time | 3874 s | 4320 s | 4405 s (+1509 s for 52 deep retries) | 5917 s |
+
+Per-domain Gold-Answer Accuracy: legal_compliance 76 → 80 → 96, multihop_reasoning 84 → 92 → 96,
+healthcare 80 → 76 → 88, explicit_abstention 72 → 68 → 76, real_estate_trades 80 → 84 → 84,
+general_business 40 → 40 → 44, accounting_finance 24 → 32 → 32, clinic_info 80 → 80 → 76.
+Against MiniLM, 14 cases improved and 4 slipped (`explicit_abstention-018` and `healthcare-013`
+are recovered by the deep retry; `clinic_info-019` and `-020` remain down).
+
+Deep retry (`effort=deep`, mean 29.0 s vs 24.8 s on the same cases): 52 of 200 cases failed at
+standard effort and were re-run; 3 were fixed (`explicit_abstention-014`, `explicit_abstention-018`,
+`healthcare-013`, so 3 of 25 non-tabular failures). 27 of the 52 failures were tabular (`effort=deep`
+does not change the SQL path), 14 were long-form QMSum summaries graded by the deterministic rubric
+without `--llm-judge`, and the rest are the remaining near-miss abstentions and single-case misses
+(`real_estate_trades-023`, `healthcare-017`, `accounting_finance-003`, `legal_compliance-016`).
+
 ### Next steps
 
-1. **Finish the full benchmark run.** The 200-case run under Phase 19 stopped after 95 cases; the
-   remaining 105 (accounting, legal, general business, clinic info) have not been measured, and
-   the Phase 20 thinking/effort changes have only been measured on `explicit_abstention`.
-2. **Tighten the answer policy for near-miss evidence** (Finding 6). Dynamic thinking now runs on
-   direct lookups and raised `explicit_abstention` from 72% to 76% (19/25; MiniLM 68%, lexical
-   72%). The six remaining failures are cases where the thinking trace notices the mismatch
-   ("the text says 10th and 11th centuries", "the documents do not explicitly mention the term
-   'Roman language'") and the model still answers the nearby fact. A stronger pre-answer rule
-   (quote the supporting sentence and verify the asked entity, period, attribute and direction
-   match) is the next lever.
+1. **Target the non-retrieval failures.** Deep retry (wider retrieval, query expansion, full
+   thinking) only fixed 3 of 52 failures, so most remaining error is not retrieval-limited:
+   27 tabular failures (SQL path, untouched by deep effort), 14 long-form QMSum summaries that the
+   deterministic rubric rejects without `--llm-judge`, and near-miss abstention cases where the
+   model answers a related fact. Improving those means better SQL generation/diagnostics and a
+   stronger fact-constraint answer rule, not more search.
+2. **Tighten the answer policy for near-miss evidence** (Finding 6). Dynamic thinking plus deep
+   retry fixed `explicit_abstention-014` and `-018`; `explicit_abstention` is 76% (19/25). The
+   remaining four near-miss cases still answer a nearby fact even when the thinking trace notes the
+   mismatch. A pre-answer rule that requires the supporting sentence to satisfy the asked entity,
+   period, attribute and relation is the next lever.
 3. **Account for auxiliary GPU models in the LLM context budget.** On a 16 GB card with a 14B
    model at 32k context, the resident GPU reranker adds about 0.4 GB and the benchmark showed the
    chat model running slower (TTFT 16.4 s vs 15.3 s for MiniLM on the same cases). Reserving the
@@ -153,11 +181,12 @@ Phase 20 added question-scaled thinking (brief on short factual lookups, full fo
 questions, bumped to full after weak or scattered retrieval) and a user-triggered deeper-search
 retry (`effort=deep`: larger retrieval pool, LLM query expansion, full thinking, deterministic
 temperature). With thinking forwarded on direct lookups, `explicit_abstention` moved from 72% to
-76%: cases whose refusal wording was "does not describe ..." were fixed by the wording pattern, and
-the thinking traces show the remaining near-miss failures now explicitly note the mismatch
-("the text says 10th and 11th centuries", "the documents do not explicitly mention the term 'Roman
-language'") before answering the nearby fact anyway. The remaining lever is a stronger pre-answer
-rule that requires the supporting sentence to satisfy every constraint in the question.
+76% in the full run (19/25); the deep retry recovered `014` (passive-voice reversal) and `018`
+(the "Roman language" paraphrase). Four near-miss cases remain (`012`, `016`, `017`, `019`): the
+thinking traces explicitly note the mismatch ("the text says 10th and 11th centuries", "the
+documents do not explicitly mention the term 'Roman language'") and the model answers the nearby
+fact anyway. The remaining lever is a stronger pre-answer rule that requires the supporting
+sentence to satisfy every constraint in the question.
 
 ## Measurement method
 
