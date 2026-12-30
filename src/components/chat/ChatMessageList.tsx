@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceLabel, confidenceTooltip, type ChatMessage } from "../../lib/chat";
+import { confidenceLabel, confidenceTooltip, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
 import { CitationText } from "./CitationText";
 import { LoaderIcon, MyFileCabiNetMark, cx } from "../ui";
 
@@ -11,9 +11,10 @@ type Props = {
   devMode: boolean;
   onOpenCitation: (citation: Citation) => void;
   onRetry: (assistantMessageId: string) => void;
+  onDeeperSearch: (assistantMessageId: string) => void;
 };
 
-export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation, onRetry }: Props) {
+export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation, onRetry, onDeeperSearch }: Props) {
   const lastMessageId = messages.length ? messages[messages.length - 1]?.id : undefined;
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -38,7 +39,11 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                     <div className="mb-1.5 font-mono text-[10px] text-muted" title={message.route.reason || undefined}>
                       hint: {message.route.domain_hint}
                       {message.route.intent ? ` · intent: ${message.route.intent}` : ""}
-                      {message.route.thinking_enabled ? " · thinking" : ""}
+                      {message.route.thinking_level
+                        ? ` · thinking: ${message.route.thinking_level}`
+                        : message.route.thinking_enabled
+                          ? " · thinking"
+                          : ""}
                     </div>
                   ) : null}
                   {message.failed ? (
@@ -66,6 +71,17 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                       >
                         {confidenceLabel(message.confidence)}
                       </div>
+                      {!busy && !message.streaming && needsDeeperSearch(message.confidence) ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onDeeperSearch(message.id)}
+                          title="Search more broadly and think longer for a better-grounded answer"
+                          className="shrink-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Search deeper
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

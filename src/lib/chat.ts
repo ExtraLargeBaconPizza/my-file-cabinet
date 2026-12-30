@@ -4,6 +4,7 @@ export type RouteMeta = {
   intent?: string;
   domain_hint?: string;
   thinking_enabled?: boolean;
+  thinking_level?: string;
   reason?: string;
 };
 
@@ -31,6 +32,7 @@ export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  question?: string;
   citations?: Citation[];
   thinking?: string;
   streaming?: boolean;
@@ -39,6 +41,13 @@ export type ChatMessage = {
   failed?: boolean;
   error?: string;
 };
+
+const DEEPER_SEARCH_VERDICTS = new Set(["fail", "escalated", "llm_unsupported", "llm_uncertain"]);
+
+export function needsDeeperSearch(confidence?: ConfidenceInfo): boolean {
+  const verdict = String(confidence?.signals?.verification || "").toLowerCase();
+  return DEEPER_SEARCH_VERDICTS.has(verdict);
+}
 
 export function confidenceLabel(confidence: ConfidenceInfo): string {
   if (confidence.abstained) return "Insufficient evidence";

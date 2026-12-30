@@ -312,7 +312,7 @@ export function streamSse<T>(path: string, onEvent: (data: T) => void, onError?:
 
 export type ChatEvent = { type: string; data: any };
 
-export async function* streamChat(body: { message: string; session_id?: number | null; filters?: Record<string, any>; request_id?: string }, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
+export async function* streamChat(body: { message: string; session_id?: number | null; filters?: Record<string, any>; request_id?: string; effort?: "standard" | "deep" }, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
   const request = () => fetch(`${BASE}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   let res: Response;
   try {

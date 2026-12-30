@@ -137,6 +137,7 @@ function AppInner() {
                     devMode={devMode}
                     onOpenCitation={chat.setActiveCitation}
                     onRetry={chat.onRetry}
+                    onDeeperSearch={chat.onDeeperSearch}
                   />
 
                   <div className="bg-surface px-6 pb-6 pt-2">

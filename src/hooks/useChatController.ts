@@ -47,17 +47,18 @@ export function useChatController(backendOk: boolean) {
     chatAbortRef.current?.abort();
   };
 
-  const runChat = async (text: string, options?: { appendUser?: boolean }) => {
+  const runChat = async (text: string, options?: { appendUser?: boolean; effort?: "standard" | "deep" }) => {
     const cleanText = text.trim();
     if (!cleanText || busy) return;
     const appendUser = options?.appendUser !== false;
+    const effort = options?.effort || "standard";
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: cleanText };
     const assistantId = crypto.randomUUID();
     retryPromptsRef.current[assistantId] = cleanText;
     setMessages((current) => [
       ...current,
       ...(appendUser ? [userMsg] : []),
-      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true },
+      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true, question: cleanText },
     ]);
     const controller = new AbortController();
     chatAbortRef.current = controller;
@@ -74,7 +75,7 @@ export function useChatController(backendOk: boolean) {
     let failed = false;
     let failureError = "";
     try {
-      for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId }, controller.signal)) {
+      for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId, effort }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
           cancelled = true;
           break;
@@ -84,6 +85,7 @@ export function useChatController(backendOk: boolean) {
             intent: event.data.intent,
             domain_hint: event.data.domain_hint,
             thinking_enabled: event.data.thinking_enabled,
+            thinking_level: event.data.thinking_level,
             reason: event.data.reason,
           };
           setStatusLine(event.data.intent === "TABULAR_ANALYTICS" ? "Checking spreadsheets..." : event.data.intent === "MULTIHOP_REASONING" ? "Cross-referencing documents..." : "Searching your files...");
@@ -151,6 +153,14 @@ export function useChatController(backendOk: boolean) {
     await runChat(prompt, { appendUser: false });
   };
 
+  const onDeeperSearch = async (assistantId: string) => {
+    if (busy) return;
+    const target = messages.find((message) => message.id === assistantId);
+    const prompt = target?.question || retryPromptsRef.current[assistantId];
+    if (!prompt) return;
+    await runChat(prompt, { effort: "deep" });
+  };
+
   const onSend = async () => {
     const text = input.trim();
     if (!text || busy) return;
@@ -194,14 +204,19 @@ export function useChatController(backendOk: boolean) {
       retryPromptsRef.current = {};
       setSessionId(detail.session.id);
       setChatTitle(detail.session.title || "");
-      setMessages((detail.messages || []).map((message, index) => ({
-        id: `history-${message.id ?? index}`,
-        role: message.role === "assistant" ? "assistant" : "user",
-        text: message.content || "",
-        citations: message.citations || [],
-        confidence: message.metadata?.confidence,
-        route: message.metadata?.route,
-      })));
+      let lastQuestion = "";
+      setMessages((detail.messages || []).map((message, index) => {
+        if (message.role === "user") lastQuestion = message.content || "";
+        return {
+          id: `history-${message.id ?? index}`,
+          role: message.role === "assistant" ? "assistant" : "user",
+          text: message.content || "",
+          citations: message.citations || [],
+          confidence: message.metadata?.confidence,
+          route: message.metadata?.route,
+          question: message.role === "assistant" ? lastQuestion : undefined,
+        };
+      }));
     } catch {
       /* keep current chat if history could not be loaded */
     }
@@ -245,6 +260,7 @@ export function useChatController(backendOk: boolean) {
     stopChat,
     onSend,
     onRetry,
+    onDeeperSearch,
     handleTestCaseSelect,
     startNewChat,
     openChat,
