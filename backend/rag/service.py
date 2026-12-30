@@ -90,7 +90,9 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     """
                     SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
                            table_name, dataset_id, dataset_root, folder_id,
-                           content_hash, columns_json, profiles_json
+                           content_hash, columns_json, profiles_json,
+                           source_kind, extraction_method, page_number, page_end,
+                           table_index, bbox_json, context_text
                     FROM tabular_files
                     ORDER BY file_path, sheet_name
                     LIMIT ?
@@ -118,7 +120,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                         """,
                         (max(1, int(limit)),),
                     ).fetchall()
-                rows = [tuple(r) + (None, None, None, None, None, None, None) for r in legacy_rows]
+                rows = [tuple(r) + (None,) * 14 for r in legacy_rows]
             all_relationships: list[dict[str, Any]] = []
             try:
                 rel_rows = conn.execute(
@@ -141,12 +143,21 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                 all_relationships = []
             for (file_id, file_path, sheet_name, row_count, headers_json,
                  stored_table_name, stored_dataset_id, stored_dataset_root, folder_id,
-                 content_hash, columns_json, profiles_json) in rows:
+                 content_hash, columns_json, profiles_json,
+                 stored_source_kind, stored_extraction_method, stored_page_number,
+                 stored_page_end, stored_table_index, stored_bbox_json, stored_context_text) in rows:
                 if file_id is None:
                     continue
                 table_name = str(stored_table_name or legacy_table_name(file_id, sheet_name))
                 dataset_root = str(stored_dataset_root or dataset_root_for_file(str(file_path or "")))
                 dataset_id = str(stored_dataset_id or dataset_id_for_root(dataset_root))
+                source_kind = str(stored_source_kind or "native")
+                extraction_method = str(stored_extraction_method or source_kind)
+                page_number = int(stored_page_number or 0)
+                page_end = int(stored_page_end or page_number)
+                table_index = int(stored_table_index or 0)
+                bbox_json = str(stored_bbox_json or "[]")
+                context_text = str(stored_context_text or "")
                 try:
                     header_map = json.loads(headers_json or "{}") or {}
                 except Exception:
@@ -218,6 +229,10 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     f"Dataset: {dataset_label} ({dataset_root})\n"
                     f"DuckDB table: {table_name}\nTable: {sheet_name}\nRows: {int(row_count or 0)}"
                 )
+                if page_number:
+                    text += f"\nPage: {page_number}" + (f"-{page_end}" if page_end and page_end != page_number else "")
+                if context_text:
+                    text += f"\nContext: {context_text[:500]}"
                 if display_cols:
                     text += "\nColumns:\n- " + "\n- ".join(display_cols)
                 if sample_lines:
@@ -240,6 +255,13 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     "profiles": profiles,
                     "relationships": table_relationships,
                     "sample_rows": sample_lines,
+                    "source_kind": source_kind,
+                    "extraction_method": extraction_method,
+                    "page_number": page_number,
+                    "page_end": page_end,
+                    "table_index": table_index,
+                    "bbox_json": bbox_json,
+                    "context_text": context_text,
                 })
     except Exception:
         pass
@@ -629,10 +651,18 @@ def match_indexed_tabular_tables(
             col_overlap = details["col_overlap"]
             phrase_hits = details["phrase_hits"]
             explicit_ref = _references_table_identity(query, card)
-            legacy_accepted = bool(
-                explicit_ref
-                or (has_cue and (meta_overlap or col_overlap or phrase_hits))
-            )
+            evidence_hits = len(meta_overlap) + len(col_overlap) + len(phrase_hits)
+            if _is_extracted_card(card):
+                legacy_accepted = bool(
+                    explicit_ref
+                    or (has_cue and phrase_hits)
+                    or (has_cue and evidence_hits >= 3)
+                )
+            else:
+                legacy_accepted = bool(
+                    explicit_ref
+                    or (has_cue and (evidence_hits >= 2 or phrase_hits))
+                )
         if legacy_accepted or record_accepted:
             match_score = max(
                 int(details["score"]) if details else 0,
@@ -726,6 +756,10 @@ def _apply_card_scope(
     return out
 
 
+def _is_extracted_card(card: dict[str, Any]) -> bool:
+    return str(card.get("source_kind") or "native") == "document_extracted"
+
+
 def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
     query_tokens = _query_tokens(query)
     identity = " ".join(
@@ -734,6 +768,7 @@ def _tabular_card_score(query: str, card: dict[str, Any]) -> int:
             str(card.get("sheet_name") or ""),
             str(card.get("table_name") or ""),
             str(card.get("dataset_label") or ""),
+            str(card.get("context_text") or ""),
         ]
     )
     id_tokens = _query_tokens(identity)
@@ -1413,12 +1448,12 @@ class RAGService:
                 "file_path": str(c.get("file_path") or ""),
                 "folder_tag": "",
                 "file_type": Path(str(c.get("file_path") or "")).suffix.lower().lstrip("."),
-                "page_number": 0,
+                "page_number": int(c.get("page_number") or 0),
                 "section_header": str(c.get("section_header") or "Table Schema"),
                 "effective_date": "",
                 "entities_json": "[]",
                 "text": str(c.get("text") or ""),
-                "bbox_json": "[]",
+                "bbox_json": str(c.get("bbox_json") or "[]"),
                 "score": 1.0,
                 "vector_score": 0.0,
                 "bm25_score": 0.0,
@@ -2059,10 +2094,10 @@ class RAGService:
 
         has_cue = _has_tabular_cue(message)
         candidate_ids = [ds for ds, score in schema_scores.items() if score > 0]
-        if not candidate_ids and has_cue and len(groups) == 1:
-            candidate_ids = list(groups.keys())
-        if not candidate_ids and has_cue and _has_tabular_cue(message):
-            candidate_ids = list(groups.keys())
+        if has_cue:
+            for ds in groups:
+                if ds not in candidate_ids:
+                    candidate_ids.append(ds)
 
         if not candidate_ids:
             return {"cards": [], "dataset_root": None, "reason": "no_match"}
@@ -2077,17 +2112,31 @@ class RAGService:
             message, preset, filters, candidate_roots
         ) if len(candidate_ids) > 1 else {}
 
+        native_bonus = {
+            ds: (0.5 if any(not _is_extracted_card(c) for c in groups[ds]) else 0.0)
+            for ds in candidate_ids
+        }
+
         def rank_value(ds: str) -> float:
             return (
                 float(schema_scores.get(ds, 0.0))
                 + float(mention_scores.get(ds, 0.0)) * 5.0
                 + min(8.0, float(evidence_scores.get(ds, 0.0))) * 1.0
+                + native_bonus.get(ds, 0.0)
             )
 
         ranked = sorted(candidate_ids, key=lambda ds: (-rank_value(ds), ds))
         chosen: str | None = None
+        chosen_via_rank = False
         if len(ranked) == 1:
-            chosen = ranked[0]
+            only = ranked[0]
+            if (
+                schema_scores.get(only, 0.0) > 0.0
+                or mention_scores.get(only, 0.0) > 0.0
+                or evidence_scores.get(only, 0.0) > 0.0
+                or has_cue
+            ):
+                chosen = only
         else:
             top_mention = max(mention_scores.values()) if mention_scores else 0.0
             mention_leaders = [ds for ds in ranked if mention_scores.get(ds, 0.0) == top_mention]
@@ -2100,7 +2149,7 @@ class RAGService:
                 second_val = second_evidence[1] if len(second_evidence) > 1 else 0.0
                 if (
                     len(evidence_leaders) == 1
-                    and top_evidence >= 3.0
+                    and top_evidence >= 2.5
                     and (second_val == 0.0 or top_evidence >= second_val * 1.5)
                 ):
                     chosen = evidence_leaders[0]
@@ -2109,13 +2158,17 @@ class RAGService:
                 second_score = rank_value(ranked[1])
                 if (
                     first_score >= 6.0
-                    and (second_score <= 0.0 or first_score >= second_score * 1.6)
+                    and (
+                        second_score <= 0.0
+                        or first_score >= second_score * 1.6
+                        or second_score >= 6.0
+                    )
                 ):
                     chosen = ranked[0]
-        auto_picked = False
+                    chosen_via_rank = True
         if chosen is None:
-            chosen = ranked[0]
-            auto_picked = True
+            return {"cards": [], "dataset_root": None, "reason": "no_match"}
+        auto_picked = chosen_via_rank
 
         selected = select_tabular_schema_cards(
             message,
@@ -2481,12 +2534,12 @@ class RAGService:
             {
                 "file_id": c["file_id"],
                 "file_path": c["file_path"],
-                "page_number": 0,
+                "page_number": int(c.get("page_number") or 0),
                 "chunk_id": f"schema:{c.get('table_name') or c.get('file_id')}",
                 "section_header": c["section_header"],
                 "snippet": c["text"][:220],
                 "chunk_text": c["text"],
-                "bbox_json": "[]",
+                "bbox_json": str(c.get("bbox_json") or "[]"),
                 "score": 1.0,
             }
             for c in referenced_cards[:3]
