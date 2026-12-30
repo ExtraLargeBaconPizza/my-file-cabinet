@@ -221,3 +221,41 @@ def test_reconciler_reindexes_when_embedding_version_changes(tmp_path):
     assert result.modified == 1
     action = [a for a in result.actions if a.action == "MODIFIED"][0]
     assert action.reason == "embedding_changed"
+
+
+def test_reconciler_reindexes_when_extractor_version_changes(tmp_path):
+    from backend.ingestion.embeddings import current_embedding_version
+    from backend.ingestion.extraction_cache import EXTRACTOR_VERSION
+    from backend.ingestion.reconciler import Reconciler
+    from backend.ingestion.utils import sha256_file
+
+    root = tmp_path / "docs"
+    root.mkdir()
+    f = root / "a.txt"
+    f.write_text("same content", encoding="utf-8")
+    db = _setup_db(tmp_path)
+    stat = f.stat()
+    conn = sqlite_store.get_connection(db)
+    try:
+        sqlite_store.upsert_file_inventory(
+            conn,
+            path=str(f.resolve()),
+            sha256=sha256_file(f),
+            file_type="txt",
+            modified_at="2026-01-01T00:00:00+00:00",
+            ingestion_status="indexed",
+            folder_tag="docs",
+            file_name=f.name,
+            file_size_bytes=int(stat.st_size),
+            mtime_epoch=float(stat.st_mtime),
+            status="synced",
+            folder_id=1,
+            embedding_version=current_embedding_version(),
+            extractor_version=EXTRACTOR_VERSION + "-old",
+        )
+    finally:
+        conn.close()
+    result = Reconciler(sqlite_path=db).reconcile_folder(str(root))
+    assert result.modified == 1
+    action = [a for a in result.actions if a.action == "MODIFIED"][0]
+    assert action.reason == "extractor_changed"

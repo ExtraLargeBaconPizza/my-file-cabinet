@@ -53,6 +53,13 @@ def ensure_duckdb_schema(conn) -> None:
         ("columns_json", "columns_json TEXT"),
         ("profiles_json", "profiles_json TEXT"),
         ("catalog_version", "catalog_version INTEGER DEFAULT 0"),
+        ("source_kind", "source_kind TEXT"),
+        ("extraction_method", "extraction_method TEXT"),
+        ("page_number", "page_number BIGINT"),
+        ("page_end", "page_end BIGINT"),
+        ("table_index", "table_index INTEGER"),
+        ("bbox_json", "bbox_json TEXT"),
+        ("context_text", "context_text TEXT"),
     ]:
         try:
             conn.execute(f"ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS {ddl}")

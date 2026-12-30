@@ -14,6 +14,7 @@ import pandas as pd
 from backend.storage.duckdb_store import ensure_duckdb_schema, open_duckdb
 from backend.storage.tabular_catalog import (
     dataset_id_for_root,
+    dataset_root_for_document,
     dataset_root_for_file,
     decode_table_columns,
     infer_relationships,
@@ -387,13 +388,20 @@ def _store_tabular_in_duckdb(
                     cols = item["cols"]
                     sheet_name = str(table["sheet_name"])
                     original_columns = table.get("original_columns") or {c: c for c in cols}
+                    page_number = int(table.get("page_number") or 0)
+                    page_end = int(table.get("page_end") or page_number)
+                    table_index = int(table.get("table_index") or 0)
+                    bbox_raw = table.get("bbox_json")
+                    bbox_json = bbox_raw if isinstance(bbox_raw, str) else json_dumps(bbox_raw or [])
                     conn.execute(
                         """
                         INSERT INTO tabular_files(
                             file_id, file_path, sheet_name, row_count, column_headers_json,
                             table_name, dataset_id, dataset_root, folder_id, content_hash,
-                            extractor_version, columns_json, profiles_json, catalog_version
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            extractor_version, columns_json, profiles_json, catalog_version,
+                            source_kind, extraction_method, page_number, page_end, table_index,
+                            bbox_json, context_text
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             int(file_id),
@@ -410,6 +418,13 @@ def _store_tabular_in_duckdb(
                             json_dumps(item["columns_meta"]),
                             json_dumps(item["profiles_out"]),
                             1,
+                            str(table.get("source_kind") or "native"),
+                            str(table.get("extraction_method") or "native"),
+                            page_number,
+                            page_end,
+                            table_index,
+                            bbox_json,
+                            str(table.get("context_text") or ""),
                         ),
                     )
                     if rows:
@@ -529,7 +544,8 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
     try:
         existing = get_file_by_path(conn, path_str)
         same_embedding = bool(existing) and str(existing.get("embedding_version") or "") == current_embedding_version
-        if existing and existing.get("sha256") == file_hash and existing.get("ingestion_status") == "indexed" and same_embedding and reason not in ("modified", "rescan"):
+        same_extractor = bool(existing) and str(existing.get("extractor_version") or "") == EXTRACTOR_VERSION
+        if existing and existing.get("sha256") == file_hash and existing.get("ingestion_status") == "indexed" and same_embedding and same_extractor and reason not in ("modified", "rescan"):
             update_file_scan_state(conn, int(existing["file_id"]), mtime_epoch=mtime_epoch, file_size_bytes=file_size_bytes, last_scanned_at=_utc_now(), status="synced")
             return {"status": "unchanged", "file_id": existing["file_id"], "path": path_str}
 
@@ -550,6 +566,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             status="indexing",
             last_scanned_at=_utc_now(),
             folder_id=folder_id,
+            extractor_version=EXTRACTOR_VERSION,
             commit=True,
         )
         resolved_captioner = vlm_captioner if vlm_captioner is not None else get_default_vlm_captioner()
@@ -581,6 +598,9 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             )
         blocks = list(parse_result.blocks)
         tables = list(parse_result.tables)
+        if tables and all(str(t.get("source_kind") or "") == "document_extracted" for t in tables):
+            dataset_root = dataset_root_for_document(path_str)
+            dataset_id = dataset_id_for_root(dataset_root)
         warnings = [parse_result.warning] if parse_result.warning else []
         if (parse_result.metadata or {}).get("extracted_files"):
             if registry is None:
@@ -654,6 +674,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             last_scanned_at=_utc_now(),
             folder_id=folder_id,
             embedding_version=current_embedding_version,
+            extractor_version=EXTRACTOR_VERSION,
             commit=False,
         )
         conn.commit()

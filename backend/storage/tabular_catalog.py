@@ -88,6 +88,10 @@ def dataset_root_for_file(file_path: str | Path) -> str:
     return _display_path(Path(str(file_path)).parent)
 
 
+def dataset_root_for_document(file_path: str | Path) -> str:
+    return _display_path(Path(str(file_path)))
+
+
 def legacy_table_name(file_id: Any, sheet_name: Any) -> str:
     import re
 

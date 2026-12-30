@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.ingestion.embeddings import current_embedding_version
+from backend.ingestion.extraction_cache import EXTRACTOR_VERSION
 from backend.ingestion.filters import iter_allowed_files
 from backend.ingestion.utils import normalize_windows_path, sha256_file, wait_for_file_readable
 from backend.storage.purger import canonical_path, path_is_within
@@ -113,6 +114,7 @@ class Reconciler:
             seen: set[str] = set()
             now = _utc_now()
             current_embedding = current_embedding_version()
+            current_extractor = EXTRACTOR_VERSION
             files: list[Path] = []
 
             def _on_discover(count: int) -> None:
@@ -149,7 +151,8 @@ class Reconciler:
                 nonlocal dirty, completed
                 if existing is not None:
                     same_embedding = str(existing.get("embedding_version") or "") == current_embedding
-                    if previously_indexed and existing.get("sha256") and str(existing.get("sha256")) == digest and same_embedding:
+                    same_extractor = str(existing.get("extractor_version") or "") == current_extractor
+                    if previously_indexed and existing.get("sha256") and str(existing.get("sha256")) == digest and same_embedding and same_extractor:
                         conn.execute(
                             "UPDATE file_inventory SET file_size_bytes=?, mtime_epoch=?, modified_at=?, last_scanned_at=?, file_name=?, file_type=?, folder_id=COALESCE(?, folder_id), status='synced', updated_at=? WHERE file_id=?",
                             (size_bytes, mtime_epoch, time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(mtime_epoch)), now, Path(disk_path).name, Path(disk_path).suffix.lower().lstrip("."), folder_id, now, int(existing["file_id"])),
@@ -161,7 +164,7 @@ class Reconciler:
                         result.unchanged += 1
                     else:
                         if previously_indexed and existing.get("sha256") and str(existing.get("sha256")) == digest:
-                            reason = "embedding_changed"
+                            reason = "embedding_changed" if not same_embedding else "extractor_changed"
                         else:
                             reason = "hash_changed" if existing.get("sha256") else "missing_hash"
                         actions_by_index[index] = ReconcileAction("MODIFIED", disk_path, int(existing["file_id"]), size_bytes, mtime_epoch, digest, reason)
@@ -196,9 +199,11 @@ class Reconciler:
                         ex_status = str(existing.get("ingestion_status") or "")
                         previously_indexed = ex_status in ("indexed", "warning")
                         same_embedding = str(existing.get("embedding_version") or "") == current_embedding
+                        same_extractor = str(existing.get("extractor_version") or "") == current_extractor
                         if (
                             previously_indexed
                             and same_embedding
+                            and same_extractor
                             and ex_size is not None
                             and ex_mtime is not None
                             and int(ex_size) == int(size_bytes)

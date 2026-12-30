@@ -151,6 +151,7 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
             ("last_scanned_at", "last_scanned_at TEXT"),
             ("folder_id", "folder_id INTEGER"),
             ("embedding_version", "embedding_version TEXT"),
+            ("extractor_version", "extractor_version TEXT"),
         ]:
             _ensure_column(conn, "file_inventory", col, ddl)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_file_inventory_folder_id ON file_inventory(folder_id)")
@@ -247,7 +248,8 @@ def upsert_file_inventory(conn: sqlite3.Connection, *, path: str, sha256: str | 
                           ingestion_status: str, error_message: str | None = None, ocr_confidence: float | None = None, folder_tag: str = "",
                           file_name: str | None = None, file_size_bytes: int | None = None, mtime_epoch: float | None = None,
                           chunk_count: int | None = None, status: str | None = None, last_scanned_at: str | None = None,
-                          folder_id: int | None = None, embedding_version: str | None = None, commit: bool = True) -> int:
+                          folder_id: int | None = None, embedding_version: str | None = None,
+                          extractor_version: str | None = None, commit: bool = True) -> int:
     now = _utc_now()
     cur = conn.cursor()
     cur.execute("SELECT * FROM file_inventory WHERE path = ?", (path,))
@@ -261,25 +263,28 @@ def upsert_file_inventory(conn: sqlite3.Connection, *, path: str, sha256: str | 
             SET sha256=?, file_type=?, modified_at=?, ingestion_status=?, error_message=?, ocr_confidence=?, folder_tag=?,
                 file_name=COALESCE(?, file_name), file_size_bytes=COALESCE(?, file_size_bytes), mtime_epoch=COALESCE(?, mtime_epoch),
                 chunk_count=COALESCE(?, chunk_count), status=COALESCE(?, status), last_scanned_at=COALESCE(?, last_scanned_at),
-                folder_id=COALESCE(?, folder_id), embedding_version=COALESCE(?, embedding_version), updated_at=?
+                folder_id=COALESCE(?, folder_id), embedding_version=COALESCE(?, embedding_version),
+                extractor_version=COALESCE(?, extractor_version), updated_at=?
             WHERE file_id=?
             """,
             (sha256, file_type, modified_at, ingestion_status, error_message, ocr_confidence, folder_tag,
-             file_name or Path(path).name, file_size_bytes, mtime_epoch, chunk_count, status, last_scanned_at, folder_id, embedding_version, now, file_id),
+             file_name or Path(path).name, file_size_bytes, mtime_epoch, chunk_count, status, last_scanned_at,
+             folder_id, embedding_version, extractor_version, now, file_id),
         )
     else:
         cur.execute(
             """
             INSERT INTO file_inventory(
                 path, sha256, file_type, modified_at, ingestion_status, error_message, ocr_confidence, folder_tag,
-                file_name, file_size_bytes, mtime_epoch, chunk_count, status, last_scanned_at, folder_id, embedding_version, created_at, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                file_name, file_size_bytes, mtime_epoch, chunk_count, status, last_scanned_at, folder_id, embedding_version,
+                extractor_version, created_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 path, sha256, file_type, modified_at, ingestion_status, error_message, ocr_confidence, folder_tag,
                 file_name or Path(path).name, file_size_bytes, mtime_epoch, int(chunk_count or 0),
                 status or ("synced" if ingestion_status in ("indexed", "warning") else ingestion_status),
-                last_scanned_at, folder_id, embedding_version, now, now,
+                last_scanned_at, folder_id, embedding_version, extractor_version, now, now,
             ),
         )
         file_id = int(cur.lastrowid)
