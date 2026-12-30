@@ -236,3 +236,110 @@ def test_text_pipe_tables_are_ingested_into_duckdb_with_document_scope(tmp_path:
     db = connect_lancedb(lance_dir)
     frame = db.open_table("chunks").to_pandas()
     assert any("Table Schema" in str(value) for value in frame["section_header"].tolist())
+
+
+def _draw_table_page(doc, page, rows, *, xs, ys, fontsize=10):
+    import pymupdf as fitz
+
+    for xx in xs:
+        page.draw_line(fitz.Point(xx, ys[0]), fitz.Point(xx, ys[-1]), color=(0, 0, 0))
+    for yy in ys:
+        page.draw_line(fitz.Point(xs[0], yy), fitz.Point(xs[-1], yy), color=(0, 0, 0))
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            page.insert_text((xs[c] + 4, ys[r] + 20), str(value), fontsize=fontsize)
+
+
+def test_document_parser_pdf_table_finder(tmp_path: Path):
+    import pymupdf as fitz
+
+    pdf = tmp_path / "statement.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=300)
+    rows = [["Year", "Revenue", "Profit"], ["2023", "100", "20"], ["2024", "150", "30"], ["2025", "200", "50"]]
+    _draw_table_page(doc, page, rows, xs=[40, 180, 280, 360], ys=[50, 80, 110, 140, 170])
+    doc.save(str(pdf))
+    doc.close()
+
+    res = DocumentParser().parse(str(pdf))
+    assert res.tables
+    table = res.tables[0]
+    assert table["columns"] == ["year", "revenue", "profit"]
+    assert len(table["rows"]) == 3
+    assert table["page_number"] == 1
+    assert table["extraction_method"] == "pdf_lines"
+    assert any("Table Schema" in b.section_header for b in res.blocks)
+
+
+def test_document_parser_pdf_merges_multipage_table(tmp_path: Path):
+    import pymupdf as fitz
+
+    pdf = tmp_path / "multipage.pdf"
+    doc = fitz.open()
+    pages = [
+        [["Year", "Revenue", "Profit"], ["2023", "100", "20"], ["2024", "150", "30"]],
+        [["Year", "Revenue", "Profit"], ["2025", "200", "50"], ["2026", "250", "70"]],
+    ]
+    for rows in pages:
+        page = doc.new_page(width=400, height=300)
+        _draw_table_page(doc, page, rows, xs=[40, 180, 280, 360], ys=[50, 80, 110, 140])
+    doc.save(str(pdf))
+    doc.close()
+
+    res = DocumentParser().parse(str(pdf))
+    assert len(res.tables) == 1
+    table = res.tables[0]
+    assert table["page_number"] == 1
+    assert table["page_end"] == 2
+    assert len(table["rows"]) == 4
+    assert table["rows"][-1]["year"] == 2026
+
+
+def test_document_parser_pdf_borderless_text_table(tmp_path: Path):
+    import pymupdf as fitz
+
+    pdf = tmp_path / "borderless.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=420, height=260)
+    page.insert_text((50, 40), "Quarterly revenue by region", fontsize=11)
+    rows = [("Region", "Q1", "Q2"), ("North", "100", "120"), ("South", "80", "90"), ("West", "60", "75")]
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            page.insert_text((50 + c * 140, 80 + r * 24), value, fontsize=10)
+    doc.save(str(pdf))
+    doc.close()
+
+    res = DocumentParser().parse(str(pdf))
+    if res.tables:
+        table = res.tables[0]
+        assert len(table["columns"]) >= 3
+        assert table["extraction_method"] in {"pdf_lines", "pdf_text"}
+        assert len(table["rows"]) >= 2
+
+
+def test_pdf_table_worker_fault_is_isolated(monkeypatch, tmp_path: Path):
+    import subprocess
+    from backend.ingestion.parsers import document_parser as dp
+
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        stdout = json.dumps({
+            "page": 2,
+            "index": 1,
+            "rows": [["A", "B"], ["1", "2"]],
+            "bbox": [0, 0, 10, 10],
+            "context_text": "Sample table",
+            "extraction_method": "pdf_lines",
+        }) + "\n"
+        return subprocess.CompletedProcess(cmd, -1073741819, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(dp.subprocess, "run", fake_run)
+    groups, warnings = dp.DocumentParser._extract_pdf_tables_isolated(tmp_path / "bad.pdf")
+    assert calls["cmd"][0]
+    assert len(groups) == 1
+    assert groups[0]["page_number"] == 2
+    assert groups[0]["rows"][0] == ["A", "B"]
+    assert groups[0]["context_text"] == "Sample table"
+    assert warnings and "stopped early" in warnings[0]

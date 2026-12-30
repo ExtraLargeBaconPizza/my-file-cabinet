@@ -5,6 +5,8 @@ import html as html_module
 import json
 import os
 import re
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
@@ -299,11 +301,75 @@ class DocumentParser(BaseParser):
         text = text.replace("{", "").replace("}", "")
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
+    @staticmethod
+    def _extract_pdf_tables_isolated(p: Path) -> tuple[list[dict[str, Any]], list[str]]:
+        worker = Path(__file__).with_name("pdf_tables_worker.py")
+        warnings: list[str] = []
+        groups: list[dict[str, Any]] = []
+        try:
+            timeout = max(1.0, float(os.environ.get("BRIEFCASE_PDF_TABLE_TIMEOUT_S", "90")))
+        except Exception:
+            timeout = 90.0
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        stdout = ""
+        returncode: int | None = None
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(worker), str(p)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                env=env,
+                **({"creationflags": 0x08000000} if sys.platform == "win32" else {}),
+            )
+            stdout = proc.stdout or ""
+            returncode = proc.returncode
+        except subprocess.TimeoutExpired as exc:
+            raw = exc.stdout or ""
+            stdout = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+            warnings.append(f"PDF table extraction timed out for {p.name}; extracted text preserved.")
+        except Exception as exc:
+            return [], [f"PDF table extraction could not run for {p.name}: {exc}"]
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("rows"):
+                page_no = int(obj.get("page") or 0)
+                idx = int(obj.get("index") or 0) or (len(groups) + 1)
+                groups.append({
+                    "rows": obj["rows"],
+                    "page_number": page_no,
+                    "page_end": page_no,
+                    "label": f"p{page_no}_t{idx}",
+                    "context_text": str(obj.get("context_text") or ""),
+                    "bbox_json": json.dumps(obj.get("bbox") or [], default=str),
+                    "extraction_method": str(obj.get("extraction_method") or "pdf_lines"),
+                })
+            elif obj.get("error"):
+                warnings.append(f"PDF table detection failed for {p.name}: {obj['error']}")
+        if returncode not in (0, None):
+            if returncode in (1, 2):
+                warnings.append(f"PDF table extraction unavailable for {p.name}; extracted text preserved.")
+            else:
+                warnings.append(f"PDF table extraction stopped early for {p.name}; extracted text preserved.")
+        return groups, warnings
+
     def _parse_pdf(self, p: Path, *, name_prefix: str) -> ParseResult:
         warnings: list[str] = []
         blocks: list[ParseBlock] = []
         ocr_pages = 0
         low_quality_pages: list[int] = []
+        tables: list[dict[str, Any]] = []
         try:
             try:
                 import pymupdf as fitz  # type: ignore
@@ -313,6 +379,7 @@ class DocumentParser(BaseParser):
             doc = fitz.open(str(p))
         except Exception:
             doc = None
+        used_pymupdf = doc is not None
         if doc is not None:
             try:
                 max_pages = self._max_ocr_pages()
@@ -399,8 +466,21 @@ class DocumentParser(BaseParser):
                     blocks=[ParseBlock(text=f"[No extractable text in {p.name}]", section_header=p.name)],
                     warning=f"Could not read PDF {p.name}: {exc}",
                 )
+        if used_pymupdf:
+            groups, table_warnings = self._extract_pdf_tables_isolated(p)
+            warnings.extend(table_warnings)
+            tables, schema_blocks = tables_from_row_groups(
+                groups,
+                name_prefix=name_prefix,
+                extraction_method="pdf",
+                merge_continuations=True,
+            )
+            blocks.extend(schema_blocks)
         ocr_conf = None
-        combined = "\n".join(block.text for block in blocks).strip()
+        combined = "\n".join(
+            block.text for block in blocks
+            if str((block.metadata or {}).get("kind") or "") != "table_schema"
+        ).strip()
         if combined and not ocr_pages:
             alpha = sum(ch.isalnum() for ch in combined)
             ratio = alpha / max(1, len(combined))
@@ -412,6 +492,7 @@ class DocumentParser(BaseParser):
         warning = "; ".join(dict.fromkeys(w for w in warnings if w)) or None
         return ParseResult(
             blocks=blocks,
+            tables=tables,
             warning=warning,
             ocr_confidence=ocr_conf,
             metadata={"ocr_pages": ocr_pages},
