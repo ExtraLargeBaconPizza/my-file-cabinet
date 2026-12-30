@@ -112,8 +112,15 @@ Details and per-case flips are in `ONNX_RERANKER_PLAN.md`.
 ### Next steps
 
 1. **Finish the full benchmark run.** The 200-case run under Phase 19 stopped after 95 cases; the
-   remaining 105 (accounting, legal, general business, clinic info) have not been measured.
-2. **Improve abstention on near-miss questions** (see Finding 6 below).
+   remaining 105 (accounting, legal, general business, clinic info) have not been measured, and
+   the Phase 20 thinking/effort changes have only been measured on `explicit_abstention`.
+2. **Tighten the answer policy for near-miss evidence** (Finding 6). Dynamic thinking now runs on
+   direct lookups and raised `explicit_abstention` from 72% to 76% (19/25; MiniLM 68%, lexical
+   72%). The six remaining failures are cases where the thinking trace notices the mismatch
+   ("the text says 10th and 11th centuries", "the documents do not explicitly mention the term
+   'Roman language'") and the model still answers the nearby fact. A stronger pre-answer rule
+   (quote the supporting sentence and verify the asked entity, period, attribute and direction
+   match) is the next lever.
 3. **Account for auxiliary GPU models in the LLM context budget.** On a 16 GB card with a 14B
    model at 32k context, the resident GPU reranker adds about 0.4 GB and the benchmark showed the
    chat model running slower (TTFT 16.4 s vs 15.3 s for MiniLM on the same cases). Reserving the
@@ -140,12 +147,17 @@ answer is absent while the same article is retrieved:
 
 Retrieval cannot catch these: topically relevant passages score 0.2–0.9998 under both
 cross-encoders, and the threshold must stay low enough not to refuse real answers. Every failure is
-the model answering a nearby statement about a different period, entity, or attribute. Possible
-levers: a stronger pre-answer check in the answer policy (quote the supporting sentence first and
-refuse if it does not satisfy every constraint: period, entity, attribute, direction of relation),
-enabling thinking mode for short factual lookups, or a question-type check that requires the
-evidence to contain the requested kind of fact. All are LLM-side; none is a reranker or retrieval
-change.
+the model answering a nearby statement about a different period, entity, or attribute.
+
+Phase 20 added question-scaled thinking (brief on short factual lookups, full for difficult
+questions, bumped to full after weak or scattered retrieval) and a user-triggered deeper-search
+retry (`effort=deep`: larger retrieval pool, LLM query expansion, full thinking, deterministic
+temperature). With thinking forwarded on direct lookups, `explicit_abstention` moved from 72% to
+76%: cases whose refusal wording was "does not describe ..." were fixed by the wording pattern, and
+the thinking traces show the remaining near-miss failures now explicitly note the mismatch
+("the text says 10th and 11th centuries", "the documents do not explicitly mention the term 'Roman
+language'") before answering the nearby fact anyway. The remaining lever is a stronger pre-answer
+rule that requires the supporting sentence to satisfy every constraint in the question.
 
 ## Measurement method
 
