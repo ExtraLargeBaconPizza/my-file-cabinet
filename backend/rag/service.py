@@ -1318,7 +1318,7 @@ class RAGService:
         refused: bool,
         best_rerank_score: float | None,
         threshold: float | None,
-        limit: int = 16,
+        limit: int = 12,
         reranker: str = "fallback",
     ) -> dict[str, Any]:
         file_paths: list[str] = []
@@ -1367,7 +1367,7 @@ class RAGService:
     async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, enable_thinking: bool = False) -> AsyncIterator[str]:
         yield _sse("status", {"message": "Searching local documents..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
-        result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=16, candidate_k=45)
+        result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=8, candidate_k=45)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
@@ -1380,13 +1380,13 @@ class RAGService:
                 sorted(named_paths),
                 filters=filters,
                 preset=preset,
-                top_k=16,
+                top_k=8,
             )
             if scoped_result.get("chunks"):
                 result = scoped_result
                 hits = scoped_result["chunks"]
         hits = _scope_hits_to_named_document(message, hits)
-        citations = self._citations_from_hits(hits, 16)
+        citations = self._citations_from_hits(hits, 8)
         best_rerank = result.get("best_rerank_score")
         if best_rerank is None and hits:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
@@ -1422,7 +1422,7 @@ class RAGService:
             return
         yield _sse("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
-        used_hits = hits[:16]
+        used_hits = hits[:12]
         ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=used_hits)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})

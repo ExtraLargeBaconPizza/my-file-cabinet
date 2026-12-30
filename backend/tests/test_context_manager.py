@@ -67,6 +67,29 @@ def test_context_manager_prunes_old_history_and_keeps_recent(tmp_path):
         conn.close()
 
 
+def test_single_question_gives_unused_history_space_to_full_evidence(tmp_path):
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    cm = ContextManager(sqlite_path=db, llm=None)
+    hits = [
+        _Hit(file_id=1, page_number=1, chunk_id=f"c{i}", file_path="C:/docs/a.pdf", section_header="Sec", text=("Word " * 520))
+        for i in range(7)
+    ]
+    built = asyncio.run(cm.build_prompt_messages(
+        system_prompt="System rules",
+        user_message="What does the agreement say about renewals?",
+        session_id=None,
+        domain_profile="general_business",
+        n_ctx=8192,
+        evidence_hits=hits,
+    ))
+
+    assert built.overflow_reduced is False
+    for i in range(7):
+        assert f"chunk_id=c{i}" in built.evidence_text
+    assert built.stats["zone_tokens"]["D"] > int(8192 * 0.53)
+
+
 def test_evidence_compaction_does_not_duplicate_overflow_chunk():
     cm = ContextManager(llm=None)
     hits = [

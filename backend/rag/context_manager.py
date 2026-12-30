@@ -282,13 +282,23 @@ class ContextManager:
                 zone_c_msgs.append({"role": str(m.get("role", "user")), "content": str(m.get("content", ""))})
             pruned = max(0, len(history) - len(kept))
 
-            # Zone D (ephemeral evidence for active turn only)
-            evidence_text, overflow = self._format_evidence(evidence_hits or [], budget.zone_d_tokens, query=user_message)
+            # Zone D (ephemeral evidence for active turn only). Space reserved for
+            # a summary or recent turns but not used goes to evidence so whole
+            # chunks fit in a single-question conversation.
+            brief_prefix = "Running case brief (older conversation summary):\n"
+            used_tokens = (
+                estimate_tokens(zone_a)
+                + (estimate_tokens(brief_prefix + zone_b) if zone_b else 0)
+                + sum(estimate_tokens(_msg_text(m)) for m in zone_c_msgs)
+            )
+            response_reserve = int(budget.n_ctx * 0.10)
+            zone_d_budget = max(budget.zone_d_tokens, budget.n_ctx - used_tokens - response_reserve)
+            evidence_text, overflow = self._format_evidence(evidence_hits or [], zone_d_budget, query=user_message)
             zone_d = evidence_text
 
             messages: list[dict[str, str]] = [{"role": "system", "content": zone_a}]
             if zone_b:
-                messages.append({"role": "system", "content": f"Running case brief (older conversation summary):\n{zone_b}"})
+                messages.append({"role": "system", "content": brief_prefix + zone_b})
             messages.extend(zone_c_msgs)
             # active turn with ephemeral evidence
             user_content = user_message
