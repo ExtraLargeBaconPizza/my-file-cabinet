@@ -423,3 +423,174 @@ def sanitize_sheet_prefix(path: str | Path) -> str:
     stem = Path(str(path)).stem
     cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", stem).strip("_")
     return (cleaned or "table")[:40]
+
+
+def _ocr_line_bounds(line: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    box = line.get("box")
+    points: list[tuple[float, float]] = []
+    if isinstance(box, dict):
+        try:
+            return float(box["x0"]), float(box["y0"]), float(box["x1"]), float(box["y1"])
+        except Exception:
+            return None
+    if isinstance(box, (list, tuple)) and box:
+        if len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
+            return float(box[0]), float(box[1]), float(box[2]), float(box[3])
+        for point in box:
+            if isinstance(point, (list, tuple)) and len(point) >= 2:
+                try:
+                    points.append((float(point[0]), float(point[1])))
+                except Exception:
+                    continue
+    if not points:
+        for key in ("x0", "y0", "x1", "y1"):
+            if key not in line:
+                return None
+        try:
+            return float(line["x0"]), float(line["y0"]), float(line["x1"]), float(line["y1"])
+        except Exception:
+            return None
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _merge_row_cells(cells: list[dict[str, Any]], *, gap: float) -> list[dict[str, Any]]:
+    ordered = sorted(cells, key=lambda c: (c["x0"], c["x1"]))
+    merged: list[dict[str, Any]] = []
+    for cell in ordered:
+        if merged and cell["x0"] - merged[-1]["x1"] <= gap:
+            merged[-1]["x1"] = max(merged[-1]["x1"], cell["x1"])
+            merged[-1]["y0"] = min(merged[-1]["y0"], cell["y0"])
+            merged[-1]["y1"] = max(merged[-1]["y1"], cell["y1"])
+            merged[-1]["text"] = f"{merged[-1]['text']} {cell['text']}".strip()
+        else:
+            merged.append(dict(cell))
+    return merged
+
+
+def _ocr_rows_to_matrix(run: list[list[dict[str, Any]]]) -> list[list[str]] | None:
+    if len(run) < 2:
+        return None
+    anchor_index = max(range(min(2, len(run))), key=lambda index: len(run[index]))
+    anchor_row = run[anchor_index]
+    anchors = sorted((cell["x0"] + cell["x1"]) / 2.0 for cell in anchor_row)
+    if len(anchors) < 2:
+        return None
+    ordered = [anchor_row] + [row for index, row in enumerate(run) if index != anchor_index]
+    matrix: list[list[str]] = []
+    for row in ordered:
+        values = [""] * len(anchors)
+        for cell in row:
+            center = (cell["x0"] + cell["x1"]) / 2.0
+            col = min(range(len(anchors)), key=lambda index: abs(anchors[index] - center))
+            values[col] = f"{values[col]} {cell['text']}".strip() if values[col] else cell["text"]
+        if any(value.strip() for value in values):
+            matrix.append(values)
+    return matrix if len(matrix) >= 2 else None
+
+
+def extract_ocr_tables(
+    lines: list[dict[str, Any]],
+    *,
+    page_number: int,
+    name_prefix: str,
+    context_text: str = "",
+    extraction_method: str = "ocr",
+    source_kind: str = "document_extracted",
+) -> tuple[list[dict[str, Any]], list[Any]]:
+    items: list[dict[str, Any]] = []
+    for raw in lines or []:
+        if not isinstance(raw, (dict, list, tuple)):
+            continue
+        if isinstance(raw, (list, tuple)):
+            if len(raw) < 2:
+                continue
+            line = {
+                "box": raw[0],
+                "text": str(raw[1] or ""),
+                "confidence": raw[2] if len(raw) >= 3 else 1.0,
+            }
+        else:
+            line = raw
+        text = _cell_text(line.get("text"))
+        if not text:
+            continue
+        try:
+            confidence = float(line.get("confidence", 1.0) or 0.0)
+        except Exception:
+            confidence = 1.0
+        if confidence < 0.2:
+            continue
+        bounds = _ocr_line_bounds(line)
+        if bounds is None:
+            continue
+        x0, y0, x1, y1 = bounds
+        if x1 - x0 < 1.0 or y1 - y0 < 1.0:
+            continue
+        items.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "text": text, "confidence": confidence})
+    if len(items) < 4:
+        return [], []
+    heights = sorted(item["y1"] - item["y0"] for item in items)
+    median_height = heights[len(heights) // 2]
+    sorted_items = sorted(items, key=lambda item: ((item["y0"] + item["y1"]) / 2.0, item["x0"]))
+    rows: list[list[dict[str, Any]]] = []
+    row_center = 0.0
+    for item in sorted_items:
+        center = (item["y0"] + item["y1"]) / 2.0
+        if rows and abs(center - row_center) <= max(4.0, median_height * 0.55):
+            rows[-1].append(item)
+            row_center = sum((cell["y0"] + cell["y1"]) / 2.0 for cell in rows[-1]) / len(rows[-1])
+        else:
+            rows.append([item])
+            row_center = center
+    merge_gap = max(2.0, median_height * 0.55)
+    merged_rows = [_merge_row_cells(row, gap=merge_gap) for row in rows]
+    runs: list[list[list[dict[str, Any]]]] = []
+    current: list[list[dict[str, Any]]] = []
+    last_center = 0.0
+    for row in merged_rows:
+        row_y = sum((cell["y0"] + cell["y1"]) / 2.0 for cell in row) / len(row)
+        if len(row) >= 2:
+            if current and row_y - last_center > median_height * 3.5:
+                runs.append(current)
+                current = []
+            current.append(row)
+            last_center = row_y
+        elif current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    tables: list[dict[str, Any]] = []
+    schema_blocks: list[Any] = []
+    seen: set[str] = set()
+    table_no = 0
+    cap = max_tables_per_document()
+    for run in runs:
+        if len(tables) >= cap:
+            break
+        matrix = _ocr_rows_to_matrix(run)
+        if not matrix:
+            continue
+        table_no += 1
+        table = rows_to_table(
+            matrix,
+            f"{name_prefix}_ocr_p{int(page_number)}_t{table_no}",
+            source_kind=source_kind,
+            extraction_method=extraction_method,
+            page_number=page_number,
+            page_end=page_number,
+            context_text=context_text,
+            table_index=table_no,
+            require_numeric=True,
+        )
+        if not table:
+            continue
+        signature = repr(table.get("columns")) + repr(table.get("rows"))
+        if signature in seen:
+            continue
+        seen.add(signature)
+        tables.append(table)
+        schema_blocks.append(table_schema_block(table, page_number=page_number))
+    return tables, schema_blocks

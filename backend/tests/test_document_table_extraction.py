@@ -343,3 +343,114 @@ def test_pdf_table_worker_fault_is_isolated(monkeypatch, tmp_path: Path):
     assert groups[0]["rows"][0] == ["A", "B"]
     assert groups[0]["context_text"] == "Sample table"
     assert warnings and "stopped early" in warnings[0]
+
+
+def _ocr_box(x0, y0, x1, y1, text, confidence=0.99):
+    return {
+        "box": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        "text": text,
+        "confidence": confidence,
+    }
+
+
+def test_extract_ocr_tables_reconstructs_rows_from_boxes():
+    from backend.ingestion.parsers.table_extract import extract_ocr_tables
+
+    lines = [
+        _ocr_box(10, 10, 80, 24, "Region"),
+        _ocr_box(200, 10, 240, 24, "Q1"),
+        _ocr_box(320, 10, 360, 24, "Q2"),
+        _ocr_box(10, 40, 80, 54, "North"),
+        _ocr_box(200, 40, 250, 54, "100"),
+        _ocr_box(320, 40, 370, 54, "120"),
+        _ocr_box(10, 70, 80, 84, "South"),
+        _ocr_box(200, 70, 250, 84, "80"),
+        _ocr_box(320, 70, 370, 84, "90"),
+    ]
+    tables, schema = extract_ocr_tables(
+        lines,
+        page_number=3,
+        name_prefix="scan",
+        extraction_method="pdf_ocr",
+    )
+    assert tables
+    table = tables[0]
+    assert table["columns"] == ["region", "q1", "q2"]
+    assert table["page_number"] == 3
+    assert table["extraction_method"] == "pdf_ocr"
+    assert table["rows"][0]["region"] == "North"
+    assert table["rows"][0]["q1"] == 100
+    assert schema and "Table Schema" in schema[0].section_header
+
+
+def test_image_parser_emits_ocr_table(tmp_path: Path, monkeypatch):
+    from PIL import Image
+    from backend.ingestion import ocr as ocr_module
+    from backend.ingestion.parsers.image_parser import ImageParser
+
+    path = tmp_path / "table.png"
+    Image.new("RGB", (400, 200), color="white").save(path)
+    lines = [
+        _ocr_box(10, 10, 80, 24, "Region"),
+        _ocr_box(200, 10, 240, 24, "Q1"),
+        _ocr_box(320, 10, 360, 24, "Q2"),
+        _ocr_box(10, 40, 80, 54, "North"),
+        _ocr_box(200, 40, 250, 54, "100"),
+        _ocr_box(320, 40, 370, 54, "120"),
+        _ocr_box(10, 70, 80, 84, "South"),
+        _ocr_box(200, 70, 250, 84, "80"),
+        _ocr_box(320, 70, 370, 84, "90"),
+    ]
+    monkeypatch.setattr(
+        ocr_module,
+        "ocr_image",
+        lambda source: ocr_module.OcrResult(
+            text="Region Q1 Q2 North 100 120 South 80 90",
+            backend="rapidocr",
+            lines=lines,
+        ),
+    )
+    res = ImageParser().parse(str(path))
+    assert res.tables
+    assert res.tables[0]["rows"][1]["region"] == "South"
+    assert any("Table Schema" in block.section_header for block in res.blocks)
+
+
+def test_pdf_low_quality_page_uses_ocr_table_lines(tmp_path: Path, monkeypatch):
+    from pypdf import PdfWriter
+    from backend.ingestion.parsers import document_parser as dp_module
+    from backend.ingestion.parsers.document_parser import DocumentParser
+
+    pdf = tmp_path / "scanned.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=300, height=300)
+    with pdf.open("wb") as fh:
+        writer.write(fh)
+    lines = [
+        _ocr_box(10, 10, 80, 24, "Region"),
+        _ocr_box(200, 10, 240, 24, "Q1"),
+        _ocr_box(320, 10, 360, 24, "Q2"),
+        _ocr_box(10, 40, 80, 54, "North"),
+        _ocr_box(200, 40, 250, 54, "100"),
+        _ocr_box(320, 40, 370, 54, "120"),
+        _ocr_box(10, 70, 80, 84, "South"),
+        _ocr_box(200, 70, 250, 84, "80"),
+        _ocr_box(320, 70, 370, 84, "90"),
+    ]
+    monkeypatch.setattr(dp_module.ocr_module, "is_ocr_available", lambda: True)
+    monkeypatch.setattr(
+        dp_module.ocr_module,
+        "render_pdf_pages_ocr",
+        lambda path, pages, max_pages=200, include_lines=False: (
+            ({1: "Region Q1 Q2 North 100 120 South 80 90"}, {1: lines}, [])
+            if include_lines
+            else ({1: "Region Q1 Q2 North 100 120 South 80 90"}, [])
+        ),
+    )
+    res = DocumentParser().parse(str(pdf))
+    assert res.metadata["ocr_pages"] == 1
+    assert res.tables
+    table = res.tables[0]
+    assert table["extraction_method"] == "pdf_ocr"
+    assert table["page_number"] == 1
+    assert table["rows"][0]["region"] == "North"

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from backend.ingestion import ocr as ocr_module
 
 from .base import BaseParser, ParseBlock, ParseResult
+from .table_extract import extract_ocr_tables, sanitize_sheet_prefix
 
 
 class ImageParser(BaseParser):
@@ -67,8 +69,19 @@ class ImageParser(BaseParser):
 
         text = "\n".join(meta_lines).strip()
         warning = "; ".join(w for w in warnings if w) or None
+        blocks = [ParseBlock(text=text, section_header="Image Metadata", page_number=0)]
+        tables: list[dict[str, Any]] = []
+        if ocr_result.lines:
+            tables, schema_blocks = extract_ocr_tables(
+                ocr_result.lines,
+                page_number=0,
+                name_prefix=sanitize_sheet_prefix(p),
+                extraction_method="image_ocr",
+            )
+            blocks.extend(schema_blocks)
         return ParseResult(
-            blocks=[ParseBlock(text=text, section_header="Image Metadata", page_number=0)],
+            blocks=blocks,
+            tables=tables,
             warning=warning,
             metadata={"ocr_chars": len(ocr_text), "captioned": bool(caption), "ocr_backend": ocr_backend},
         )

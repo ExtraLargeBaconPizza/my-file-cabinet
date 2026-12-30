@@ -4,7 +4,7 @@ import io
 import os
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ class OcrResult:
     text: str = ""
     backend: str = "none"
     warning: str | None = None
+    lines: list[dict[str, Any]] = field(default_factory=list)
 
 
 @lru_cache(maxsize=1)
@@ -142,12 +143,65 @@ def _load_image(source: Any):
     return Image.open(source)
 
 
+def _tesseract_lines(module: Any, image: Any, text_fallback: str) -> list[dict[str, Any]]:
+    try:
+        data = module.image_to_data(image, output_type=module.Output.DICT)
+    except Exception:
+        return [{"box": [], "text": line, "confidence": 1.0} for line in text_fallback.splitlines() if line.strip()]
+    grouped: dict[tuple[int, int, int], dict[str, Any]] = {}
+    count = len(data.get("text") or [])
+    for i in range(count):
+        word = str((data.get("text") or [""])[i] or "").strip()
+        if not word:
+            continue
+        key = (
+            int((data.get("block_num") or [0])[i] or 0),
+            int((data.get("par_num") or [0])[i] or 0),
+            int((data.get("line_num") or [0])[i] or 0),
+        )
+        left = float((data.get("left") or [0])[i] or 0)
+        top = float((data.get("top") or [0])[i] or 0)
+        width = float((data.get("width") or [0])[i] or 0)
+        height = float((data.get("height") or [0])[i] or 0)
+        conf = float((data.get("conf") or [0])[i] or 0)
+        entry = grouped.get(key)
+        if entry is None:
+            grouped[key] = {
+                "text": word,
+                "x0": left,
+                "y0": top,
+                "x1": left + width,
+                "y1": top + height,
+                "confidence": max(0.0, min(1.0, conf / 100.0)),
+            }
+        else:
+            entry["text"] = f"{entry['text']} {word}"
+            entry["x0"] = min(entry["x0"], left)
+            entry["y0"] = min(entry["y0"], top)
+            entry["x1"] = max(entry["x1"], left + width)
+            entry["y1"] = max(entry["y1"], top + height)
+    out: list[dict[str, Any]] = []
+    for item in grouped.values():
+        out.append({
+            "box": [
+                [item["x0"], item["y0"]],
+                [item["x1"], item["y0"]],
+                [item["x1"], item["y1"]],
+                [item["x0"], item["y1"]],
+            ],
+            "text": item["text"],
+            "confidence": item["confidence"],
+        })
+    return out
+
+
 def ocr_image(source: Any, *, max_chars: int = 12000) -> OcrResult:
     backend = detect_ocr_backend()
     if backend is None:
         return OcrResult(backend="none", warning="OCR engine unavailable")
     try:
         image = _load_image(source)
+        lines: list[dict[str, Any]] = []
         if backend == "rapidocr":
             import numpy as np  # type: ignore
 
@@ -158,40 +212,59 @@ def ocr_image(source: Any, *, max_chars: int = 12000) -> OcrResult:
             if hasattr(output, "txts") and getattr(output, "txts") is not None:
                 text = "\n".join(str(item).strip() for item in getattr(output, "txts") if str(item).strip())
             else:
-                lines = output[0] if isinstance(output, tuple) and output else output
+                raw_items = output[0] if isinstance(output, tuple) and output else output
                 parts: list[str] = []
-                for item in lines or []:
+                for item in raw_items or []:
                     try:
                         if isinstance(item, (list, tuple)) and len(item) >= 2:
                             text_value = str(item[1]).strip()
                             if text_value:
                                 parts.append(text_value)
+                                confidence = 1.0
+                                if len(item) >= 3:
+                                    try:
+                                        confidence = float(item[2])
+                                    except Exception:
+                                        confidence = 1.0
+                                lines.append({
+                                    "box": item[0] if item and item[0] is not None else [],
+                                    "text": text_value,
+                                    "confidence": confidence,
+                                })
                     except Exception:
                         continue
                 text = "\n".join(parts).strip()
         else:
             module = _pytesseract_module()
             text = (module.image_to_string(image) or "").strip()
-        return OcrResult(text=text[:max_chars], backend=backend)
+            lines = _tesseract_lines(module, image, text)
+        return OcrResult(text=text[:max_chars], backend=backend, lines=lines)
     except Exception as e:
         return OcrResult(backend=backend, warning=f"OCR failed: {e}")
 
 
-def render_pdf_pages_ocr(path: str | Path, page_numbers: list[int], *, dpi: int = 200, max_pages: int = 200) -> tuple[dict[int, str], list[str]]:
+def _render_pdf_pages_ocr(
+    path: str | Path,
+    page_numbers: list[int],
+    *,
+    dpi: int = 200,
+    max_pages: int = 200,
+) -> tuple[dict[int, str], dict[int, list[dict[str, Any]]], list[str]]:
     warnings: list[str] = []
+    line_map: dict[int, list[dict[str, Any]]] = {}
     if not page_numbers:
-        return {}, warnings
+        return {}, line_map, warnings
     if detect_ocr_backend() is None:
-        return {}, ["PDF page OCR unavailable: no OCR engine is available."]
+        return {}, line_map, ["PDF page OCR unavailable: no OCR engine is available."]
     try:
         import fitz  # type: ignore
     except Exception:
-        return {}, ["PDF page OCR unavailable: install PyMuPDF to rasterize scanned PDF pages."]
+        return {}, line_map, ["PDF page OCR unavailable: install PyMuPDF to rasterize scanned PDF pages."]
     texts: dict[int, str] = {}
     try:
         doc = fitz.open(str(path))
     except Exception as e:
-        return {}, [f"Could not open PDF for OCR: {e}"]
+        return {}, line_map, [f"Could not open PDF for OCR: {e}"]
     try:
         page_count = int(getattr(doc, "page_count", 0) or 0)
         selected = [p for p in sorted(set(int(x) for x in page_numbers if int(x) > 0)) if p <= page_count]
@@ -208,6 +281,8 @@ def render_pdf_pages_ocr(path: str | Path, page_numbers: list[int], *, dpi: int 
                     warnings.append(result.warning)
                 elif result.text:
                     texts[page_no] = result.text
+                    if result.lines:
+                        line_map[page_no] = result.lines
             except Exception as e:
                 warnings.append(f"OCR failed on page {page_no}: {e}")
     finally:
@@ -215,4 +290,23 @@ def render_pdf_pages_ocr(path: str | Path, page_numbers: list[int], *, dpi: int 
             doc.close()
         except Exception:
             pass
+    return texts, line_map, warnings
+
+
+def render_pdf_pages_ocr(
+    path: str | Path,
+    page_numbers: list[int],
+    *,
+    dpi: int = 200,
+    max_pages: int = 200,
+    include_lines: bool = False,
+):
+    texts, line_map, warnings = _render_pdf_pages_ocr(
+        path,
+        page_numbers,
+        dpi=dpi,
+        max_pages=max_pages,
+    )
+    if include_lines:
+        return texts, line_map, warnings
     return texts, warnings

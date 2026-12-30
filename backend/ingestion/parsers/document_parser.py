@@ -17,6 +17,7 @@ from backend.ingestion import ocr as ocr_module
 
 from .base import BaseParser, ParseBlock, ParseResult
 from .table_extract import (
+    extract_ocr_tables,
     extract_pipe_tables_from_blocks,
     max_table_columns,
     max_table_rows,
@@ -421,9 +422,22 @@ class DocumentParser(BaseParser):
                     if len(low_quality_pages) > max_pages:
                         warnings.append(f"OCR limited to {max_pages} pages for {p.name}.")
                     if ocr_module.is_ocr_available():
-                        texts, ocr_warnings = ocr_module.render_pdf_pages_ocr(
-                            p, selected, max_pages=max_pages
-                        )
+                        ocr_line_map: dict[int, list[dict[str, Any]]] = {}
+                        try:
+                            ocr_result = ocr_module.render_pdf_pages_ocr(
+                                p,
+                                selected,
+                                max_pages=max_pages,
+                                include_lines=True,
+                            )
+                            if isinstance(ocr_result, tuple) and len(ocr_result) == 3:
+                                texts, ocr_line_map, ocr_warnings = ocr_result
+                            else:
+                                texts, ocr_warnings = ocr_result
+                        except TypeError:
+                            texts, ocr_warnings = ocr_module.render_pdf_pages_ocr(
+                                p, selected, max_pages=max_pages
+                            )
                         warnings.extend(ocr_warnings)
                         replaced_pages = set(texts.keys())
                         for idx, block in enumerate(blocks):
@@ -437,6 +451,15 @@ class DocumentParser(BaseParser):
                                     metadata={"kind": "pdf_ocr"},
                                 )
                                 ocr_pages += 1
+                        for page_no in sorted(ocr_line_map):
+                            ocr_tables, ocr_schema = extract_ocr_tables(
+                                ocr_line_map[page_no],
+                                page_number=page_no,
+                                name_prefix=name_prefix,
+                                extraction_method="pdf_ocr",
+                            )
+                            tables.extend(ocr_tables)
+                            blocks.extend(ocr_schema)
                     else:
                         warnings.append(
                             f"Scanned or low-text pages detected in {p.name}, but no OCR engine is available."
@@ -469,12 +492,13 @@ class DocumentParser(BaseParser):
         if used_pymupdf:
             groups, table_warnings = self._extract_pdf_tables_isolated(p)
             warnings.extend(table_warnings)
-            tables, schema_blocks = tables_from_row_groups(
+            pdf_tables, schema_blocks = tables_from_row_groups(
                 groups,
                 name_prefix=name_prefix,
                 extraction_method="pdf",
                 merge_continuations=True,
             )
+            tables.extend(pdf_tables)
             blocks.extend(schema_blocks)
         ocr_conf = None
         combined = "\n".join(
