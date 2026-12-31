@@ -15,7 +15,6 @@ HYBRID_RUNTIME_OVERHEAD_GB = 1.5
 HIGH_MEMORY_THRESHOLD_GB = 24.0
 MIN_CONTEXT = 4096
 SMALL_CONTEXT_TARGET = 8192
-MID_CONTEXT_TARGET = 16384
 LARGE_CONTEXT_TARGET = 32768
 EMBEDDING_VRAM_GB = 0.75
 RERANKER_VRAM_GB = 0.75
@@ -145,10 +144,8 @@ def estimate_kv_cache_gib(model: dict[str, Any], n_ctx: int, kv_quant: str = "q8
 
 
 def _target_context_for_capacity(device_capacity_gb: float) -> int:
-    if device_capacity_gb < 16.0:
-        return SMALL_CONTEXT_TARGET
     if device_capacity_gb < 23.0:
-        return MID_CONTEXT_TARGET
+        return SMALL_CONTEXT_TARGET
     return LARGE_CONTEXT_TARGET
 
 

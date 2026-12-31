@@ -76,13 +76,13 @@ def test_qwen4_catalog_has_reasonable_quants_and_split_files():
     assert qwen4["moe"]["disk_table"] is True
 
 
-def test_16gb_geforce_prefers_qwen4_hybrid_at_16k_context():
+def test_16gb_geforce_prefers_qwen4_hybrid_at_8k_context():
     plan = _plan()
     assert "tier" not in plan
     assert plan["device"]["id"] == "rtx-5060-ti"
     assert plan["llm"]["id"] == "qwen4-35b-a3b"
     assert plan["llm"]["target"] == "hybrid"
-    assert plan["llm"]["n_ctx"] == 16384
+    assert plan["llm"]["n_ctx"] == 8192
     assert plan["llm"]["n_cpu_moe"] > 0
     assert plan["llm"]["n_gpu_layers"] == 999
     assert plan["llm"]["cache_type_k"] == "q8_0"
