@@ -13,9 +13,9 @@ import httpx
 
 from backend.config import MODELS_DIR
 from backend.hardware.probe import load_model_catalog, probe_hardware, select_model_tier
+from backend.inference.chat_priority import chat_priority_snapshot
 from backend.inference.downloader import ModelDownloader
 from backend.inference.llama_server import (
-    GpuJobMutex,
     LlamaServerSupervisor,
     ServerLaunchConfig,
     choose_context_size,
@@ -44,7 +44,6 @@ def detect_quantization(filename: str) -> str:
 class InferenceManager:
     def __init__(self) -> None:
         self.supervisor = LlamaServerSupervisor()
-        self.gpu_mutex = GpuJobMutex()
         self.downloader = ModelDownloader()
         self.downloader.on_ready = self._on_download_ready
         self._active_model: dict[str, Any] | None = self._load_active_model()
@@ -353,7 +352,7 @@ class InferenceManager:
             "active_model": self._active_model,
             "download": self.downloader.snapshot(),
             "server": self.supervisor.status(),
-            "gpu_mutex": self.gpu_mutex.snapshot(),
+            "gpu_mutex": chat_priority_snapshot(),
         }
 
 

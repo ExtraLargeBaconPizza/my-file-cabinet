@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import os
 import re
@@ -34,51 +33,6 @@ class ServerLaunchConfig:
     no_mmap: bool = False
     load_mode: str | None = None
     extra_args: list[str] = field(default_factory=list)
-
-
-class GpuJobMutex:
-    """Coordinates chat priority vs background GPU ingestion (OCR/VLM/embeddings on GPU)."""
-
-    def __init__(self) -> None:
-        self._cond = asyncio.Condition()
-        self._chat_active = 0
-        self._heavy_gpu_active = 0
-        self._pause_requested = False
-
-    async def acquire_chat(self) -> None:
-        async with self._cond:
-            self._chat_active += 1
-            self._pause_requested = True
-            while self._heavy_gpu_active > 0:
-                await self._cond.wait()
-
-    async def release_chat(self) -> None:
-        async with self._cond:
-            self._chat_active = max(0, self._chat_active - 1)
-            if self._chat_active == 0:
-                self._pause_requested = False
-            self._cond.notify_all()
-
-    async def acquire_heavy_gpu(self) -> None:
-        async with self._cond:
-            while self._chat_active > 0 or self._pause_requested:
-                await self._cond.wait()
-            self._heavy_gpu_active += 1
-
-    async def release_heavy_gpu(self) -> None:
-        async with self._cond:
-            self._heavy_gpu_active = max(0, self._heavy_gpu_active - 1)
-            self._cond.notify_all()
-
-    def pause_requested(self) -> bool:
-        return self._pause_requested
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "chat_active": self._chat_active,
-            "heavy_gpu_active": self._heavy_gpu_active,
-            "pause_requested": self._pause_requested,
-        }
 
 
 class WindowsJobObject:

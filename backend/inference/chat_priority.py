@@ -29,6 +29,17 @@ def chat_priority_active() -> bool:
         return _ACTIVE_CHATS > 0
 
 
+def chat_priority_snapshot() -> dict[str, object]:
+    """Return the current chat-priority state for status endpoints."""
+    with _CONDITION:
+        active = _ACTIVE_CHATS
+    return {
+        "chat_active": active,
+        "heavy_gpu_active": 0,
+        "pause_requested": active > 0,
+    }
+
+
 def wait_for_chat_idle(timeout: float = 30.0) -> bool:
     """Wait until no chat turn is active. Returns False if the timeout expires."""
     deadline = time.monotonic() + max(0.0, float(timeout))

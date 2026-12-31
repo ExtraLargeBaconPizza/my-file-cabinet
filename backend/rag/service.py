@@ -1721,6 +1721,162 @@ class RAGService:
             "threshold": threshold,
         }
 
+    async def _stream_document_refusal(
+        self,
+        *,
+        message: str,
+        preset,
+        session_id: int | None,
+        hits: list[Any],
+        citations: list[dict[str, Any]],
+        best_rerank: float | None,
+        rerank_threshold: float | None,
+        done_extra: dict[str, Any] | None = None,
+    ) -> AsyncIterator[str]:
+        answer = self._refusal_answer()
+        checked_citations = trim_citations(answer, citations, hits, question=message)
+        yield _sse("token", {"text": answer})
+        yield _sse("citations", {"citations": checked_citations})
+        yield _sse("confidence", compute_answer_confidence(
+            route="document",
+            outcome=None,
+            best_rerank_score=best_rerank,
+            rerank_threshold=rerank_threshold,
+            supporting_citations=len(checked_citations),
+            total_citations=len(citations),
+            answer=answer,
+            refused=True,
+            question=message,
+        ))
+        # persist no bulky chunks
+        ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
+        done = {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id}
+        if done_extra:
+            done.update(done_extra)
+        yield _sse("done", done)
+
+    async def _stream_context_answer(
+        self,
+        *,
+        message: str,
+        preset,
+        session_id: int | None,
+        ctx,
+        hits: list[Any],
+        citations: list[dict[str, Any]],
+        best_rerank: float | None,
+        rerank_threshold: float | None,
+        cancel_check: Callable[[], bool],
+        deep: bool,
+        first_max_tokens: int,
+        first_enable_thinking: bool,
+        retry_max_tokens: int,
+        disabled_answer: str,
+        failure_status: str,
+        retry_status: str,
+        first_done_status: str | None = None,
+        thinking_fallback_status: str | None = None,
+        done_extra: dict[str, Any] | None = None,
+    ) -> AsyncIterator[str]:
+        extra = dict(done_extra or {})
+        if ctx.summary_updated:
+            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
+        if ctx.overflow_reduced:
+            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
+        if not self.llm.enabled:
+            answer = disabled_answer
+            yield _sse("token", {"text": answer})
+            yield _sse("confidence", compute_answer_confidence(
+                route="document",
+                outcome=None,
+                best_rerank_score=best_rerank,
+                rerank_threshold=rerank_threshold,
+                supporting_citations=len(citations),
+                total_citations=len(citations),
+                answer=answer,
+                question=message,
+            ))
+            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+            yield _sse("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            return
+        temperature = 0.0 if deep else preset.temperature
+        answer_parts: list[str] = []
+        was_cancelled = False
+        try:
+            async for ev in self.llm.stream_chat(
+                messages=ctx.messages,
+                temperature=temperature,
+                max_tokens=first_max_tokens,
+                enable_thinking=first_enable_thinking,
+            ):
+                if cancel_check():
+                    was_cancelled = True
+                    break
+                if ev["type"] == "token":
+                    answer_parts.append(ev["text"])
+                    yield _sse("token", {"text": ev["text"]})
+                elif ev["type"] == "thinking":
+                    yield _sse("thinking", {"text": ev["text"]})
+                elif ev["type"] == "done":
+                    if first_done_status:
+                        yield _sse("status", {"message": first_done_status})
+                    elif thinking_fallback_status and ev.get("meta", {}).get("thinking_fallback"):
+                        yield _sse("status", {"message": thinking_fallback_status})
+        except Exception as e:
+            yield _sse("status", {"message": failure_status})
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(e)})
+            return
+        if was_cancelled:
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            return
+        answer = "".join(answer_parts).strip()
+        retry_error: Exception | None = None
+        if not answer:
+            yield _sse("status", {"message": retry_status})
+            try:
+                async for ev in self.llm.stream_chat(
+                    messages=ctx.messages,
+                    temperature=temperature,
+                    max_tokens=retry_max_tokens,
+                    enable_thinking=False,
+                ):
+                    if cancel_check():
+                        was_cancelled = True
+                        break
+                    if ev["type"] == "token":
+                        answer_parts.append(ev["text"])
+                        yield _sse("token", {"text": ev["text"]})
+                    elif ev["type"] == "thinking":
+                        yield _sse("thinking", {"text": ev["text"]})
+            except Exception as e:
+                retry_error = e
+                yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
+            if was_cancelled:
+                yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+                return
+            answer = "".join(answer_parts).strip()
+        if not answer and retry_error is not None:
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(retry_error)})
+            return
+        if not answer:
+            answer = grounded_refusal()
+        answer, citations, final_events = await self._finalize_document_answer(
+            question=message,
+            answer=answer,
+            hits=hits,
+            citations=citations,
+            best_rerank=best_rerank,
+            rerank_threshold=rerank_threshold,
+        )
+        if cancel_check():
+            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            return
+        for event in final_events:
+            yield event
+        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+        yield _sse("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
+
     async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[str]:
         from backend.rag.answer_policy import detect_question_shape, is_summarization_question
 
@@ -1778,25 +1934,16 @@ class RAGService:
             thinking_level=effective_level,
         ))
         if result.get("refused") or not hits:
-            answer = self._refusal_answer()
-            checked_citations = trim_citations(answer, citations, hits, question=message)
-            yield _sse("token", {"text": answer})
-            yield _sse("citations", {"citations": checked_citations})
-            yield _sse("confidence", compute_answer_confidence(
-                route="document",
-                outcome=None,
-                best_rerank_score=best_rerank,
+            async for event in self._stream_document_refusal(
+                message=message,
+                preset=preset,
+                session_id=session_id,
+                hits=hits,
+                citations=citations,
+                best_rerank=best_rerank,
                 rerank_threshold=rerank_threshold,
-                supporting_citations=len(checked_citations),
-                total_citations=len(citations),
-                answer=answer,
-                refused=True,
-                question=message,
-            ))
-            # persist no bulky chunks
-            ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
-            yield _sse("done", {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id})
+            ):
+                yield event
             return
         yield _sse("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
@@ -1805,88 +1952,26 @@ class RAGService:
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
-        if ctx.summary_updated:
-            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
-        if ctx.overflow_reduced:
-            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
-        if not self.llm.enabled:
-            answer = "Top matching local evidence:\n" + "\n".join(f"- {c['snippet']}" for c in citations[:3])
-            yield _sse("token", {"text": answer})
-            yield _sse("confidence", compute_answer_confidence(
-                route="document",
-                outcome=None,
-                best_rerank_score=best_rerank,
-                rerank_threshold=rerank_threshold,
-                supporting_citations=len(citations),
-                total_citations=len(citations),
-                answer=answer,
-                question=message,
-            ))
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-            yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
-            return
-        answer_parts: list[str] = []
-        was_cancelled = False
-        try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=answer_limit, enable_thinking=enable_thinking):
-                if cancel_check():
-                    was_cancelled = True
-                    break
-                if ev["type"] == "token":
-                    answer_parts.append(ev["text"])
-                    yield _sse("token", {"text": ev["text"]})
-                elif ev["type"] == "thinking":
-                    yield _sse("thinking", {"text": ev["text"]})
-                elif ev["type"] == "done" and ev.get("meta", {}).get("thinking_fallback"):
-                    yield _sse("status", {"message": "Thinking control fallback used for model compatibility."})
-        except Exception as e:
-            yield _sse("status", {"message": "The local model failed to answer. You can retry."})
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "session_id": ctx.session_id, "error": str(e)})
-            return
-        if was_cancelled:
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
-            return
-        answer = "".join(answer_parts).strip()
-        retry_error: Exception | None = None
-        if not answer:
-            yield _sse("status", {"message": "The first pass produced no answer; retrying..."})
-            try:
-                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=answer_limit, enable_thinking=False):
-                    if cancel_check():
-                        was_cancelled = True
-                        break
-                    if ev["type"] == "token":
-                        answer_parts.append(ev["text"])
-                        yield _sse("token", {"text": ev["text"]})
-                    elif ev["type"] == "thinking":
-                        yield _sse("thinking", {"text": ev["text"]})
-            except Exception as e:
-                retry_error = e
-                yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
-            if was_cancelled:
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
-                return
-            answer = "".join(answer_parts).strip()
-        if not answer and retry_error is not None:
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "session_id": ctx.session_id, "error": str(retry_error)})
-            return
-        if not answer:
-            answer = grounded_refusal()
-        answer, citations, final_events = await self._finalize_document_answer(
-            question=message,
-            answer=answer,
+        async for event in self._stream_context_answer(
+            message=message,
+            preset=preset,
+            session_id=session_id,
+            ctx=ctx,
             hits=used_hits,
             citations=citations,
             best_rerank=best_rerank,
             rerank_threshold=rerank_threshold,
-        )
-        if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
-            return
-        for event in final_events:
+            cancel_check=cancel_check,
+            deep=deep,
+            first_max_tokens=answer_limit,
+            first_enable_thinking=enable_thinking,
+            retry_max_tokens=answer_limit,
+            disabled_answer="Top matching local evidence:\n" + "\n".join(f"- {c['snippet']}" for c in citations[:3]),
+            failure_status="The local model failed to answer. You can retry.",
+            retry_status="The first pass produced no answer; retrying...",
+            thinking_fallback_status="Thinking control fallback used for model compatibility.",
+        ):
             yield event
-        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        yield _sse("done", {"ok": True, "citations": citations, "session_id": ctx.session_id})
 
     async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[str]:
         deep = str(effort or "").strip().lower() == "deep"
@@ -1919,25 +2004,19 @@ class RAGService:
             reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
             thinking_level=effective_level,
         ))
+        done_extra = {"subqueries": result.get("subqueries", [])}
         if refused:
-            answer = self._refusal_answer()
-            checked_citations = trim_citations(answer, citations, hits, question=message)
-            yield _sse("token", {"text": answer})
-            yield _sse("citations", {"citations": checked_citations})
-            yield _sse("confidence", compute_answer_confidence(
-                route="document",
-                outcome=None,
-                best_rerank_score=best_rerank,
+            async for event in self._stream_document_refusal(
+                message=message,
+                preset=preset,
+                session_id=session_id,
+                hits=hits,
+                citations=citations,
+                best_rerank=best_rerank,
                 rerank_threshold=rerank_threshold,
-                supporting_citations=len(checked_citations),
-                total_citations=len(citations),
-                answer=answer,
-                refused=True,
-                question=message,
-            ))
-            ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
-            yield _sse("done", {"ok": True, "refused": True, "citations": checked_citations, "subqueries": result.get("subqueries",[]), "session_id": ctx.session_id})
+                done_extra=done_extra,
+            ):
+                yield event
             return
         yield _sse("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
         yield _sse("citations", {"citations": citations})
@@ -1947,88 +2026,27 @@ class RAGService:
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
-        if ctx.summary_updated:
-            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
-        if ctx.overflow_reduced:
-            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
-        if not self.llm.enabled:
-            answer = "I found relevant sources but the local model server is not configured for synthesis."
-            yield _sse("token", {"text": answer})
-            yield _sse("confidence", compute_answer_confidence(
-                route="document",
-                outcome=None,
-                best_rerank_score=best_rerank,
-                rerank_threshold=rerank_threshold,
-                supporting_citations=len(citations),
-                total_citations=len(citations),
-                answer=answer,
-                question=message,
-            ))
-            self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-            yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
-            return
-        answer_parts: list[str] = []
-        was_cancelled = False
-        try:
-            async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=3600, enable_thinking=True):
-                if cancel_check():
-                    was_cancelled = True
-                    break
-                if ev["type"] == "thinking":
-                    yield _sse("thinking", {"text": ev["text"]})
-                elif ev["type"] == "token":
-                    answer_parts.append(ev["text"])
-                    yield _sse("token", {"text": ev["text"]})
-                elif ev["type"] == "done":
-                    yield _sse("status", {"message": "Synthesis complete."})
-        except Exception as e:
-            yield _sse("status", {"message": "The local model failed to finish the answer. You can retry."})
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "subqueries": result.get("subqueries", []), "session_id": ctx.session_id, "error": str(e)})
-            return
-        if was_cancelled:
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
-            return
-        answer = "".join(answer_parts).strip()
-        retry_error: Exception | None = None
-        if not answer:
-            yield _sse("status", {"message": "The first synthesis pass produced no answer; retrying without thinking..."})
-            try:
-                async for ev in self.llm.stream_chat(messages=ctx.messages, temperature=0.0 if deep else preset.temperature, max_tokens=1400, enable_thinking=False):
-                    if cancel_check():
-                        was_cancelled = True
-                        break
-                    if ev["type"] == "token":
-                        answer_parts.append(ev["text"])
-                        yield _sse("token", {"text": ev["text"]})
-                    elif ev["type"] == "thinking":
-                        yield _sse("thinking", {"text": ev["text"]})
-            except Exception as e:
-                retry_error = e
-                yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
-            if was_cancelled:
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
-                return
-            answer = "".join(answer_parts).strip()
-        if not answer and retry_error is not None:
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "subqueries": result.get("subqueries", []), "session_id": ctx.session_id, "error": str(retry_error)})
-            return
-        if not answer:
-            answer = grounded_refusal()
-        answer, citations, final_events = await self._finalize_document_answer(
-            question=message,
-            answer=answer,
+        async for event in self._stream_context_answer(
+            message=message,
+            preset=preset,
+            session_id=session_id,
+            ctx=ctx,
             hits=used_hits,
             citations=citations,
             best_rerank=best_rerank,
             rerank_threshold=rerank_threshold,
-        )
-        if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
-            return
-        for event in final_events:
+            cancel_check=cancel_check,
+            deep=deep,
+            first_max_tokens=3600,
+            first_enable_thinking=True,
+            retry_max_tokens=1400,
+            disabled_answer="I found relevant sources but the local model server is not configured for synthesis.",
+            failure_status="The local model failed to finish the answer. You can retry.",
+            retry_status="The first synthesis pass produced no answer; retrying without thinking...",
+            first_done_status="Synthesis complete.",
+            done_extra=done_extra,
+        ):
             yield event
-        self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        yield _sse("done", {"ok": True, "citations": citations, "subqueries": result.get("subqueries", []), "session_id": ctx.session_id})
 
     @staticmethod
     def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
