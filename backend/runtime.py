@@ -13,11 +13,10 @@ from backend.storage.lancedb_store import (
     ensure_chunks_table_healthy,
     init_lancedb,
     open_chunks_table,
-    recreate_chunks_table,
 )
+from backend.storage.migrations import run_lancedb_migrations
 from backend.storage.sqlite_store import (
     get_connection,
-    get_setting,
     init_sqlite,
     reset_inventory_for_reindex,
     set_setting,
@@ -133,8 +132,17 @@ class AppRuntime:
 
     def prepare_storage(self) -> None:
         health = self.component_health
-        init_sqlite()
-        init_lancedb()
+        try:
+            init_sqlite()
+            init_duckdb()
+            run_lancedb_migrations()
+            init_lancedb()
+            health.record_ok("storage.migrations")
+        except Exception as exc:
+            health.record_failure("storage.migrations", exc, fatal=True)
+            logger.exception("Storage migrations failed")
+            raise
+
         try:
             if not ensure_chunks_table_healthy():
                 logger.warning("Chunk table was rebuilt; scheduling full reindex")
@@ -159,27 +167,6 @@ class AppRuntime:
             health.record_failure("storage.chunks", exc)
             logger.exception("Chunk table health check failed")
 
-        try:
-            conn = get_connection()
-            try:
-                chunk_version = int(get_setting(conn, "chunk_format_version", 1) or 1)
-            finally:
-                conn.close()
-            if chunk_version < 2:
-                logger.info("Upgrading chunk format version %s -> 2; scheduling reindex", chunk_version)
-                recreate_chunks_table()
-                reset_inventory_for_reindex()
-                conn = get_connection()
-                try:
-                    set_setting(conn, "chunk_format_version", 2)
-                finally:
-                    conn.close()
-            health.record_ok("storage.chunk_migration")
-        except Exception as exc:
-            health.record_failure("storage.chunk_migration", exc)
-            logger.exception("Chunk format migration failed")
-
-        init_duckdb()
         try:
             reconcile_tabular_catalog()
             health.record_ok("storage.tabular_catalog")

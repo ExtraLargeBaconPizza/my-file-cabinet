@@ -27,160 +27,17 @@ def get_connection(db_path: Path = SQLITE_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
-def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
-    cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-    if column not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
-
-
 def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
+    from backend.storage.migrations import run_sqlite_migrations
+
+    run_sqlite_migrations(db_path)
     conn = get_connection(db_path)
     try:
-        cur = conn.cursor()
-        cur.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS watched_folders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                path TEXT NOT NULL UNIQUE,
-                enabled INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS file_inventory (
-                file_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                path TEXT NOT NULL UNIQUE,
-                sha256 TEXT,
-                file_type TEXT,
-                modified_at TEXT,
-                ingestion_status TEXT NOT NULL DEFAULT 'pending',
-                error_message TEXT,
-                ocr_confidence REAL,
-                folder_tag TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS entity_links (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_file_id INTEGER,
-                target_file_id INTEGER,
-                source_chunk_id TEXT,
-                entity_type TEXT NOT NULL,
-                entity_value TEXT NOT NULL,
-                confidence REAL,
-                metadata_json TEXT,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY(source_file_id) REFERENCES file_inventory(file_id) ON DELETE CASCADE,
-                FOREIGN KEY(target_file_id) REFERENCES file_inventory(file_id) ON DELETE SET NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS app_settings (
-                key TEXT PRIMARY KEY,
-                value_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS chat_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                domain_profile TEXT NOT NULL DEFAULT 'general_business',
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS chat_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id INTEGER NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                citations_json TEXT,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS chat_session_summaries (
-                session_id INTEGER PRIMARY KEY,
-                summary_text TEXT NOT NULL,
-                summarized_message_count INTEGER NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL,
-                FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS ingestion_jobs (
-                job_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                path TEXT NOT NULL UNIQUE,
-                action TEXT NOT NULL DEFAULT 'upsert',
-                folder TEXT NOT NULL DEFAULT '',
-                state TEXT NOT NULL DEFAULT 'queued',
-                stage TEXT NOT NULL DEFAULT 'queued',
-                priority INTEGER NOT NULL DEFAULT 0,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                error TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS extraction_cache (
-                cache_key TEXT PRIMARY KEY,
-                sha256 TEXT NOT NULL,
-                extractor_version TEXT NOT NULL,
-                ocr_version TEXT NOT NULL,
-                vlm_version TEXT NOT NULL,
-                payload BLOB NOT NULL,
-                created_at TEXT NOT NULL,
-                last_used_at TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_file_inventory_status ON file_inventory(ingestion_status);
-            CREATE INDEX IF NOT EXISTS idx_file_inventory_folder ON file_inventory(folder_tag);
-            CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_state ON ingestion_jobs(state, priority, job_id);
-            CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_folder ON ingestion_jobs(folder);
-            CREATE INDEX IF NOT EXISTS idx_extraction_cache_last_used ON extraction_cache(last_used_at);
-            CREATE INDEX IF NOT EXISTS idx_entity_links_value ON entity_links(entity_value);
-            CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
-            """
-        )
-        # Reconciliation metadata (backward-compatible migration).
-        for col, ddl in [
-            ("file_name", "file_name TEXT"),
-            ("file_size_bytes", "file_size_bytes INTEGER"),
-            ("mtime_epoch", "mtime_epoch REAL"),
-            ("chunk_count", "chunk_count INTEGER DEFAULT 0"),
-            ("status", "status TEXT"),
-            ("last_scanned_at", "last_scanned_at TEXT"),
-            ("folder_id", "folder_id INTEGER"),
-            ("embedding_version", "embedding_version TEXT"),
-            ("extractor_version", "extractor_version TEXT"),
-        ]:
-            _ensure_column(conn, "file_inventory", col, ddl)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_file_inventory_folder_id ON file_inventory(folder_id)")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS files (
-                file_id INTEGER PRIMARY KEY,
-                folder_id INTEGER,
-                file_path TEXT NOT NULL UNIQUE,
-                file_name TEXT,
-                file_type TEXT,
-                file_size_bytes INTEGER,
-                mtime_epoch REAL,
-                sha256 TEXT,
-                chunk_count INTEGER NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'synced',
-                last_scanned_at TEXT
-            )
-            """
-        )
-        _ensure_column(conn, "chat_messages", "metadata_json", "metadata_json TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)")
         conn.execute(
             "DELETE FROM files WHERE NOT EXISTS "
             "(SELECT 1 FROM file_inventory i WHERE i.file_id = files.file_id)"
         )
         conn.commit()
-
         now = _utc_now()
         defaults: dict[str, Any] = {
             "model_source_dir": None,
@@ -188,7 +45,7 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
             "onboarding_complete": False,
         }
         for key, value in defaults.items():
-            cur.execute(
+            conn.execute(
                 """
                 INSERT INTO app_settings(key, value_json, updated_at)
                 VALUES(?, ?, ?)

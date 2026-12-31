@@ -62,16 +62,14 @@ class _FakeConn:
 
 def _patch_storage(monkeypatch, *, chunk_health, reconcile=None, indexed: int = 0) -> None:
     monkeypatch.setattr(runtime_module, "init_sqlite", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "init_duckdb", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "run_lancedb_migrations", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "init_lancedb", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "ensure_chunks_table_healthy", chunk_health)
-    monkeypatch.setattr(runtime_module, "recreate_chunks_table", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "open_chunks_table", lambda *a, **k: SimpleNamespace(count_rows=lambda: 0))
     monkeypatch.setattr(runtime_module, "reset_inventory_for_reindex", lambda *a, **k: None)
-    monkeypatch.setattr(runtime_module, "init_duckdb", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "reconcile_tabular_catalog", reconcile or (lambda *a, **k: None))
     monkeypatch.setattr(runtime_module, "get_connection", lambda *a, **k: _FakeConn())
-    monkeypatch.setattr(runtime_module, "get_setting", lambda *a, **k: 2)
-    monkeypatch.setattr(runtime_module, "set_setting", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "FORCE_ONBOARDING_ON_LAUNCH", False)
 
 
@@ -108,7 +106,7 @@ def test_lifespan_logs_and_records_storage_failure(monkeypatch):
 
     assert snapshot["storage.chunks"]["ok"] is False
     assert "lance broken" in snapshot["storage.chunks"]["error"]
-    assert snapshot["storage.chunk_migration"]["ok"] is True
+    assert snapshot["storage.migrations"]["ok"] is True
     assert snapshot["storage.tabular_catalog"]["ok"] is True
     assert snapshot["ingestion.manager"]["ok"] is True
     assert snapshot["watchdog"]["ok"] is True
@@ -191,3 +189,34 @@ def test_diagnostics_includes_component_health(monkeypatch):
     result = system_api._build_diagnostics()
     assert result["health"]["storage.chunks"]["ok"] is False
     assert result["health"]["storage.chunks"]["error"] == "broken"
+
+
+def test_migration_failure_is_fatal_and_recorded(monkeypatch):
+    health = ComponentHealth()
+    runtime = AppRuntime(
+        component_health=health,
+        ingestion_manager=_FakeIngestion(),
+        inference_manager=_FakeInference(),
+        watchdog=_FakeWatchdog(),
+    )
+
+    def broken_migration(*args, **kwargs):
+        raise RuntimeError("migration exploded")
+
+    _patch_storage(monkeypatch, chunk_health=lambda *a, **k: True)
+    monkeypatch.setattr(runtime_module, "run_lancedb_migrations", broken_migration)
+    monkeypatch.setattr(main_module, "configure_logging", lambda **kwargs: None)
+    app = main_module.create_app(runtime)
+
+    async def run() -> None:
+        async with main_module.lifespan(app):
+            pass
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="migration exploded"):
+        asyncio.run(run())
+    snapshot = health.snapshot()["storage.migrations"]
+    assert snapshot["ok"] is False
+    assert snapshot["fatal"] is True
+    assert "migration exploded" in snapshot["error"]
