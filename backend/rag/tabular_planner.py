@@ -8,6 +8,7 @@ from typing import Any
 from backend.rag.sql_prompt import _profile_summary
 from backend.storage.lancedb_store import open_chunks_table, table_to_rows
 
+
 def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True, dataset_id: str | None = None) -> list[dict[str, Any]]:
     """Return schema, provenance, and profile metadata for indexed DuckDB tables."""
     from backend.storage.duckdb_store import open_duckdb

@@ -255,7 +255,6 @@ def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_tabl
         },
     ]
     monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: cards)
-    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
         llm=FakeSQLChatLLM("SELECT SUM(amount) AS total, MIN(booked) AS first_date FROM tbl_1_money"),
@@ -409,7 +408,6 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
         "sheet_name": "Sheet1",
     }
     monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
-    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
         llm=FakeSQLChatLLM("SELECT amount FROM tbl_1_sheet1 WHERE vendor = 'Missing'"),
@@ -602,7 +600,6 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
         "sheet_name": "Sheet1",
     }
     monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
-    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
         llm=FakeSQLChatLLM("DROP TABLE tbl_1_sheet1"),
@@ -751,7 +748,6 @@ def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tm
         "sheet_name": "Sheet1",
     }
     monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
-    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(llm=RaisingChatLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
 

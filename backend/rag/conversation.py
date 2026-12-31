@@ -11,6 +11,7 @@ from backend.storage.sqlite_store import (
     update_chat_session_title,
 )
 
+
 def _load_title_state(svc, session_id: int, user_message: str) -> tuple[str, str] | None:
     conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
     try:
@@ -91,6 +92,7 @@ async def ensure_chat_title(svc, session_id: int, user_message: str) -> str | No
     if title != existing:
         await asyncio.to_thread(_save_title, svc, session_id, title)
     return title
+
 
 async def _rewrite_followup_query(svc, message: str, session_id: int | None, cancel_check: Callable[[], bool]) -> str:
     """Resolve conversational follow-ups into a standalone retrieval query."""

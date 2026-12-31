@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 from backend.rag.events import RagEvent
@@ -14,6 +13,7 @@ from backend.rag.retriever import reranker_backend
 from backend.rag.sse import coerce_event
 from backend.rag.thinking import bump_thinking_level, level_enables_thinking, max_tokens_for_level
 from backend.storage.sqlite_store import get_connection
+
 
 async def _verify_document_answer(
     svc,
@@ -27,6 +27,7 @@ async def _verify_document_answer(
     final_answer = answer.strip()
     final_citations = trim_citations(final_answer, citations, hits, question=question)
     return outcome, final_answer, final_citations
+
 
 def _citations_from_hits(hits: list[Any], limit: int) -> list[dict[str, Any]]:
     return [
@@ -43,6 +44,7 @@ def _citations_from_hits(hits: list[Any], limit: int) -> list[dict[str, Any]]:
         }
         for h in hits[:limit]
     ]
+
 
 async def _finalize_document_answer(
     svc,
@@ -75,6 +77,7 @@ async def _finalize_document_answer(
     )))
     return final_answer, final_citations, events
 
+
 def _connected_folder_paths(svc) -> list[str]:
     try:
         conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
@@ -86,10 +89,12 @@ def _connected_folder_paths(svc) -> list[str]:
     except Exception:
         return []
 
+
 def _refusal_answer(svc) -> str:
     if not svc._connected_folder_paths():
         return "No folders are connected yet. Add a folder in Settings, then ask a question about your files."
     return grounded_refusal()
+
 
 def _meta_answer(svc, meta_kind: str) -> str:
     paths = svc._connected_folder_paths()
@@ -122,6 +127,7 @@ def _meta_answer(svc, meta_kind: str) -> str:
         help_text += "\n\nNo folders are connected yet. Add a folder in Settings to get started."
     return help_text
 
+
 async def _stream_meta(
     svc,
     message: str,
@@ -151,6 +157,7 @@ async def _stream_meta(
     yield RagEvent("token", {"text": answer})
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=sid, user_message=message, assistant_message=answer, citations=[])
     yield RagEvent("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
+
 
 def _retrieval_payload(
     query: str,
@@ -184,6 +191,7 @@ def _retrieval_payload(
     if thinking_level:
         payload["thinking_level"] = thinking_level
     return payload
+
 
 async def _search_alternates(svc, message: str, cancel_check: Callable[[], bool]) -> list[str]:
     original = str(message or "").strip()
@@ -234,6 +242,7 @@ async def _search_alternates(svc, message: str, cancel_check: Callable[[], bool]
             alternates.append(candidate)
     return alternates[:2]
 
+
 async def _deep_document_retrieval(svc, message: str, retrieval_query: str, filters: dict[str, Any], preset, cancel_check: Callable[[], bool]) -> dict[str, Any]:
     primary = await asyncio.to_thread(
         svc.retriever.retrieve,
@@ -281,6 +290,7 @@ async def _deep_document_retrieval(svc, message: str, retrieval_query: str, filt
         "best_rerank_score": best,
         "threshold": threshold if threshold is not None else getattr(preset, "refusal_threshold", 0.18),
     }
+
 
 async def _summarization_retrieval(
     svc,
@@ -335,6 +345,7 @@ async def _summarization_retrieval(
         "threshold": threshold,
     }
 
+
 async def _stream_document_refusal(
     svc,
     *,
@@ -369,6 +380,7 @@ async def _stream_document_refusal(
     if done_extra:
         done.update(done_extra)
     yield RagEvent("done", done)
+
 
 async def _stream_context_answer(
     svc,
@@ -495,6 +507,7 @@ async def _stream_context_answer(
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
     yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
 
+
 async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:
     from backend.rag.answer_policy import detect_question_shape, is_summarization_question
 
@@ -590,6 +603,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
         thinking_fallback_status="Thinking control fallback used for model compatibility.",
     ):
         yield coerce_event(event)
+
 
 async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[RagEvent]:
     deep = str(effort or "").strip().lower() == "deep"

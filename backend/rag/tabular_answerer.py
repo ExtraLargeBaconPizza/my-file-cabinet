@@ -23,30 +23,18 @@ from backend.rag.sql_tool import (
 )
 from backend.rag.tabular_planner import (
     _FILTER_STOPWORDS,
-    _SCHEMA_BOILERPLATE_TOKENS,
     _SCHEMA_GENERIC_TOKENS,
     _SCHEMA_META_STOPTOKENS,
     _apply_card_scope,
-    _canonical_schema_token,
-    _card_column_metadata,
-    _card_match_details,
-    _card_matches_file_type,
     _card_record_details,
     _card_year_tokens,
     _distinctive_schema_tokens,
     _has_tabular_cue,
     _is_analytical_question,
-    _is_distinctive_schema_token,
     _is_extracted_card,
     _identity_text,
-    _normalize_card_scope,
-    _order_cards_in_dataset,
-    _query_identifiers,
     _query_tokens,
-    _record_token_hits,
-    _record_tokens,
     _references_table_identity,
-    _schema_card_score,
     _table_sample_tokens,
     _tabular_card_score,
     _year_tokens,
@@ -55,6 +43,7 @@ from backend.rag.tabular_planner import (
     match_indexed_tabular_tables,
     select_tabular_schema_cards,
 )
+
 
 def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
     q = str(query or "")
@@ -93,6 +82,7 @@ def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
     ranked = sorted(out.items(), key=lambda item: item[1], reverse=True)
     return ranked[:12]
 
+
 def _phrase_present(haystack: str, phrase: str) -> bool:
     needle = str(phrase or "").strip().lower()
     if not needle or not haystack:
@@ -101,6 +91,7 @@ def _phrase_present(haystack: str, phrase: str) -> bool:
         rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])",
         haystack,
     ))
+
 
 async def _dataset_evidence_scores(
     svc,
@@ -163,6 +154,7 @@ async def _dataset_evidence_scores(
         scores[ds] = min(8.0, scores.get(ds, 0.0) + min(2.0, matched) * rank_signal)
     return scores
 
+
 def _collection_mention_scores(
     query: str,
     groups: dict[str, list[dict[str, Any]]],
@@ -192,6 +184,7 @@ def _collection_mention_scores(
         score += min(4.0, float(best_table_hit))
         scores[ds] = score
     return scores
+
 
 async def _resolve_tabular_scope(
     svc,
@@ -394,6 +387,7 @@ async def _resolve_tabular_scope(
         "reason": reason,
     }
 
+
 async def _resolve_tabular_selection(
     svc,
     message: str,
@@ -403,6 +397,7 @@ async def _resolve_tabular_selection(
     """Resolve one coherent dataset and return its candidate tables."""
     result = await svc._resolve_tabular_scope(message, preset, filters)
     return result["cards"], result["dataset_root"]
+
 
 async def _stream_tabular_unavailable(
     svc,
@@ -456,6 +451,7 @@ async def _stream_tabular_unavailable(
         "citations": [],
         "session_id": ctx.session_id,
     })
+
 
 async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, effort: str = "standard") -> AsyncIterator[RagEvent]:
     deep = str(effort or "").strip().lower() == "deep"
@@ -806,6 +802,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         "dataset_id": selected_dataset_id,
         "dataset_label": selected_dataset_label,
     })
+
 
 def _format_sql_answer(svc, question: str, columns: list[str], rows: list[dict[str, Any]], citations: list[dict[str, Any]]) -> str:
     cite = ""

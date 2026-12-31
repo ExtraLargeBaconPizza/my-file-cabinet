@@ -610,7 +610,3 @@ def cached_hardware_plan() -> dict[str, Any]:
     report = probe_hardware()
     catalog = load_model_catalog()
     return build_hardware_plan(report, catalog)
-
-
-def clear_hardware_plan_cache() -> None:
-    cached_hardware_plan.cache_clear()

@@ -95,7 +95,6 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
         "sheet_name": "Sheet1",
     }
     monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
-    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, cards: cards)
     monkeypatch.setattr(
         tabular_answerer_module,
         "validate_read_only_sql",

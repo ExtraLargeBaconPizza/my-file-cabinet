@@ -10,24 +10,15 @@ from typing import Any, AsyncIterator, Callable
 from backend.rag import conversation, document_answerer, tabular_answerer
 from backend.rag.agent import AgenticMultihop
 from backend.rag.context_manager import ContextManager
-from backend.rag.conversation import _is_standalone_query
-from backend.rag.document_answerer import _named_document_paths, _scope_hits_to_named_document
 from backend.rag.events import RagEvent
 from backend.rag.grounding import AnswerVerifier
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import get_domain_preset
 from backend.rag.router import IntentRouter
 from backend.rag.retriever import HybridRetriever
-from backend.rag.sql_prompt import (
-    _format_sql_value,
-    _prompt_token_estimate,
-    build_sql_user_prompt,
-)
 from backend.rag.sse import coerce_event
-from backend.rag.tabular_answerer import _extract_sql_from_text, _is_no_match_response
 from backend.rag.tabular_planner import (
     _card_record_details,
-    _pick_relevant_schema_cards,
     _query_identifiers,
     _references_table_identity,
     find_schema_cards,
@@ -35,6 +26,11 @@ from backend.rag.tabular_planner import (
     match_indexed_tabular_tables,
     select_tabular_schema_cards as _select_tabular_schema_cards_impl,
 )
+
+# Compatibility re-exports used by tests and older callers.
+from backend.rag.conversation import _is_standalone_query
+from backend.rag.document_answerer import _named_document_paths
+from backend.rag.sql_prompt import _format_sql_value, _prompt_token_estimate, build_sql_user_prompt
 from backend.storage.sqlite_store import get_connection
 
 

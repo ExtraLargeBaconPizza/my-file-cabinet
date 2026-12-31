@@ -298,7 +298,6 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
     return drafts, entities
 
 
-_LANCEDB_WRITE_LOCK = LANCEDB_WRITE_LOCK
 
 
 def _quoted_sql_values(values: list[str]) -> str:
@@ -324,7 +323,7 @@ def _upsert_rows_unlocked(table, rows: list[dict[str, Any]]) -> None:
 def upsert_chunks_to_lancedb(drafts: list[ChunkDraft], lancedb_dir: Path | None = None, *, batch_size: int = 1000) -> int:
     if not drafts:
         return 0
-    with _LANCEDB_WRITE_LOCK:
+    with LANCEDB_WRITE_LOCK:
         table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
         rows = [d.__dict__ for d in drafts]
         step = max(1, int(batch_size))
@@ -345,7 +344,7 @@ def replace_chunks_for_files(
         return {"added": 0, "deleted": 0}
     added = sum(len(drafts) for drafts in normalized.values())
     deleted = 0
-    with _LANCEDB_WRITE_LOCK:
+    with LANCEDB_WRITE_LOCK:
         table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
         rows = [d.__dict__ for drafts in normalized.values() for d in drafts]
         step = max(1, int(batch_size))
@@ -525,7 +524,7 @@ def delete_chunks_for_files(
     *,
     file_path_prefix: str | None = None,
 ) -> int:
-    with _LANCEDB_WRITE_LOCK:
+    with LANCEDB_WRITE_LOCK:
         return _delete_chunks_for_files_unlocked(file_ids, lancedb_dir, file_path_prefix=file_path_prefix)
 
 

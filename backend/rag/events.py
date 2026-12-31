@@ -46,23 +46,3 @@ class RagEvent:
 
     def with_data(self, **updates: Any) -> "RagEvent":
         return RagEvent(self.name, {**self.data, **updates})
-
-
-def status(message: str) -> RagEvent:
-    return RagEvent("status", {"message": message})
-
-
-def token(text: str) -> RagEvent:
-    return RagEvent("token", {"text": text})
-
-
-def thinking(text: str) -> RagEvent:
-    return RagEvent("thinking", {"text": text})
-
-
-def citations(items: list[dict[str, Any]]) -> RagEvent:
-    return RagEvent("citations", {"citations": items})
-
-
-def done(**payload: Any) -> RagEvent:
-    return RagEvent("done", dict(payload))

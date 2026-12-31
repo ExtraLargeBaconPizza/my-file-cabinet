@@ -13,7 +13,7 @@ def test_lancedb_write_lock_is_shared_between_store_and_indexer():
     from backend.ingestion import indexer
     from backend.storage import lancedb_store
 
-    assert indexer._LANCEDB_WRITE_LOCK is lancedb_store.LANCEDB_WRITE_LOCK
+    assert indexer.LANCEDB_WRITE_LOCK is lancedb_store.LANCEDB_WRITE_LOCK
 
 
 def test_indexer_upsert_waits_for_shared_lancedb_write_lock(monkeypatch):

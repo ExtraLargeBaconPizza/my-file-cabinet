@@ -103,7 +103,3 @@ def reset_logging() -> None:
 
 def is_configured() -> bool:
     return _CONFIGURED
-
-
-def log_file_path() -> Path:
-    return LOG_DIR / "backend.log"

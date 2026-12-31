@@ -12,7 +12,7 @@ from typing import Any
 
 import psutil
 
-from backend.config import BIN_DIR, MODEL_CATALOG_PATH, MODELS_DIR
+from backend.config import BIN_DIR, MODEL_CATALOG_PATH
 from backend.platform_support import default_llama_server_path, subprocess_platform_kwargs
 
 try:
@@ -324,17 +324,6 @@ def compute_cpu_ram_budget_gb(available_ram_gb: float) -> float:
 def load_model_catalog(path: Path = MODEL_CATALOG_PATH) -> dict[str, Any]:
     with path.open("r", encoding="utf-8-sig") as f:
         return json.load(f)
-
-
-def _resolve_local_model_path(filename: str, extra_dirs: list[Path] | None = None) -> str | None:
-    dirs = [MODELS_DIR, BIN_DIR]
-    if extra_dirs:
-        dirs = extra_dirs + dirs
-    for d in dirs:
-        p = d / filename
-        if p.exists():
-            return str(p)
-    return None
 
 
 def detect_gpus() -> list[GpuInfo]:

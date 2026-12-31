@@ -247,17 +247,8 @@ def set_runtime(runtime: AppRuntime | None) -> AppRuntime | None:
     return previous
 
 
-def reset_runtime() -> None:
-    global _RUNTIME
-    _RUNTIME = None
-
-
 def get_cancel_registry() -> CancelRegistry:
     runtime = _RUNTIME
     if runtime is not None:
         return runtime.cancel_registry
-    return _FALLBACK_CANCEL_REGISTRY
-
-
-def get_fallback_cancel_registry() -> CancelRegistry:
     return _FALLBACK_CANCEL_REGISTRY
