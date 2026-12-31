@@ -4,6 +4,7 @@ import asyncio
 
 from backend.rag.prompts import get_domain_preset
 from backend.rag.service import RAGService
+from backend.rag import tabular_answerer as tabular_answerer_module
 
 
 class _EmptyRetriever:
@@ -49,8 +50,8 @@ def test_scope_selection_rejects_many_noisy_tables_from_another_dataset(monkeypa
     cards = [strong] + noisy
     import backend.rag.service as service_module
 
-    monkeypatch.setattr(service_module, "list_indexed_table_cards", lambda **kwargs: [dict(c) for c in cards])
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda **kwargs: [dict(c) for c in cards])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [])
     svc = RAGService(llm=type("_Disabled", (), {"enabled": False})())
     svc.retriever = _EmptyRetriever()
 
@@ -89,8 +90,8 @@ def test_scope_selection_rejects_unrelated_tabular_datasets(monkeypatch):
         })
     import backend.rag.service as service_module
 
-    monkeypatch.setattr(service_module, "list_indexed_table_cards", lambda **kwargs: [dict(c) for c in cards])
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda **kwargs: [dict(c) for c in cards])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [])
     svc = RAGService(llm=type("_Disabled", (), {"enabled": False})())
     svc.retriever = _EmptyRetriever()
 

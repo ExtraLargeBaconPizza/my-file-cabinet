@@ -13,6 +13,7 @@ from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService
 from backend.storage.duckdb_store import get_duckdb_connection
 from backend.storage.sqlite_store import add_watched_folder, get_connection, init_sqlite
+from backend.rag import tabular_answerer as tabular_answerer_module
 
 
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
@@ -260,7 +261,7 @@ def test_tabular_success_event_contract(tmp_path: Path, monkeypatch):
             return R()
 
     monkeypatch.setattr(
-        service_module,
+        tabular_answerer_module,
         "find_schema_cards",
         lambda *args, **kwargs: [{
             "file_id": 1,

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from backend.rag.prompts import get_domain_preset
 from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService
+from backend.rag import tabular_answerer as tabular_answerer_module
 
 
 class _FakeLLM:
@@ -93,10 +94,10 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
         "table_name": "tbl_1_sheet1",
         "sheet_name": "Sheet1",
     }
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
     monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, cards: cards)
     monkeypatch.setattr(
-        service_module,
+        tabular_answerer_module,
         "validate_read_only_sql",
         lambda *args, **kwargs: SimpleNamespace(ok=False, reason="blocked", normalized_sql=""),
     )

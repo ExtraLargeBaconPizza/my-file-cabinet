@@ -6,6 +6,7 @@ from pathlib import Path
 
 from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
 from backend.storage.duckdb_store import get_duckdb_connection
+from backend.rag import tabular_answerer as tabular_answerer_module
 
 
 class FakeSQLLLM:
@@ -165,7 +166,7 @@ def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monke
 
     svc = RAGService(llm=FakeSQLChatLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
     monkeypatch.setattr(
-        service_module,
+        tabular_answerer_module,
         "find_schema_cards",
         lambda *args, **kwargs: [{
             "file_id": 1,
@@ -253,7 +254,7 @@ def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_tabl
             "sheet_name": "other",
         },
     ]
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: cards)
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: cards)
     monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
@@ -338,7 +339,7 @@ def test_rag_service_tabular_stream_joins_multiple_clinic_tables(tmp_path: Path,
     )
     assert {"patients", "encounters", "conditions", "medications"}.issubset({c["sheet_name"] for c in cards})
 
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [])
     sql = (
         "SELECT m.description, COUNT(*) AS n "
         "FROM tbl_4_medications m JOIN tbl_3_conditions c ON c.patient = m.patient "
@@ -407,7 +408,7 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
         "table_name": "tbl_1_sheet1",
         "sheet_name": "Sheet1",
     }
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
     monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
@@ -489,8 +490,8 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
         "dataset_root": str(tmp_path),
         "dataset_label": tmp_path.name,
     }
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
-    monkeypatch.setattr(service_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
 
     llm = RepairingSQLChatLLM()
     svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
@@ -600,7 +601,7 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
         "table_name": "tbl_1_sheet1",
         "sheet_name": "Sheet1",
     }
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
     monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(
@@ -749,7 +750,7 @@ def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tm
         "table_name": "tbl_1_sheet1",
         "sheet_name": "Sheet1",
     }
-    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
     monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
 
     svc = RAGService(llm=RaisingChatLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
