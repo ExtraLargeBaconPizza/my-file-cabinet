@@ -387,8 +387,10 @@ _TABULAR_QUESTION_CUE_RE = re.compile(
 
 def _is_analytical_question(question: str) -> bool:
     """Return True when a prose-only fallback must not stand in for SQL."""
-    from backend.rag.answer_policy import detect_question_shape
+    from backend.rag.answer_policy import detect_question_shape, is_definitional_question
 
+    if is_definitional_question(question):
+        return False
     if detect_question_shape(question) == "quantitative":
         return True
     return bool(_TABULAR_QUESTION_CUE_RE.search(str(question or "")))
@@ -1368,9 +1370,13 @@ class RAGService:
                 route.filters = {**route.filters, **filters}
             route.filters = _sanitize_route_filters(route.filters, sqlite_path=self.sqlite_path, query=message)
             if route.intent == "DIRECT_LOOKUP":
-                from backend.rag.answer_policy import detect_question_shape as _question_shape
+                from backend.rag.answer_policy import (
+                    detect_question_shape as _question_shape,
+                    is_definitional_question as _is_definitional,
+                )
 
-                matched_tables = [] if _question_shape(message) == "classification" else await asyncio.to_thread(
+                skip_promotion = _question_shape(message) == "classification" or _is_definitional(message)
+                matched_tables = [] if skip_promotion else await asyncio.to_thread(
                     match_indexed_tabular_tables,
                     message,
                     duckdb_path=self.duckdb_path,
@@ -1379,6 +1385,7 @@ class RAGService:
                     route.intent = "TABULAR_ANALYTICS"
                     route.thinking_level = "off"
                     route.thinking_enabled = False
+                    route.route_source = "table_metadata"
                     matched_names = ", ".join(
                         str(card.get("sheet_name") or card.get("table_name") or "") for card in matched_tables[:2]
                     )
@@ -1387,7 +1394,7 @@ class RAGService:
                         if route.reason
                         else f"indexed table metadata: {matched_names}"
                     )
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "thinking_level": route.thinking_level, "effort": effort_name, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind})
+            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "thinking_level": route.thinking_level, "effort": effort_name, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind, "route_source": route.route_source})
 
             if route.intent == "META":
                 async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):

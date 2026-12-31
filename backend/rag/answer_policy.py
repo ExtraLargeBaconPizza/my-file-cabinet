@@ -55,6 +55,19 @@ _SUMMARY_RE = re.compile(
 )
 
 
+_DEFINITIONAL_RE = re.compile(
+    r"\b(?:how\s+(?:is|are|was|were|does|do|can|could|should|would)\s+.{0,100}?"
+    r"\b(?:calculated|computed|defined|determined|measured|derived|priced)\b|"
+    r"what\s+(?:is|are|was|were)\s+the\s+(?:definition|meaning|objective|purpose|goal)\s+of\b|"
+    r"what\s+does\s+.{0,80}?\s+mean\b)",
+    re.IGNORECASE,
+)
+
+
+def is_definitional_question(question: str) -> bool:
+    return bool(_DEFINITIONAL_RE.search(str(question or "")))
+
+
 def detect_question_shape(question: str) -> QuestionShape:
     q = str(question or "").strip()
     if not q:

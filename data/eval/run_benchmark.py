@@ -991,6 +991,19 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         actual = str((r.get("route") or {}).get("intent") or "UNKNOWN")
         confusion[str(r.get("expected_intent"))][actual] += 1
     route_distribution = Counter(str((r.get("route") or {}).get("intent") or "UNKNOWN") for r in records)
+    source_intent: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for r in intent_cases:
+        source = str((r.get("route") or {}).get("route_source") or "unknown")
+        source_intent[source][1] += 1
+        if r.get("intent_correct"):
+            source_intent[source][0] += 1
+    intent_accuracy_by_source = {
+        source: {
+            "cases": total,
+            "accuracy_pct": pct(correct, total),
+        }
+        for source, (correct, total) in sorted(source_intent.items())
+    }
 
     return {
         "cases": n,
@@ -1009,6 +1022,7 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "intent_confusion_matrix": {
             expected: dict(actuals) for expected, actuals in sorted(confusion.items())
         },
+        "intent_accuracy_by_route_source": intent_accuracy_by_source,
         "route_distribution": dict(sorted(route_distribution.items())),
         "negative_cases": len(negative),
         "negative_accuracy_pct": pct(negative_correct, len(negative)),

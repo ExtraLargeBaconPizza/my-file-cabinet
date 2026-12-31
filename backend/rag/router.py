@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.rag.answer_policy import detect_question_shape
+from backend.rag.answer_policy import detect_question_shape, is_definitional_question
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.thinking import thinking_level_for_question
 
@@ -20,6 +20,7 @@ class RouteDecision:
     domain_hint: str = "general_business"
     meta_kind: str = ""
     thinking_level: str = ""
+    route_source: str = "heuristic"
 
     def __post_init__(self) -> None:
         if not self.thinking_level:
@@ -184,6 +185,18 @@ def _heuristic_route(query: str) -> RouteDecision | None:
             filters=filters,
             domain_hint=domain_hint,
             reason="heuristic: non-question request (grounded lookup)",
+            route_source="heuristic",
+        )
+
+    explicit_table_cue = bool(re.search(r"\b(?:spreadsheet|xlsx|csv|tsv|sheet|table|column|row|dataset)\b", ql))
+    if is_definitional_question(q) and not explicit_table_cue:
+        return RouteDecision(
+            intent="DIRECT_LOOKUP",
+            thinking_enabled=False,
+            filters=filters,
+            domain_hint=domain_hint,
+            reason="heuristic: definitional question",
+            route_source="definitional_rule",
         )
 
     if _looks_like_bridge_question(q):
@@ -277,7 +290,7 @@ class IntentRouter:
         if heur and (heur.intent == "META" or _heuristic_is_decisive(heur) or not use_llm or self.llm is None):
             return heur
         if not use_llm or self.llm is None:
-            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback"), query)
+            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="default fallback", route_source="fallback"), query)
 
         prompt = {
             "role": "system",
@@ -351,7 +364,14 @@ class IntentRouter:
                 subqueries=subqueries,
                 domain_hint=domain_hint,
                 meta_kind=(heur.meta_kind if heur and intent == "META" else ""),
+                route_source="llm",
             ), query)
+            explicit_table_cue = bool(re.search(r"\b(?:spreadsheet|xlsx|csv|tsv|sheet|table|column|row|dataset)\b", query.lower()))
+            if is_definitional_question(query) and not explicit_table_cue and intent == "TABULAR_ANALYTICS":
+                decision.intent = "DIRECT_LOOKUP"
+                decision.reason = "definitional question override"
+                decision.route_source = "definitional_rule"
+                decision = _with_thinking_level(decision, query)
             if heur is not None:
                 heur.domain_hint = domain_hint
             if heur and heur.intent == "META":
@@ -363,6 +383,7 @@ class IntentRouter:
                     filters=filters,
                     reason="llm meta rejected; grounded lookup fallback",
                     domain_hint=domain_hint,
+                    route_source="llm",
                 ), query)
             if heur and heur.intent == "MULTIHOP_REASONING" and heur.reason == "heuristic: multihop bridge" and intent != "MULTIHOP_REASONING":
                 return heur
@@ -374,4 +395,4 @@ class IntentRouter:
                     return heur
             return decision
         except Exception:
-            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="fallback after llm error"), query)
+            return heur or _with_thinking_level(RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="fallback after llm error", route_source="fallback"), query)

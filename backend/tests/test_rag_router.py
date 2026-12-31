@@ -295,3 +295,31 @@ def test_router_coerces_dict_subqueries_to_plain_strings():
     d = asyncio.run(router.route("What entity is the owner of Ciudad Deportiva located in?", use_llm=True))
     assert d.subqueries == ["Who owns Ciudad Deportiva?", "Where is it located?"]
     assert all("{'subquery'" not in s for s in d.subqueries)
+
+
+def test_router_routes_definitional_questions_to_direct_lookup():
+    router = IntentRouter(llm_client=None)
+    q = "How is the net average shell egg selling price calculated?"
+    d = asyncio.run(router.route(q, use_llm=False))
+    assert d.intent == "DIRECT_LOOKUP"
+    assert d.route_source == "definitional_rule"
+
+
+def test_router_overrides_llm_tabular_for_definitional_question():
+    class TabularLLM:
+        async def chat_completion(self, messages, **kwargs):
+            class R:
+                content = '{"intent":"TABULAR_ANALYTICS","domain":"accounting_finance","filters":{},"subqueries":[],"reason":"test"}'
+            return R()
+
+    router = IntentRouter(llm_client=TabularLLM())
+    d = asyncio.run(router.route("How is the net average shell egg selling price calculated?", use_llm=True))
+    assert d.intent == "DIRECT_LOOKUP"
+    assert d.route_source == "definitional_rule"
+
+
+def test_router_direct_lookup_does_not_treat_how_much_calculated_as_definitional():
+    router = IntentRouter(llm_client=None)
+    d = asyncio.run(router.route("How much was the average operating income from 2015 to 2019?", use_llm=False))
+    assert d.intent == "TABULAR_ANALYTICS"
+    assert d.route_source == "heuristic"

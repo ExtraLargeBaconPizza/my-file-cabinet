@@ -123,3 +123,15 @@ def test_group_summary_reports_unjudged_semantic_cases():
     assert summary["semantic_cases"] == 2
     assert summary["semantic_unjudged_cases"] == 1
     assert summary["llm_judge_cases"] == 1
+
+
+def test_group_summary_tracks_intent_accuracy_by_route_source():
+    mod = _load_benchmark_module()
+    records = [
+        _record(intent_correct=True, route={"intent": "DIRECT_LOOKUP", "route_source": "heuristic"}),
+        _record(intent_correct=False, route={"intent": "TABULAR_ANALYTICS", "route_source": "llm"}),
+        _record(intent_correct=True, route={"intent": "DIRECT_LOOKUP", "route_source": "llm"}),
+    ]
+    summary = mod._group_summary(records)
+    assert summary["intent_accuracy_by_route_source"]["heuristic"] == {"cases": 1, "accuracy_pct": 100.0}
+    assert summary["intent_accuracy_by_route_source"]["llm"] == {"cases": 2, "accuracy_pct": 50.0}
