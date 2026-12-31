@@ -7,9 +7,7 @@ The script is resumable: existing non-empty files are skipped.
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
 import sys
 import time
 import zipfile

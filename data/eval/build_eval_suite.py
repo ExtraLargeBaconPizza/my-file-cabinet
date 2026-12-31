@@ -20,7 +20,6 @@ import re
 import shutil
 import sys
 import tarfile
-import time
 import unicodedata
 import zipfile
 from collections import Counter, defaultdict

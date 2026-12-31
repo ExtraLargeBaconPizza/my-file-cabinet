@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   addFoldersBatch, clearCache, getFolders, removeFolder,
   rescanFolder, retryFailedFolder,
-  type Alert, type Folder, type IngestionProgress, type IngestionStatus,
+  type Folder, type IngestionProgress,
 } from "../../lib/api";
 import { useApp, type ThemePreference } from "../../store";
 import { FolderList } from "../folders/FolderList";
@@ -16,9 +16,6 @@ type Props = {
   onClose: () => void;
   onChanged: () => void | Promise<void>;
   onClearChat: () => void | Promise<void>;
-  backendOk: boolean;
-  alerts: Alert[];
-  ingestion: IngestionStatus | null;
   indexingProgress?: IngestionProgress | null;
   onPauseIndexing?: () => void | Promise<void>;
   onResumeIndexing?: () => void | Promise<void>;
@@ -40,7 +37,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendOk, alerts, ingestion, indexingProgress = null, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
+export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexingProgress = null, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
   const { theme, setTheme } = useApp();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderBusy, setFolderBusy] = useState(false);
@@ -56,11 +53,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, backendO
   useEffect(() => {
     if (!open) return;
     setFolderError(null);
-    void refreshFolders();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     void refreshFolders();
     const timer = window.setInterval(() => { void refreshFolders(); }, 2000);
     return () => window.clearInterval(timer);

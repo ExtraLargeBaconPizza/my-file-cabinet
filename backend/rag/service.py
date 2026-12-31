@@ -77,12 +77,6 @@ def _format_sql_value(value: Any, column: str, question: str) -> str:
     return text
 
 
-def _table_name_for(file_id: Any, sheet_name: Any) -> str:
-    from backend.storage.tabular_catalog import legacy_table_name
-
-    return legacy_table_name(file_id, sheet_name)
-
-
 def _profile_summary(profile: dict[str, Any]) -> str:
     if not isinstance(profile, dict) or not profile:
         return ""
@@ -570,13 +564,6 @@ def _query_tokens(text: str) -> set[str]:
         if len(canonical) >= 2:
             out.add(canonical)
     return out
-
-
-def _looks_like_table_ref(query: str, table_name: str, sheet_name: str, file_path: str) -> bool:
-    q = query.lower()
-    hay = " ".join([table_name, sheet_name, file_path]).lower()
-    tokens = [t for t in re.split(r"[^a-z0-9_]+", hay) if len(t) >= 4]
-    return any(t in q for t in tokens)
 
 
 def _has_tabular_cue(query: str) -> bool:
@@ -1583,30 +1570,6 @@ class RAGService:
         if thinking_level:
             payload["thinking_level"] = thinking_level
         return payload
-
-    def _tabular_schema_hits(self, query: str, limit: int = 6) -> list[Any]:
-        cards = find_schema_cards(query, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path, limit=limit)
-        hits: list[Any] = []
-        for c in cards:
-            hits.append(type("SchemaHit", (), {
-                "chunk_id": f"schema:{c.get('file_id')}:{c.get('sheet_name')}",
-                "file_id": int(c.get("file_id") or 0),
-                "file_path": str(c.get("file_path") or ""),
-                "folder_tag": "",
-                "file_type": Path(str(c.get("file_path") or "")).suffix.lower().lstrip("."),
-                "page_number": int(c.get("page_number") or 0),
-                "section_header": str(c.get("section_header") or "Table Schema"),
-                "effective_date": "",
-                "entities_json": "[]",
-                "text": str(c.get("text") or ""),
-                "bbox_json": str(c.get("bbox_json") or "[]"),
-                "score": 1.0,
-                "vector_score": 0.0,
-                "bm25_score": 0.0,
-                "rerank_score": 1.0,
-                "source": "schema_card",
-            })())
-        return hits
 
     async def _search_alternates(self, message: str, cancel_check: Callable[[], bool]) -> list[str]:
         original = str(message or "").strip()

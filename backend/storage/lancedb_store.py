@@ -6,7 +6,7 @@ from typing import Any
 
 import lancedb
 from lancedb.pydantic import LanceModel, Vector
-from lancedb.index import FTS
+
 
 from backend.config import LANCEDB_DIR
 

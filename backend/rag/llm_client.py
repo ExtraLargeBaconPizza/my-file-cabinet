@@ -9,12 +9,6 @@ import httpx
 
 
 @dataclass
-class LLMMessage:
-    role: str
-    content: str
-
-
-@dataclass
 class LLMResponse:
     content: str = ""
     thinking: str = ""
@@ -126,8 +120,6 @@ class LlamaCppClient:
             resp.raise_for_status()
             data = resp.json()
         data.setdefault("_briefcase", {})["thinking_fallback"] = used_fallback
-        content = ""
-        reasoning = ""
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
@@ -249,8 +241,5 @@ class LlamaCppClient:
                           max_tokens: int = 1024, enable_thinking: bool = False, extra: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         async for ev in self.stream_chat_completion(messages=messages, model=model, temperature=temperature, max_tokens=max_tokens, enable_thinking=enable_thinking, extra=extra):
             yield ev
-
-
-
 
 

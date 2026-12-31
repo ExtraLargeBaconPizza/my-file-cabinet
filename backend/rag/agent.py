@@ -264,26 +264,6 @@ class AgenticMultihop:
         )
         return _extract_json_array(resp.content)[:2]
 
-    async def synthesize(self, query: str, chunks: list[Any], *, preset, temperature: float | None = None) -> dict[str, Any]:
-        from backend.rag.prompts import build_system_prompt
-        context = "\n\n".join([
-            f"SOURCE chunk_id={c.chunk_id} file_id={c.file_id} page={c.page_number} path={c.file_path}\n{c.text}"
-            for c in chunks[:12]
-        ])
-        sys = build_system_prompt(preset)
-        user = (
-            f"Question: {query}\n\n"
-            f"Evidence:\n{context}\n\n"
-            "Answer using only evidence. Include inline citations in format [[cite:FILE_ID:PAGE:CHUNK_ID]]; copy the exact chunk_id from SOURCE headers (it may contain colons)."
-        )
-        resp = await self.llm.chat_completion(
-            messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}],
-            temperature=preset.temperature if temperature is None else temperature,
-            max_tokens=1600,
-            enable_thinking=True,
-        )
-        return {"answer": resp.content, "thinking": resp.thinking, "citations": _dedupe_citations(chunks[:12])}
-
     async def run(self, query: str, *, filters: dict[str, Any], preset, seed_subqueries: list[str] | None = None, deep: bool = False) -> dict[str, Any]:
         hop_top_k = 8 if deep else 6
         hop_candidate_k = 60 if deep else 35

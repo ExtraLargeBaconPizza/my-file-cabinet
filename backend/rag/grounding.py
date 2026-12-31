@@ -286,10 +286,6 @@ def _extract_number_mentions(text: str) -> list[NumberMention]:
     return mentions
 
 
-def _extract_numbers(text: str) -> list[float]:
-    return [mention.value for mention in _extract_number_mentions(text)]
-
-
 _SCALE_HINT_RE = re.compile(r"\b(thousand|million|billion|trillion)s?\b", re.IGNORECASE)
 
 
@@ -1208,10 +1204,6 @@ class AnswerVerifier:
         except Exception:
             max_chars = 8000
         return cls(llm_client, mode=str(chosen_mode), llm_timeout_s=timeout, max_evidence_chars=max_chars)
-
-    @property
-    def is_off(self) -> bool:
-        return self.mode == "off"
 
     async def verify(
         self,

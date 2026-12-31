@@ -254,46 +254,6 @@ def relationships_prompt(schema_cards: list[dict[str, Any]]) -> str:
     return "\n".join(lines[:40])
 
 
-def _scan_word(sql: str, start: int, words: tuple[str, ...]) -> tuple[int, str] | None:
-    n = len(sql)
-    i = start
-    quote: str | None = None
-    depth = 0
-    while i < n:
-        ch = sql[i]
-        if quote:
-            if ch == quote:
-                if quote == "'" and i + 1 < n and sql[i + 1] == "'":
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            continue
-        if ch == "(":
-            depth += 1
-            i += 1
-            continue
-        if ch == ")":
-            depth -= 1
-            i += 1
-            continue
-        if ch.isalpha() or ch == "_":
-            j = i
-            while j < n and (sql[j].isalnum() or sql[j] == "_"):
-                j += 1
-            word = sql[i:j].lower()
-            if word in words:
-                return i, word
-            i = j
-            continue
-        i += 1
-    return None
-
-
 def _split_top_level(text: str) -> list[str]:
     items: list[str] = []
     buf: list[str] = []
@@ -736,8 +696,9 @@ class DuckDBSQLTool:
                 raise ValueError(validation.reason)
             sql = validation.normalized_sql
             result = self.execute_read_only(sql, allowed_tables=allowed_tables)
-            if classify_result_problem(result, question):
-                raise ValueError(f"problematic result: {classify_result_problem(result, question)}")
+            problem = classify_result_problem(result, question)
+            if problem:
+                raise ValueError(f"problematic result: {problem}")
             return {"ok": True, "sql": sql, "result": result, "attempts": 1}
         except Exception as e:
             diagnostics = ""

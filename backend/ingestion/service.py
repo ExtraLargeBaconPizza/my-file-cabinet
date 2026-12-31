@@ -90,13 +90,6 @@ def _file_type_from_path(path: str) -> str:
     return Path(path).suffix.lower().lstrip('.')
 
 
-def _iso_mtime(path: Path) -> str:
-    try:
-        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
-    except Exception:
-        return datetime.now(timezone.utc).isoformat()
-
-
 def _folder_tag_for(path: str, watched_roots: list[str]) -> str:
     p = Path(path)
     best = ""
@@ -109,10 +102,6 @@ def _folder_tag_for(path: str, watched_roots: list[str]) -> str:
         except Exception:
             continue
     return Path(best).name if best else ""
-
-
-def _table_name(file_id: int, sheet_name: str, ordinal: int = 0) -> str:
-    return make_table_name(file_id, sheet_name, ordinal)
 
 
 def _purge_file_duckdb_rows(conn, file_id: int) -> None:
@@ -154,10 +143,6 @@ def _purge_file_duckdb_rows(conn, file_id: int) -> None:
 def _delete_duckdb_rows_for_file(duckdb_path: Path | None, file_id: int) -> None:
     with open_duckdb(duckdb_path) as conn:
         _purge_file_duckdb_rows(conn, file_id)
-
-
-def delete_duckdb_rows_for_file(duckdb_path: Path | None, file_id: int) -> None:
-    _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
 
 def _duckdb_bind_value(value: Any) -> Any:
@@ -206,13 +191,6 @@ def _insert_registered_frame(conn, table_name: str, frame: pd.DataFrame) -> None
         conn.execute(f'INSERT INTO "{safe_table}" SELECT * FROM {view}')
     finally:
         conn.unregister(view)
-
-
-def _cleanup_file_tables(conn, file_id: int) -> None:
-    try:
-        _purge_file_duckdb_rows(conn, file_id)
-    except Exception:
-        pass
 
 
 def _table_column_metadata(table: dict[str, Any], actual_types: dict[str, str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:

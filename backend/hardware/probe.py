@@ -77,13 +77,6 @@ def _bytes_to_gb(value: int | float | None) -> float:
     return round(float(value) / GB, 2)
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except Exception:
-        return default
-
-
 def detect_cpu() -> dict[str, Any]:
     name = platform.processor() or "Unknown CPU"
     avx2 = False
@@ -402,10 +395,6 @@ def cached_model_selection() -> dict[str, Any]:
     report = probe_hardware()
     catalog = load_model_catalog()
     return select_model_tier(report, catalog)
-
-
-def reset_model_selection_cache() -> None:
-    cached_model_selection.cache_clear()
 
 
 def detect_gpus() -> list[GpuInfo]:

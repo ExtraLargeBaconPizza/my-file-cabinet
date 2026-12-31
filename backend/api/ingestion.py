@@ -302,7 +302,6 @@ def rescan_folder(folder_id: int):
         conn.close()
 
     from backend.ingestion.service import purge_file
-    from backend.ingestion.filters import iter_allowed_files
     from backend.ingestion.utils import normalize_windows_path
 
     folder_path = str(folder.get("path", ""))

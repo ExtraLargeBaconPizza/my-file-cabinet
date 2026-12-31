@@ -662,20 +662,6 @@ class FolderWatcherService:
             watch = self.observer.schedule(handler, path, recursive=True)
             self._watches[path] = watch
 
-    def _scan_gate(self, cancel_event: threading.Event) -> bool:
-        while not cancel_event.is_set():
-            state = self.controller.state
-            if state == "paused":
-                time.sleep(0.1)
-                continue
-            if state == "indexing":
-                return True
-            return False
-        return False
-
-    def scan_all(self) -> None:
-        self._scan_pass(threading.Event())
-
     def _scan_pass(self, cancel_event: threading.Event) -> None:
         from backend.storage.purger import canonical_path
 
@@ -881,7 +867,4 @@ class FolderWatcherService:
                         restart = True
             if restart:
                 self.start_scan()
-
-    def schedule_path(self, path: str, action: str = "upsert") -> None:
-        self._debouncer.enqueue(path, action)
 

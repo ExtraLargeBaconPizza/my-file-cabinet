@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import email
 import mailbox
 import tarfile
 import zipfile

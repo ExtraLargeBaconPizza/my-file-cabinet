@@ -72,10 +72,6 @@ class IngestionController:
         with self._lock:
             return self._state
 
-    def set_processor(self, processor: Callable[..., Any]) -> None:
-        with self._lock:
-            self._processor = processor
-
     def _publish(self, event_type: str, data: dict[str, Any]) -> None:
         if self.event_bus is None:
             return
@@ -179,9 +175,6 @@ class IngestionController:
             "eta_seconds": eta_seconds,
             "active_folder": self._active_folder,
         }
-
-    def snapshot_locked(self) -> dict[str, Any]:
-        return self._snapshot_locked()
 
     def _emit_locked(self, event_type: str = "progress") -> None:
         self._publish(event_type, self._snapshot_locked())
@@ -293,15 +286,6 @@ class IngestionController:
             self._cond.notify_all()
             return scan_id
 
-    def set_scan_folder(self, folder: str, scan_id: int | None = None) -> None:
-        with self._cond:
-            if scan_id is not None and self._batch_id != scan_id:
-                return
-            if self._phase != "scanning":
-                return
-            self._active_folder = folder
-            self._emit_locked("progress")
-
     def is_current_batch(self, batch_id: int) -> bool:
         with self._lock:
             return self._batch_id == batch_id and self._state in (STATE_INDEXING, STATE_PAUSED)
@@ -327,57 +311,6 @@ class IngestionController:
             self._current_file = current_file
             self._emit_locked("progress")
 
-    def complete_scan(
-        self,
-        items: list[Any],
-        *,
-        scan_id: int,
-        action: str = "upsert",
-        active_folder: str = "",
-        processor: Callable[..., Any] | None = None,
-        finalizer: Callable[[], Any] | None = None,
-        progress_offset: int | None = None,
-    ) -> dict[str, Any]:
-        resolved = self._resolve_items(items, action, active_folder)
-        with self._cond:
-            if self._batch_id != scan_id or self._phase != "scanning" or self._cancel_event.is_set():
-                return self._snapshot_locked()
-            paused = self._state == STATE_PAUSED
-            if not resolved:
-                self._queue.clear()
-                self._state = STATE_IDLE
-                self._phase = "idle"
-                self._total = 0
-                self._processed = 0
-                self._current_file = None
-                self._active_folder = ""
-                self._started_at = None
-                self._paused_at = None
-                self._paused_total = 0.0
-                if self._pass_active and progress_offset is not None:
-                    self._pass_processed_offset = max(0, int(progress_offset))
-                self._emit_locked("progress")
-                self._cond.notify_all()
-                return self._snapshot_locked()
-            self._queue = deque(resolved)
-            self._total = len(resolved)
-            self._processed = 0
-            self._current_file = None
-            self._active_folder = resolved[0][2] or active_folder or self._active_folder
-            self._phase = "processing"
-            self._state = STATE_PAUSED if paused else STATE_INDEXING
-            self._finalizer = finalizer
-            if self._pass_active and progress_offset is not None:
-                self._pass_processed_offset = max(0, int(progress_offset))
-            workers = self._spawn_workers_locked(scan_id, processor or self._processor, self._cancel_event, finalizer)
-            snapshot = self._snapshot_locked()
-            self._emit_locked("progress")
-            if not paused:
-                self._cond.notify_all()
-        for thread in workers:
-            thread.start()
-        return snapshot
-
     def abort_scan(self, scan_id: int, *, progress_offset: int | None = None, emit: bool = True) -> dict[str, Any]:
         with self._cond:
             if self._batch_id != scan_id or self._phase != "scanning":
@@ -401,22 +334,6 @@ class IngestionController:
 
     enqueue_batch = start_batch
     submit = start_batch
-
-    def run_batch(
-        self,
-        files: list[Any] | tuple[Any, ...] | str,
-        *,
-        action: str = "upsert",
-        active_folder: str = "",
-        processor: Callable[..., Any] | None = None,
-    ) -> dict[str, Any]:
-        return self.start_batch(
-            files,
-            action=action,
-            active_folder=active_folder,
-            processor=processor,
-            blocking=True,
-        )
 
     def enqueue(
         self,

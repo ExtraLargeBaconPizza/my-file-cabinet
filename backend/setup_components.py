@@ -153,9 +153,9 @@ def build_setup_items(selection: dict[str, Any] | None = None) -> list[dict[str,
                 "filename": str(vlm["mmproj"]),
                 "repo_id": vlm.get("repo_id"),
                 "total_bytes": 0,
-            "model_id": f"{vlm_name} projector",
-            "role": "vlm_mmproj",
-        })
+                "model_id": f"{vlm_name} projector",
+                "role": "vlm_mmproj",
+            })
 
     reranker = selection.get("reranker") or {}
     if isinstance(reranker, dict) and reranker.get("filename"):
@@ -204,7 +204,3 @@ def setup_missing_items(
         if size <= 0:
             missing.append(item)
     return missing
-
-
-def setup_incomplete(*, models_dir: Path | None = None) -> bool:
-    return bool(setup_missing_items(models_dir=models_dir, include_optional=False) or missing_ocr_packages())

@@ -32,25 +32,6 @@ export type TestCaseDomain = {
   cases: TestCase[];
 };
 
-export type IndexingStatusResponse = {
-  indexing_mode: string;
-  workers: number;
-  hash_workers: number;
-  ocr: { available: boolean; backend: string; version: string };
-  vlm: { available: boolean; version: string };
-  embedding: {
-    selected_backend: string;
-    available: boolean;
-    effective_backend: string;
-    version: string;
-    model?: string | null;
-    model_name?: string | null;
-    tier?: string | null;
-    tier_policy?: string | null;
-    expected_model?: string | null;
-  };
-};
-
 export type ModelInfo = {
   name?: string;
   filename?: string;
@@ -187,28 +168,6 @@ export type DownloadProgress = {
   warnings?: string[];
 };
 
-export type ActiveModel = {
-  name?: string;
-  filename?: string;
-  path?: string;
-  size_bytes?: number;
-  sha256?: string;
-  quant?: string;
-  vram_footprint_gb?: number;
-  source?: string;
-  verified?: boolean;
-  imported_at?: string;
-};
-
-export type ModelStatus = {
-  loaded_model?: string | null;
-  active_model?: ActiveModel | null;
-  download?: DownloadProgress;
-  server?: Record<string, any>;
-  gpu_mutex?: Record<string, any>;
-  [key: string]: any;
-};
-
 const BASE = ((import.meta as any).env?.VITE_API_BASE as string | undefined) || "http://127.0.0.1:8000";
 
 async function j<T>(r: Response): Promise<T> {
@@ -231,16 +190,10 @@ export const getTestCaseDomains = () => fetch(`${BASE}/api/dev/test-cases`).then
 export const getSettings = (signal?: AbortSignal) => fetch(`${BASE}/api/system/settings`, { signal }).then(j<Settings>);
 export const saveSettings = (payload: Partial<Settings>) => fetch(`${BASE}/api/system/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(j<Settings & { ok: boolean }>);
 export const getHardware = () => fetch(`${BASE}/api/system/hardware`).then(j<HardwareResponse>);
-export const getModelsStatus = () => fetch(`${BASE}/api/system/models/status`).then(j<ModelStatus>);
 export const getModelDownloadStatus = () => fetch(`${BASE}/api/system/models/download/status`).then(j<DownloadProgress>);
-export const startModelDownload = (payload: { repo_id?: string; filename?: string; url?: string; total_bytes?: number; expected_sha256?: string; model_id?: string }) =>
-  fetch(`${BASE}/api/system/models/download`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(j<{ ok: boolean } & DownloadProgress>);
 export const startModelSetup = () =>
   fetch(`${BASE}/api/system/models/setup`, { method: "POST" }).then(j<{ ok: boolean } & DownloadProgress>);
 export const getAlerts = () => fetch(`${BASE}/api/system/alerts`).then(j<{ alerts: Alert[]; metrics: any }>);
-export const getIndexingStatus = () => fetch(`${BASE}/api/system/indexing/status`).then(j<IndexingStatusResponse>);
-export const getDiagnostics = () => fetch(`${BASE}/api/system/diagnostics`).then(j<any>);
-export const diagnosticsExportUrl = () => `${BASE}/api/system/diagnostics/export`;
 export const optimizeMemory = () => fetch(`${BASE}/api/system/alerts/optimize`, { method: "POST" }).then(j<any>);
 export const clearCache = () => fetch(`${BASE}/api/system/cache/clear`, { method: "POST" }).then(j<{ ok: boolean }>);
 export const getFolders = () => fetch(`${BASE}/api/folders`).then(j<{ folders: Folder[] }>);
@@ -254,17 +207,12 @@ export const getFileInventory = (params: { query?: string; status?: string; fold
   const suffix = q.toString();
   return fetch(`${BASE}/api/files/inventory${suffix ? `?${suffix}` : ""}`).then(j<{ files: FileInventoryItem[]; total: number; limit: number; offset: number }>);
 };
-export const addFolder = (path: string) => fetch(`${BASE}/api/folders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }).then(j<{ folder: Folder }>);
 export const addFoldersBatch = (paths: string[]) =>
   fetch(`${BASE}/api/folders/batch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }) }).then(j<{ folders: Folder[]; progress: any }>);
 export const removeFolder = (id: number) => fetch(`${BASE}/api/folders/${id}`, { method: "DELETE" }).then(j<{ ok: boolean; removed_files?: number; removed_chunks?: number }>);
 export const rescanFolder = (id: number) => fetch(`${BASE}/api/folders/${id}/rescan`, { method: "POST" }).then(j<{ ok: boolean; folder?: Folder }>);
 export const retryFailedFolder = (id: number) =>
   fetch(`${BASE}/api/folders/${id}/retry-failed`, { method: "POST" }).then(j<{ ok: boolean; queued_files: number }>);
-export const reembedDocuments = () =>
-  fetch(`${BASE}/api/ingestion/reembed`, { method: "POST" }).then(j<{ ok: boolean; queued_files: number; embedding_version?: string }>);
-export const removeFolderByPath = (path: string) =>
-  fetch(`${BASE}/api/folders/remove`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }).then(j<{ ok: boolean; removed_files?: number; removed_chunks?: number }>);
 export const getIngestionStatus = () => fetch(`${BASE}/api/ingestion/status`).then(j<IngestionStatus>);
 export const pauseIngestion = () => fetch(`${BASE}/api/ingestion/pause`, { method: "POST" }).then(j<IngestionProgress & { ok: boolean }>);
 export const resumeIngestion = () => fetch(`${BASE}/api/ingestion/resume`, { method: "POST" }).then(j<IngestionProgress & { ok: boolean }>);
@@ -277,12 +225,6 @@ export const previewFile = (params: { file_id?: number; path?: string; page?: nu
   if (params.page) q.set("page", String(params.page));
   if (params.chunk_id) q.set("chunk_id", params.chunk_id);
   return fetch(`${BASE}/api/files/preview?${q.toString()}`).then(j<any>);
-};
-export const fileContentUrl = (params: { file_id?: number; path?: string }) => {
-  const q = new URLSearchParams();
-  if (params.file_id != null) q.set("file_id", String(params.file_id));
-  if (params.path) q.set("path", params.path);
-  return `${BASE}/api/files/content?${q.toString()}`;
 };
 
 export function streamSse<T>(path: string, onEvent: (data: T) => void, onError?: () => void): () => void {

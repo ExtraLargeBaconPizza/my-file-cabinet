@@ -376,7 +376,6 @@ def extract_pipe_tables(text: str, *, name_prefix: str = "table") -> list[dict[s
 
 
 def table_schema_block(table: dict[str, Any], *, page_number: int = 0):
-    from backend.ingestion.parsers.base import ParseBlock
     from backend.ingestion.parsers.tabular_parser import TabularParser
 
     block = TabularParser()._schema_card_block(table)

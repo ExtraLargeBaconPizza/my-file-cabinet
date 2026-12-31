@@ -69,17 +69,7 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
           subscribe();
           return;
         }
-        setStarting(true);
-        try {
-          const started = await startModelSetup();
-          if (!activeRef.current) return;
-          setProgress(started);
-          subscribe();
-        } catch (e: any) {
-          if (activeRef.current) setError(String(e?.message || e));
-        } finally {
-          if (activeRef.current) setStarting(false);
-        }
+        await beginSetup();
       } catch (e: any) {
         if (activeRef.current) setError(String(e?.message || e));
       } finally {

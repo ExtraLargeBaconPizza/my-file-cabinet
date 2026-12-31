@@ -320,19 +320,6 @@ def update_file_scan_state(conn: sqlite3.Connection, file_id: int, *, mtime_epoc
         conn.commit()
 
 
-def list_inventory_for_folder(conn: sqlite3.Connection, folder_path: str) -> list[dict[str, Any]]:
-    from backend.storage.purger import canonical_path, path_is_within
-
-    folder_norm = canonical_path(folder_path)
-    rows = conn.execute("SELECT * FROM file_inventory").fetchall()
-    out: list[dict[str, Any]] = []
-    for r in rows:
-        d = dict(r)
-        if str(d.get("folder_tag") or "").strip() == Path(folder_path).name or path_is_within(str(d.get("path") or ""), folder_norm):
-            out.append(d)
-    return out
-
-
 def delete_file_inventory(conn: sqlite3.Connection, file_id: int) -> None:
     conn.execute("DELETE FROM file_inventory WHERE file_id = ?", (file_id,))
     conn.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
@@ -387,11 +374,6 @@ def add_watched_folder(conn: sqlite3.Connection, path: str) -> dict[str, Any]:
     conn.commit()
     row = conn.execute("SELECT * FROM watched_folders WHERE path=?", (path,)).fetchone()
     return dict(row)
-
-
-def remove_watched_folder(conn: sqlite3.Connection, folder_id: int) -> None:
-    conn.execute("DELETE FROM watched_folders WHERE id=?", (folder_id,))
-    conn.commit()
 
 
 def get_setting(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:

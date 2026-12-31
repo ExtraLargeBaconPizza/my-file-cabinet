@@ -20,7 +20,6 @@ function AppInner() {
   const {
     backendOk,
     folders,
-    ingestion,
     indexingProgress,
     warnings,
     alerts,
@@ -173,9 +172,6 @@ function AppInner() {
         onClose={() => setDrawerOpen(false)}
         onChanged={refreshAll}
         onClearChat={chat.handleClearChat}
-        backendOk={backendOk}
-        alerts={alerts}
-        ingestion={ingestion}
         indexingProgress={indexingProgress}
         onPauseIndexing={handlePauseIndexing}
         onResumeIndexing={handleResumeIndexing}

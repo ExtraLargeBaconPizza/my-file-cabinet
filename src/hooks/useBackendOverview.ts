@@ -14,7 +14,6 @@ import {
   type Alert,
   type Folder,
   type IngestionProgress,
-  type IngestionStatus,
   type RuntimeConfig,
   type TestCaseDomain,
 } from "../lib/api";
@@ -22,7 +21,6 @@ import {
 export function useBackendOverview(refreshHardware: () => Promise<void>) {
   const [backendOk, setBackendOk] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [ingestion, setIngestion] = useState<IngestionStatus | null>(null);
   const [indexingProgress, setIndexingProgress] = useState<IngestionProgress | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -43,7 +41,6 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
       try {
         const status = await getIngestionStatus();
         if (epoch === ingestionEpochRef.current) {
-          setIngestion(status);
           if (status.indexing) {
             setIndexingProgress((current) => ({
               ...(current || { total_files: 0, processed_files: 0, folders: [], current_file: null, warnings: [], percent: 0, status: "idle" }),
@@ -101,10 +98,7 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
     source.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
-        if (payload?.data) {
-          if (payload.type === "snapshot" || payload.type === "progress") setIngestion(payload.data);
-          if (payload.data.warnings) setWarnings(payload.data.warnings);
-        }
+        if (payload?.data?.warnings) setWarnings(payload.data.warnings);
       } catch {
         return;
       }
@@ -144,7 +138,6 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
   return {
     backendOk,
     folders,
-    ingestion,
     indexingProgress,
     warnings,
     alerts,

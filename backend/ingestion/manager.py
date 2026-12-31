@@ -26,9 +26,6 @@ class IngestionManager:
         self.watcher.stop()
         self._started = False
 
-    def is_busy(self) -> bool:
-        return self.controller.state in ("indexing", "paused")
-
     def pause_indexing(self) -> dict:
         return self.controller.pause()
 
