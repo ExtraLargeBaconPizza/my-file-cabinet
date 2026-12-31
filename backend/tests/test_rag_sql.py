@@ -670,3 +670,111 @@ def test_json_safe_value_converts_non_finite_floats_to_strings():
     assert _json_safe_value(float("inf")) == "inf"
     assert _json_safe_value(float("nan")) == "nan"
     assert _json_safe_value(1.5) == 1.5
+
+
+def test_build_sql_user_prompt_fits_context_with_many_schema_cards():
+    from backend.rag.service import _prompt_token_estimate, build_sql_user_prompt
+    from backend.rag.sql_tool import SQL_SYSTEM_PROMPT
+
+    cards = []
+    for index in range(20):
+        column_names = [f"column_{col}" for col in range(60)]
+        cards.append({
+            "file_id": index + 1,
+            "file_path": rf"C:\data\dataset\table_{index}.csv",
+            "table_name": f"tbl_{index}_table_{index}",
+            "sheet_name": f"table_{index}",
+            "row_count": 5000,
+            "column_names": column_names,
+            "column_headers": [f"Column {col}" for col in range(60)],
+            "column_types": {name: "VARCHAR" for name in column_names},
+            "profiles": {
+                name: {
+                    "distinct_count": 120,
+                    "null_count": 3,
+                    "top_values": [{"value": f"value-{row}", "count": row} for row in range(6)],
+                }
+                for name in column_names
+            },
+            "row_labels": [f"row label {row} with descriptive text" for row in range(120)],
+            "context_text": "long context " * 60,
+            "sample_rows": ['{"column_0": "' + ("sample " * 40) + '"}'] * 2,
+        })
+    user = build_sql_user_prompt(
+        message="How many rows are in the dataset?",
+        dataset_root=r"C:\data\dataset",
+        schema_cards=cards,
+        rel_text="tbl_0 joins tbl_1 on column_0",
+        entity_hints="Resolved value: Acme Corp",
+        guidance="Use COUNT(*) for row counts.",
+        n_ctx=8192,
+        max_tokens=1200,
+    )
+    total_prompt_tokens = _prompt_token_estimate(SQL_SYSTEM_PROMPT) + _prompt_token_estimate(user)
+    assert total_prompt_tokens <= 8192 - 1200
+    assert "How many rows are in the dataset?" in user
+    assert "tbl_0_table_0" in user
+    assert "tbl_19_table_19" in user
+
+
+def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tmp_path: Path, monkeypatch):
+    from backend.rag import service as service_module
+    from backend.rag.prompts import get_domain_preset
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    class RaisingChatLLM:
+        enabled = True
+
+        async def chat_completion(self, messages, **kwargs):
+            raise RuntimeError("Local model request failed (400): request (24185 tokens) exceeds the available context size (8192 tokens)")
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_sheet1(vendor VARCHAR, amount DOUBLE)")
+        conn.execute("INSERT INTO tbl_1_sheet1 VALUES ('Acme', 100.0)")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "ledger.xlsx"),
+        "section_header": "Table Schema: Sheet1",
+        "text": "Table: Sheet1\nRows: 1\nColumns:\nvendor, amount",
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+    }
+    monkeypatch.setattr(service_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(service_module, "_pick_relevant_schema_cards", lambda query, found: found)
+
+    svc = RAGService(llm=RaisingChatLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "How many rows are in the Sheet1 table?",
+                get_domain_preset("general_business"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert any("could not compute" in ev for ev in events)
+    assert "fallback_blocked" in events[-1]
+    assert "sql_generation_failed" in events[-1]

@@ -105,6 +105,175 @@ def _profile_summary(profile: dict[str, Any]) -> str:
     return ("; " + "; ".join(parts)) if parts else ""
 
 
+_SQL_PROMPT_CHARS_PER_TOKEN = 2.7
+
+
+def _prompt_token_estimate(text: str) -> int:
+    if not text:
+        return 0
+    return max(1, math.ceil(len(text) / _SQL_PROMPT_CHARS_PER_TOKEN))
+
+
+def _trim_prompt_text(text: str, max_tokens: int) -> str:
+    if not text or max_tokens <= 0:
+        return ""
+    if _prompt_token_estimate(text) <= max_tokens:
+        return text
+    max_chars = max(0, int(max_tokens * _SQL_PROMPT_CHARS_PER_TOKEN))
+    if max_chars <= 0:
+        return ""
+    suffix = "\n[...trimmed for context window...]"
+    if max_chars <= len(suffix):
+        return text[:max_chars]
+    return text[: max_chars - len(suffix)].rstrip() + suffix
+
+
+def _compact_sql_schema_card(card: dict[str, Any]) -> str:
+    table_name = str(card.get("table_name") or "")
+    column_names = [str(name) for name in (card.get("column_names") or []) if str(name)]
+    if not column_names:
+        raw = str(card.get("text") or "")
+        if table_name and f"DuckDB table: {table_name}" not in raw:
+            raw = f"DuckDB table: {table_name}\n{raw}"
+        return raw
+    column_types = card.get("column_types") if isinstance(card.get("column_types"), dict) else {}
+    headers = [str(h) for h in (card.get("column_headers") or [])]
+    header_aligned = len(headers) == len(column_names)
+    columns: list[str] = []
+    for index, name in enumerate(column_names[:120]):
+        original = headers[index] if header_aligned else ""
+        label = f"{original} [{name}]" if original and original != name else name
+        columns.append(f"{label} ({column_types.get(name) or 'VARCHAR'})")
+    lines = [
+        f"Source file: {card.get('file_path') or ''}",
+        f"DuckDB table: {table_name}",
+        f"Table: {card.get('sheet_name') or ''}",
+        f"Rows: {int(card.get('row_count') or 0)}",
+        "Columns: " + ", ".join(columns),
+    ]
+    return "\n".join(lines)
+
+
+def _sql_schema_card_details(card: dict[str, Any]) -> str:
+    parts: list[str] = []
+    context_text = str(card.get("context_text") or "").strip()
+    if context_text:
+        parts.append("Context: " + context_text[:300])
+    row_labels = [str(label) for label in (card.get("row_labels") or []) if str(label).strip()]
+    if row_labels:
+        parts.append("Row labels: " + "; ".join(row_labels[:15])[:500])
+    profiles = card.get("profiles") if isinstance(card.get("profiles"), dict) else {}
+    profile_parts: list[str] = []
+    for name in card.get("column_names") or []:
+        profile = profiles.get(str(name))
+        if isinstance(profile, dict):
+            summary = _profile_summary(profile).lstrip("; ").strip()
+            if summary:
+                profile_parts.append(f"{name}: {summary}")
+    if profile_parts:
+        parts.append("Profiles: " + "; ".join(profile_parts)[:800])
+    samples = [str(row) for row in (card.get("sample_rows") or []) if str(row).strip()]
+    if samples:
+        parts.append("Sample rows:\n- " + "\n- ".join(sample[:300] for sample in samples[:2]))
+    return "\n".join(parts)
+
+
+def _fit_sql_schema_text(schema_cards: list[dict[str, Any]], max_tokens: int) -> str:
+    if not schema_cards or max_tokens <= 0:
+        return ""
+    briefs = [_compact_sql_schema_card(card) for card in schema_cards]
+    total_tokens = sum(_prompt_token_estimate(brief) for brief in briefs)
+    remaining = max_tokens
+    blocks: list[str] = []
+    if total_tokens <= max_tokens:
+        detail_remaining = max(20, max_tokens - total_tokens - 20)
+        for brief, card in zip(briefs, schema_cards):
+            if not brief:
+                continue
+            blocks.append(brief)
+            details = _sql_schema_card_details(card)
+            if details and detail_remaining > 60:
+                detail_budget = min(detail_remaining - 20, 260)
+                piece = _trim_prompt_text(details, detail_budget)
+                if piece:
+                    blocks.append(piece)
+                    detail_remaining -= _prompt_token_estimate(piece)
+        return "\n\n".join(blocks)
+    per_card = max(0, (max_tokens - 20) // len(briefs))
+    if per_card >= 60:
+        for brief in briefs:
+            if remaining <= 0:
+                break
+            piece = _trim_prompt_text(brief, min(per_card, remaining))
+            if not piece:
+                continue
+            blocks.append(piece)
+            remaining -= _prompt_token_estimate(piece) + 2
+        return "\n\n".join(blocks)
+    for brief in briefs:
+        if remaining <= 20:
+            break
+        piece = _trim_prompt_text(brief, remaining)
+        if not piece:
+            continue
+        blocks.append(piece)
+        remaining -= _prompt_token_estimate(piece) + 2
+    return "\n\n".join(blocks)
+
+
+def build_sql_user_prompt(
+    *,
+    message: str,
+    dataset_root: str,
+    schema_cards: list[dict[str, Any]],
+    rel_text: str,
+    entity_hints: str,
+    guidance: str,
+    n_ctx: int,
+    max_tokens: int,
+    extra_tail: str = "",
+) -> str:
+    prefix = (
+        f"Question:\n{message}\n\nSelected dataset: {dataset_root or 'unknown'}"
+        "\n\nAvailable table schemas:\n"
+    )
+    tail = "\n\nSQL:"
+    available = max(
+        256,
+        int(n_ctx or 8192)
+        - _prompt_token_estimate(SQL_SYSTEM_PROMPT)
+        - max(int(max_tokens), int((n_ctx or 8192) * 0.10))
+        - 256,
+    )
+    entity_text = _trim_prompt_text(entity_hints, min(1100, int(available * 0.22))) if entity_hints else ""
+    joins_text = _trim_prompt_text(rel_text, min(650, int(available * 0.14))) if rel_text else ""
+    guidance_text = _trim_prompt_text(guidance, min(320, int(available * 0.07))) if guidance else ""
+    extra_text = _trim_prompt_text(extra_tail, min(1400, int(available * 0.30))) if extra_tail else ""
+
+    def fixed_sections() -> str:
+        sections = []
+        if joins_text:
+            sections.append("\n\nLikely joins (only use joins implied by the question):\n" + joins_text)
+        if entity_text:
+            sections.append("\n\nResolved entity matches (authoritative; use these exact stored values):\n" + entity_text)
+        if guidance_text:
+            sections.append("\n\nCalculation guidance:\n" + guidance_text)
+        if extra_text:
+            sections.append(extra_text)
+        return "".join(sections) + tail
+
+    suffix = fixed_sections()
+    schema_budget = available - _prompt_token_estimate(prefix) - _prompt_token_estimate(suffix)
+    if schema_budget < 320:
+        entity_text = ""
+        joins_text = ""
+        guidance_text = ""
+        suffix = fixed_sections()
+        schema_budget = available - _prompt_token_estimate(prefix) - _prompt_token_estimate(suffix)
+    schema_text = _fit_sql_schema_text(schema_cards, max(160, schema_budget)) if schema_budget > 0 else ""
+    return prefix + schema_text + suffix
+
+
 def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True, dataset_id: str | None = None) -> list[dict[str, Any]]:
     """Return schema, provenance, and profile metadata for indexed DuckDB tables."""
     from backend.storage.duckdb_store import open_duckdb
@@ -1813,6 +1982,8 @@ class RAGService:
                 if cancel_check():
                     was_cancelled = True
                     break
+                if ev["type"] == "error":
+                    raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
                 if ev["type"] == "token":
                     answer_parts.append(ev["text"])
                     yield _sse("token", {"text": ev["text"]})
@@ -1844,6 +2015,8 @@ class RAGService:
                     if cancel_check():
                         was_cancelled = True
                         break
+                    if ev["type"] == "error":
+                        raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
                     if ev["type"] == "token":
                         answer_parts.append(ev["text"])
                         yield _sse("token", {"text": ev["text"]})
@@ -2486,22 +2659,39 @@ class RAGService:
             "entity_hints": entity_hints,
         })
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
-        schema_text = "\n\n".join(c["text"] for c in schema_cards)
         rel_text = relationships_prompt(schema_cards)
         guidance = calculation_guidance(message)
         sys = SQL_SYSTEM_PROMPT
         sql_max_tokens = 1800 if deep else 1200
-        user = (
-            f"Question:\n{message}\n\nSelected dataset: {selected_dataset_root or 'unknown'}\n\n"
-            f"Available table schemas:\n{schema_text}"
-            + (f"\n\nLikely joins (only use joins implied by the question):\n{rel_text}" if rel_text else "")
-            + (f"\n\nResolved entity matches (authoritative; use these exact stored values):\n{entity_hints}" if entity_hints else "")
-            + (f"\n\nCalculation guidance:\n{guidance}" if guidance else "")
-            + "\n\nSQL:"
-        )
+        n_ctx = self._n_ctx()
+
+        def _sql_user_prompt(extra_tail: str = "") -> str:
+            return build_sql_user_prompt(
+                message=message,
+                dataset_root=selected_dataset_root,
+                schema_cards=schema_cards,
+                rel_text=rel_text,
+                entity_hints=entity_hints,
+                guidance=guidance,
+                n_ctx=n_ctx,
+                max_tokens=sql_max_tokens,
+                extra_tail=extra_tail,
+            )
+
+        user = _sql_user_prompt()
         sql_text = ""
         if self.llm.enabled:
-            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
+            try:
+                resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
+            except Exception:
+                if _is_analytical_question(message):
+                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="sql_generation_failed"):
+                        yield ev
+                else:
+                    yield _sse("status", {"message": "The table query could not be generated; searching local documents instead..."})
+                    async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
+                        yield ev
+                return
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -2532,37 +2722,41 @@ class RAGService:
                 "rows": [],
                 "error": "",
             })
-            repair_user = (
-                user
-                + f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
+            repair_user = _sql_user_prompt(
+                f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
                 "Return corrected SQL only, or NO_MATCH if no table fits."
             )
-            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
-            if cancel_check():
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
-                return
-            if _is_no_match_response(str(resp2.content or "")):
-                if _is_analytical_question(message):
-                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+            resp2 = None
+            try:
+                resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
+            except Exception:
+                yield _sse("status", {"message": "The table query could not be repaired; using the previous attempt."})
+            if resp2 is not None:
+                if cancel_check():
+                    yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                    return
+                if _is_no_match_response(str(resp2.content or "")):
+                    if _is_analytical_question(message):
+                        async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                            yield ev
+                        return
+                    yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                    async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                         yield ev
                     return
-                yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield ev
-                return
-            repaired_sql_text = _extract_sql_from_text(resp2.content)
-            validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
-            semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
-            if not validation.ok or semantic_issue:
-                yield _sse("sql_attempt", {
-                    "attempt": 0,
-                    "stage": "preflight_repair",
-                    "sql": repaired_sql_text,
-                    "problem": validation.reason if not validation.ok else semantic_issue,
-                    "columns": [],
-                    "rows": [],
-                    "error": "",
-                })
+                repaired_sql_text = _extract_sql_from_text(resp2.content)
+                validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
+                semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
+                if not validation.ok or semantic_issue:
+                    yield _sse("sql_attempt", {
+                        "attempt": 0,
+                        "stage": "preflight_repair",
+                        "sql": repaired_sql_text,
+                        "problem": validation.reason if not validation.ok else semantic_issue,
+                        "columns": [],
+                        "rows": [],
+                        "error": "",
+                    })
         if not validation.ok or semantic_issue:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="invalid_sql"):
@@ -2620,54 +2814,58 @@ class RAGService:
                 problem_detail = "a multi-part question returned NULL for one or more requested values"
             else:
                 problem_detail = problem
-            fix_user = (
-                user
-                + f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem_detail}\n"
+            fix_user = _sql_user_prompt(
+                f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem_detail}\n"
                 + (f"\nDiagnostics:\n{diagnostics}\n" if diagnostics else "")
                 + "\nReturn corrected SQL only, or NO_MATCH if no table fits. "
                 "Verify exact table and column names, null handling, join keys, and value formats against the profiles and diagnostics; "
                 "when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately. "
                 "Return all requested facts in one row when possible."
             )
-            resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
-            if cancel_check():
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
-                return
-            raw_fixed = (resp3.content or "").strip()
-            if _is_no_match_response(raw_fixed):
-                if _is_analytical_question(message):
-                    async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+            resp3 = None
+            try:
+                resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
+            except Exception:
+                yield _sse("status", {"message": "The table query repair failed; using the previous result."})
+            if resp3 is not None:
+                if cancel_check():
+                    yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                    return
+                raw_fixed = (resp3.content or "").strip()
+                if _is_no_match_response(raw_fixed):
+                    if _is_analytical_question(message):
+                        async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                            yield ev
+                        return
+                    yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                    async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                         yield ev
                     return
-                yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
-                async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield ev
-                return
-            fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
-            if fixed_validation.ok:
-                try:
-                    fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
-                    fixed_problem = classify_result_problem(fixed_result, message)
-                    yield _sse("sql_attempt", {
-                        "attempt": 2,
-                        "sql": fixed_validation.normalized_sql,
-                        "problem": fixed_problem,
-                        "columns": list(fixed_result.get("columns") or []),
-                        "rows": list(fixed_result.get("rows") or [])[:5],
-                        "error": "",
-                    })
-                    if fixed_problem in ("", "zero_result") or result is None:
-                        result = fixed_result
-                        sql = fixed_validation.normalized_sql
-                except Exception as exc:
-                    yield _sse("sql_attempt", {
-                        "attempt": 2,
-                        "sql": fixed_validation.normalized_sql,
-                        "problem": "execution_error",
-                        "columns": [],
-                        "rows": [],
-                        "error": str(exc),
-                    })
+                fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
+                if fixed_validation.ok:
+                    try:
+                        fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
+                        fixed_problem = classify_result_problem(fixed_result, message)
+                        yield _sse("sql_attempt", {
+                            "attempt": 2,
+                            "sql": fixed_validation.normalized_sql,
+                            "problem": fixed_problem,
+                            "columns": list(fixed_result.get("columns") or []),
+                            "rows": list(fixed_result.get("rows") or [])[:5],
+                            "error": "",
+                        })
+                        if fixed_problem in ("", "zero_result") or result is None:
+                            result = fixed_result
+                            sql = fixed_validation.normalized_sql
+                    except Exception as exc:
+                        yield _sse("sql_attempt", {
+                            "attempt": 2,
+                            "sql": fixed_validation.normalized_sql,
+                            "problem": "execution_error",
+                            "columns": [],
+                            "rows": [],
+                            "error": str(exc),
+                        })
         if result is None:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):

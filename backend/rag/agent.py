@@ -195,12 +195,15 @@ class AgenticMultihop:
             "Include one query per bridge hop; for relational questions consider alternative relationship paths.\n"
             f"Question: {query}"
         )
-        resp = await self.llm.chat_completion(
-            messages=[{"role": "system", "content": "Return JSON array of subqueries only."}, {"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=220,
-            enable_thinking=False,
-        )
+        try:
+            resp = await self.llm.chat_completion(
+                messages=[{"role": "system", "content": "Return JSON array of subqueries only."}, {"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=220,
+                enable_thinking=False,
+            )
+        except Exception:
+            return [query]
         subs = _extract_json_array(resp.content)
         subs = [s.strip() for s in subs if s.strip()]
         if not subs:
@@ -256,12 +259,15 @@ class AgenticMultihop:
             "retrieval is needed, return [].\n"
             f"Question: {query}\nEvidence:\n{context}"
         )
-        resp = await self.llm.chat_completion(
-            messages=[{"role": "system", "content": "Return JSON array of retrieval queries only."}, {"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=150,
-            enable_thinking=False,
-        )
+        try:
+            resp = await self.llm.chat_completion(
+                messages=[{"role": "system", "content": "Return JSON array of retrieval queries only."}, {"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=150,
+                enable_thinking=False,
+            )
+        except Exception:
+            return []
         return _extract_json_array(resp.content)[:2]
 
     async def run(self, query: str, *, filters: dict[str, Any], preset, seed_subqueries: list[str] | None = None, deep: bool = False) -> dict[str, Any]:

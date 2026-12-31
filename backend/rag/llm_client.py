@@ -74,6 +74,48 @@ class LlamaCppClient:
     def _endpoint(self) -> str:
         return f"{self.base_url}/v1/chat/completions"
 
+    @staticmethod
+    def _should_retry_without_thinking_control(status_code: int, body: str) -> bool:
+        if status_code != 400:
+            return False
+        text = (body or "").lower()
+        if "exceed_context_size" in text or "exceeds the available context size" in text:
+            return False
+        return any(
+            marker in text
+            for marker in (
+                "chat_template_kwargs",
+                "enable_thinking",
+                "chat_template",
+                "unknown field",
+                "unrecognized",
+            )
+        )
+
+    @staticmethod
+    def _request_error_text(status_code: int, body: str) -> str:
+        detail = (body or "").strip()
+        try:
+            payload = json.loads(detail)
+            if isinstance(payload, dict):
+                error = payload.get("error")
+                if isinstance(error, dict):
+                    detail = str(error.get("message") or detail)
+                elif isinstance(error, str):
+                    detail = error
+        except Exception:
+            pass
+        if len(detail) > 600:
+            detail = detail[:600].rstrip() + "..."
+        return f"Local model request failed ({status_code}): {detail}" if detail else f"Local model request failed ({status_code})"
+
+    @staticmethod
+    def _request_error(resp: httpx.Response, body: str) -> RuntimeError:
+        detail = (body or "").strip()
+        if not detail:
+            detail = resp.reason_phrase
+        return RuntimeError(LlamaCppClient._request_error_text(resp.status_code, detail))
+
     def _build_payload(self, *, messages: list[dict[str, str]], model: str, temperature: float, max_tokens: int,
                        enable_thinking: bool, stream: bool, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -111,13 +153,17 @@ class LlamaCppClient:
             resp = await client.post(self._endpoint(), json=payload)
             used_fallback = False
             if resp.status_code >= 400:
+                body = resp.text
+                if not self._should_retry_without_thinking_control(resp.status_code, body):
+                    raise self._request_error(resp, body)
                 # fallback: retry without chat_template_kwargs and with /think suffix
                 payload2 = dict(payload)
                 payload2.pop("chat_template_kwargs", None)
                 payload2["messages"] = self._fallback_messages(messages, enable_thinking)
                 resp = await client.post(self._endpoint(), json=payload2)
+                if resp.status_code >= 400:
+                    raise self._request_error(resp, resp.text)
                 used_fallback = True
-            resp.raise_for_status()
             data = resp.json()
         data.setdefault("_briefcase", {})["thinking_fallback"] = used_fallback
         choice = (data.get("choices") or [{}])[0]
@@ -142,15 +188,18 @@ class LlamaCppClient:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             async with client.stream("POST", self._endpoint(), json=payload) as resp:
                 if resp.status_code >= 400:
+                    body = (await resp.aread()).decode("utf-8", errors="ignore")
+                    if not self._should_retry_without_thinking_control(resp.status_code, body):
+                        yield {"type": "error", "status_code": resp.status_code, "body": body}
+                        return
                     # fallback: retry without chat_template_kwargs and with /think suffix
-                    body = await resp.aread()
                     payload2 = dict(payload)
                     payload2.pop("chat_template_kwargs", None)
                     payload2["messages"] = self._fallback_messages(messages, enable_thinking)
                     async with client.stream("POST", self._endpoint(), json=payload2) as resp2:
                         if resp2.status_code >= 400:
-                            body2 = await resp2.aread()
-                            yield {"type": "error", "status_code": resp2.status_code, "body": body2.decode("utf-8", errors="ignore") or body.decode("utf-8", errors="ignore")}
+                            body2 = (await resp2.aread()).decode("utf-8", errors="ignore")
+                            yield {"type": "error", "status_code": resp2.status_code, "body": body2 or body}
                             return
                         async for ev in self._iter_sse_chat(resp2, thinking_fallback=True):
                             yield ev
