@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useApp } from "../../store";
-import { tierDescription } from "../../lib/constants";
+import { planDescription } from "../../lib/constants";
 import { ArrowRightIcon, Button, CheckIcon, LoaderIcon, MyFileCabiNetMark } from "../ui";
 
 export function WelcomeStep({ onNext }: { onNext: () => void | Promise<void> }) {
@@ -10,7 +10,7 @@ export function WelcomeStep({ onNext }: { onNext: () => void | Promise<void> }) 
     if (!hardware) void refreshHardware();
   }, [hardware, refreshHardware]);
 
-  const tier = hardware?.model_selection;
+  const plan = hardware?.hardware_plan;
   const ready = Boolean(hardware);
 
   return (
@@ -27,7 +27,7 @@ export function WelcomeStep({ onNext }: { onNext: () => void | Promise<void> }) 
         </span>
         <div className="min-w-0">
           <div className="text-sm font-medium text-ink">{ready ? "Hardware Evaluated" : "Checking your computer..."}</div>
-          <div className="mt-0.5 text-xs leading-5 text-muted">{tierDescription(tier?.tier)}</div>
+          <div className="mt-0.5 text-xs leading-5 text-muted">{planDescription(plan)}</div>
         </div>
       </div>
 

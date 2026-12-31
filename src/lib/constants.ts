@@ -1,6 +1,16 @@
-export function tierDescription(tier?: string): string {
-  if (!tier) return "Checking your computer and getting everything ready...";
-  return "The ideal model settings have been selected for your device";
+import type { HardwarePlan } from "./api";
+
+export function planDescription(plan?: HardwarePlan | null): string {
+  const llm = plan?.llm;
+  if (!plan || !llm) return "Checking your computer and getting everything ready...";
+  const model = llm.name || "Qwen";
+  const quant = llm.quant ? ` (${llm.quant})` : "";
+  const context = llm.n_ctx ? `${Math.round(llm.n_ctx / 1024)}K context` : "";
+  const device = plan.device?.name || "your device";
+  if (llm.target === "hybrid") {
+    return `${model}${quant} with ${context} — optimized for ${device} with part of the model in system RAM`;
+  }
+  return `${model}${quant}${context ? ` with ${context}` : ""} — optimized for ${device}`;
 }
 
 export function formatBytes(bytes?: number | null): string {

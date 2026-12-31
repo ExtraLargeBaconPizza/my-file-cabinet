@@ -16,7 +16,7 @@ import { useChatController } from "./hooks/useChatController";
 import { optimizeMemory } from "./lib/api";
 
 function AppInner() {
-  const { settings, refreshHardware, startupError, retryStartup } = useApp();
+  const { settings, hardware, refreshHardware, startupError, retryStartup } = useApp();
   const {
     backendOk,
     folders,
@@ -36,6 +36,8 @@ function AppInner() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const devMode = runtimeConfig?.profile === "dev";
+  const chatDuringIndexing = hardware?.hardware_plan?.residency?.chat_during_indexing;
+  const blockChatForIndexing = Boolean(indexingBusy && chatDuringIndexing === false);
 
   if (!settings) {
     return (
@@ -58,7 +60,7 @@ function AppInner() {
   const testCasePicker = runtimeConfig?.test_case_selection && testCaseDomains.length > 0 ? (
     <TestCasePicker
       domains={testCaseDomains}
-      disabled={chat.busy}
+      disabled={chat.busy || blockChatForIndexing}
       onSelect={chat.handleTestCaseSelect}
     />
   ) : null;
@@ -70,13 +72,15 @@ function AppInner() {
       onSend={chat.onSend}
       busy={chat.busy}
       onStop={chat.stopChat}
+      disabled={blockChatForIndexing}
+      disabledReason="Indexing is using the graphics memory. Chat will be available when it finishes."
       textareaRef={chat.composerRef}
     />
   );
 
   const warningsBanner = <WarningsBanner warnings={warnings} />;
   const processingNotice = (
-    <ProcessingNotice indexingBusy={indexingBusy} indexingPaused={indexingPaused} />
+    <ProcessingNotice indexingBusy={indexingBusy} indexingPaused={indexingPaused} chatBlocked={blockChatForIndexing} />
   );
 
   const handleOptimizeMemory = async () => {

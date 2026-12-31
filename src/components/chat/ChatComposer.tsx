@@ -7,27 +7,31 @@ type Props = {
   onSend: () => void | Promise<void>;
   busy: boolean;
   onStop: () => void;
+  disabled?: boolean;
+  disabledReason?: string;
   textareaRef?: RefObject<HTMLTextAreaElement>;
 };
 
-export function ChatComposer({ input, onInputChange, onSend, busy, onStop, textareaRef }: Props) {
+export function ChatComposer({ input, onInputChange, onSend, busy, onStop, disabled = false, disabledReason, textareaRef }: Props) {
   return (
-    <div className="flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle">
+    <div className={disabled ? "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 opacity-70" : "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle"}>
       <textarea
         ref={textareaRef}
         value={input}
+        disabled={disabled}
         onChange={(event) => onInputChange(event.target.value)}
         onKeyDown={(event) => {
+          if (disabled) return;
           if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             void onSend();
           }
         }}
-        placeholder="Ask a question about your connected files..."
+        placeholder={disabled ? (disabledReason || "Please wait while indexing finishes...") : "Ask a question about your connected files..."}
         rows={3}
-        autoFocus
+        autoFocus={!disabled}
         aria-label="Ask a question about your connected files"
-        className="h-full max-h-56 min-h-[84px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted"
+        className="h-full max-h-56 min-h-[84px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted disabled:cursor-not-allowed"
       />
       <div className="flex shrink-0 items-end">
         {busy ? (
@@ -44,9 +48,9 @@ export function ChatComposer({ input, onInputChange, onSend, busy, onStop, texta
           <IconButton
             variant="primary"
             onClick={() => void onSend()}
-            disabled={!input.trim()}
+            disabled={disabled || !input.trim()}
             aria-label="Send"
-            title="Send"
+            title={disabled ? (disabledReason || "Indexing in progress") : "Send"}
             className="h-9 w-9 rounded-full"
           >
             <ArrowRightIcon className="h-4 w-4" />

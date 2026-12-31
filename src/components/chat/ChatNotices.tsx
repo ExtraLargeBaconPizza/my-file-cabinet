@@ -27,14 +27,20 @@ export function WarningsBanner({ warnings }: WarningsBannerProps) {
 type ProcessingNoticeProps = {
   indexingBusy: boolean;
   indexingPaused: boolean;
+  chatBlocked?: boolean;
 };
 
-export function ProcessingNotice({ indexingBusy, indexingPaused }: ProcessingNoticeProps) {
+export function ProcessingNotice({ indexingBusy, indexingPaused, chatBlocked = false }: ProcessingNoticeProps) {
   if (!indexingBusy) return null;
+  const message = chatBlocked
+    ? "File processing is using the graphics memory. You can ask questions as soon as it finishes."
+    : indexingPaused
+      ? "File processing is paused. You can still ask about files that are already indexed."
+      : "Processing your files in the background. You can keep chatting.";
   return (
     <div className="mb-2 flex items-center gap-2 text-xs text-muted" aria-live="polite">
       <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin" />
-      <span>{indexingPaused ? "File processing is paused. You can still ask about files that are already indexed." : "Processing your files in the background. You can keep chatting."}</span>
+      <span>{message}</span>
     </div>
   );
 }

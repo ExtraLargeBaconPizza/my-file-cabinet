@@ -5,8 +5,11 @@ Private, local-first desktop RAG application (Tauri + React + FastAPI + local ll
 ## What it does
 - Indexes multiple local folders (documents, spreadsheets, JSON, images, emails/archives where supported).
 - Answers only from connected files, with grounded direct document citations and a split-pane source viewer.
-- Includes a searchable Connected Files browser for opening sources directly; chat stays available while files are processed in the background.
-- Auto-selects model/runtime settings based on hardware and monitors memory pressure.
+- Includes a searchable Connected Files browser for opening sources directly; chat availability during background indexing follows the machine memory plan.
+- Automatically selects Qwen models, quantization, context window, and memory layout for the detected hardware, and monitors memory pressure.
+
+## Hardware/model catalog attribution
+The local hardware and model sizing catalog is derived from the StudioTV LLM VRAM Calculator (https://studiotvai.com/llm-vram-calculator), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Generated snapshot metadata records the attribution and source rules version. Regenerate the snapshot with `.\backend\.venv\Scripts\python -m backend.hardware.catalog_sync`.
 
 ## Prerequisites
 - Windows 10/11 x64 (cross-platform code supports macOS/Linux development and future builds)

@@ -33,6 +33,7 @@ export type TestCaseDomain = {
 };
 
 export type ModelInfo = {
+  id?: string;
   name?: string;
   filename?: string;
   repo_id?: string;
@@ -40,9 +41,60 @@ export type ModelInfo = {
   quant?: string;
   ctx_default?: number;
   target?: string;
+  placement?: string;
   local_path?: string | null;
   note?: string;
   params_b?: number;
+  parameters_b?: number;
+  active_parameters_b?: number | null;
+  max_context?: number;
+  n_ctx?: number;
+  n_gpu_layers?: number;
+  n_cpu_moe?: number;
+  moe_cache_mib?: number;
+  cache_type_k?: string;
+  cache_type_v?: string;
+  gpu_memory_gb?: number;
+  ram_memory_gb?: number;
+  total_memory_gb?: number;
+  estimated_tps?: number;
+  files?: { filename: string; source_filename?: string; size_bytes?: number }[];
+};
+
+export type ResidencyPolicy = {
+  policy?: "high_memory" | "low_memory" | string;
+  high_memory_device?: boolean;
+  chat_during_indexing?: boolean;
+  aux_resident_on_gpu?: boolean;
+  embedding_ingest_placement?: string;
+  embedding_query_placement?: string;
+  reranker_on_gpu?: boolean;
+  leftover_gpu_gb?: number;
+};
+
+export type HardwarePlan = {
+  device?: {
+    id?: string | null;
+    name?: string | null;
+    family?: string | null;
+    kind?: string;
+    memory_gb?: number;
+    bandwidth_tbs?: number | null;
+    unified_memory?: boolean;
+  };
+  budget_basis?: string;
+  safe_budget_gb?: number;
+  display_attached?: boolean;
+  selected_gpu_name?: string | null;
+  llm?: ModelInfo;
+  embedding?: ModelInfo;
+  embedding_backend?: string;
+  reranker?: ModelInfo;
+  vlm?: ModelInfo;
+  vlm_policy?: { on_demand?: boolean; installed_at_setup?: boolean; concurrent_with_main_llm?: boolean; note?: string };
+  residency?: ResidencyPolicy;
+  estimated_baseline_tps?: number;
+  notes?: string[];
 };
 
 export type HardwareResponse = {
@@ -56,19 +108,7 @@ export type HardwareResponse = {
     gpus: { name: string; vendor: string; vram_total_gb: number; vram_free_gb: number; is_display_active?: boolean }[];
     selected_gpu: { name: string; vram_total_gb: number } | null;
   };
-  model_selection: {
-    tier: string;
-    safe_vram_budget_gb: number;
-    budget_basis?: string;
-    selected_gpu_name?: string | null;
-    llm?: ModelInfo;
-    embedding?: ModelInfo;
-    embedding_backend?: string;
-    reranker?: ModelInfo;
-    vlm?: ModelInfo;
-    vlm_policy?: { on_demand?: boolean; installed_at_setup?: boolean; concurrent_with_main_llm?: boolean; note?: string };
-    notes?: string[];
-  };
+  hardware_plan: HardwarePlan;
 };
 
 export type Folder = { id: number; path: string; enabled: number; file_count?: number; indexed_count?: number; error_count?: number; warning_count?: number; last_error?: string | null; status?: string };
