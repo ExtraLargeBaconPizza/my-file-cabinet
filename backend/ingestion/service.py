@@ -35,7 +35,7 @@ from backend.ingestion import ocr as ocr_module
 from backend.ingestion.embeddings import embedding_version_for, resolve_embedder
 from backend.ingestion.extraction_cache import EXTRACTOR_VERSION, get_cached_extraction, store_cached_extraction
 from backend.ingestion.formats import classify_file
-from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, delete_chunks_for_file, upsert_chunks_to_lancedb
+from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, delete_chunks_for_file, replace_chunks_for_file
 from backend.ingestion.parsers.audio_parser import AudioParser
 from backend.ingestion.parsers.container_parser import ContainerParser
 from backend.ingestion.parsers.document_parser import DocumentParser
@@ -591,15 +591,20 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             blocks, tables = b2, tables + t2
             warnings.extend(w2)
 
-        # Replace previous derived rows only after parsing succeeded. DuckDB table
-        # replacement is staged and transactional inside _store_tabular_in_duckdb.
-        if existing is not None:
-            if chunk_batcher is not None:
-                chunk_batcher.stage_delete(file_id)
-            else:
-                delete_chunks_for_file(file_id, lancedb_dir)
-            delete_entity_links_for_file(conn, file_id, commit=True)
+        # Derive all chunks/entities (including embeddings) before touching existing
+        # derived stores so parse or embedding failures leave old data intact.
+        drafts, entities = chunk_parse_blocks(
+            file_id=file_id,
+            file_path=path_str,
+            folder_tag=folder_tag,
+            file_type=file_type,
+            blocks=blocks,
+            embedder=effective_embedder,
+            embed=True,
+            effective_date=modified_at[:10],
+        )
 
+        # DuckDB replacement is staged and transactional inside _store_tabular_in_duckdb.
         if tables:
             try:
                 _store_tabular_in_duckdb(
@@ -619,26 +624,20 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
         elif existing is not None:
             _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
-        # chunk/index into LanceDB and entities into SQLite
-        drafts, entities = chunk_parse_blocks(
-            file_id=file_id,
-            file_path=path_str,
-            folder_tag=folder_tag,
-            file_type=file_type,
-            blocks=blocks,
-            embedder=effective_embedder,
-            embed=chunk_batcher is None,
-            effective_date=modified_at[:10],
-        )
+        # LanceDB: upsert new chunk rows first, then delete stale rows for this file.
         if chunk_batcher is not None:
+            if existing is not None and not drafts:
+                chunk_batcher.stage_delete(file_id)
             chunk_batcher.stage_drafts(drafts)
         else:
-            upsert_chunks_to_lancedb(drafts, lancedb_dir)
-        if entities:
-            insert_entity_links(conn, file_id, entities, commit=False)
+            replace_chunks_for_file(file_id, drafts, lancedb_dir)
 
         warning_text = "; ".join([w for w in warnings if w]) or None
         status = "warning" if warning_text else "indexed"
+        # SQLite commit last: entity links and the final inventory status share one transaction.
+        delete_entity_links_for_file(conn, file_id, commit=False)
+        if entities:
+            insert_entity_links(conn, file_id, entities, commit=False)
         upsert_file_inventory(
             conn,
             path=path_str,
@@ -663,6 +662,10 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
         conn.commit()
         return {"status": status, "file_id": file_id, "path": path_str, "chunks": len(drafts), "tables": len(tables), "warning": warning_text, "action": reason or "indexed"}
     except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         logger.exception("Ingestion failed for %s: %s", path_str, e)
         # best-effort mark failure
         try:

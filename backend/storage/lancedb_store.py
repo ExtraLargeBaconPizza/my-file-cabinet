@@ -145,13 +145,15 @@ def recreate_chunks_table(db_dir: Path = LANCEDB_DIR):
     return table
 
 
-def _valid_inventory_ids() -> set[int] | None:
+def _valid_inventory_ids(db_path: Path | None = None) -> set[int] | None:
     try:
         from backend.storage.sqlite_store import get_connection
 
-        conn = get_connection()
+        conn = get_connection(db_path) if db_path else get_connection()
         try:
-            rows = conn.execute("SELECT file_id FROM file_inventory").fetchall()
+            rows = conn.execute(
+                "SELECT file_id FROM file_inventory WHERE ingestion_status IN ('indexed','warning')"
+            ).fetchall()
             return {int(r["file_id"]) for r in rows}
         finally:
             conn.close()
@@ -160,7 +162,7 @@ def _valid_inventory_ids() -> set[int] | None:
         return None
 
 
-def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
+def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR, *, sqlite_path: Path | None = None) -> bool:
     """Verify the chunks table is readable and drop stale derived chunks.
 
     Returns ``False`` when the table had to be recreated, which means callers
@@ -189,25 +191,29 @@ def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
         return False
 
     try:
-        valid_ids = _valid_inventory_ids()
+        valid_ids = _valid_inventory_ids() if sqlite_path is None else _valid_inventory_ids(sqlite_path)
         if valid_ids is not None:
-            if not valid_ids:
-                if table.count_rows() > 0:
-                    db.drop_table("chunks")
-                    table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
-                    _create_indexes(table)
-                    return False
-            else:
-                id_column = table_to_arrow(table, columns=["file_id"])
-                table_ids = {int(fid) for fid in id_column.column("file_id").to_pylist()}
-                if table_ids - valid_ids:
-                    stale = len(table_ids - valid_ids)
-                    df = table_to_pandas(table)
-                    df = df[df["file_id"].isin(valid_ids)]
-                    db.drop_table("chunks")
-                    table = db.create_table("chunks", data=df, schema=ChunkRecord, mode="overwrite")
-                    ensure_chunks_indexes(table, build_vector=False)
-                    logger.info("Pruned %d stale chunk file ids from the chunk table", stale)
+            existing_rows = table.count_rows()
+            if not existing_rows:
+                return True
+            id_column = table_to_arrow(table, columns=["file_id"])
+            table_ids = {int(fid) for fid in id_column.column("file_id").to_pylist()}
+            stale_ids = sorted(table_ids - valid_ids)
+            if stale_ids:
+                removed = 0
+                for start in range(0, len(stale_ids), 200):
+                    chunk = stale_ids[start:start + 200]
+                    predicate = "file_id IN (" + ",".join(str(int(fid)) for fid in chunk) + ")"
+                    try:
+                        removed += int(table.count_rows(filter=predicate))
+                    except Exception:
+                        pass
+                    table.delete(predicate)
+                logger.info(
+                    "Pruned %d stale chunk file ids (%d rows) from the chunk table",
+                    len(stale_ids),
+                    removed,
+                )
     except Exception as exc:
         logger.warning("Chunk table stale-id cleanup failed: %s", exc)
     return True

@@ -301,6 +301,26 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
 _LANCEDB_WRITE_LOCK = threading.RLock()
 
 
+def _quoted_sql_values(values: list[str]) -> str:
+    return ",".join("'" + str(value).replace("'", "''") + "'" for value in values)
+
+
+def _upsert_rows_unlocked(table, rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
+    try:
+        table.merge_insert("chunk_id").when_matched_update_all().when_not_matched_insert_all().execute(rows)
+        return
+    except Exception:
+        ids = [str(row.get("chunk_id") or "") for row in rows if row.get("chunk_id")]
+        if ids:
+            try:
+                table.delete("chunk_id IN (" + _quoted_sql_values(ids) + ")")
+            except Exception:
+                pass
+        table.add(rows)
+
+
 def upsert_chunks_to_lancedb(drafts: list[ChunkDraft], lancedb_dir: Path | None = None, *, batch_size: int = 1000) -> int:
     if not drafts:
         return 0
@@ -309,12 +329,48 @@ def upsert_chunks_to_lancedb(drafts: list[ChunkDraft], lancedb_dir: Path | None 
         rows = [d.__dict__ for d in drafts]
         step = max(1, int(batch_size))
         for start in range(0, len(rows), step):
-            table.add(rows[start:start + step])
+            _upsert_rows_unlocked(table, rows[start:start + step])
         return len(rows)
 
 
+def replace_chunks_for_files(
+    replacements: dict[int, list[ChunkDraft]],
+    lancedb_dir: Path | None = None,
+    *,
+    batch_size: int = 1000,
+) -> dict[str, int]:
+    """Upsert new chunks first, then delete chunks that are stale for each file."""
+    normalized = {int(file_id): list(drafts or []) for file_id, drafts in (replacements or {}).items()}
+    if not normalized:
+        return {"added": 0, "deleted": 0}
+    added = sum(len(drafts) for drafts in normalized.values())
+    deleted = 0
+    with _LANCEDB_WRITE_LOCK:
+        table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
+        rows = [d.__dict__ for drafts in normalized.values() for d in drafts]
+        step = max(1, int(batch_size))
+        for start in range(0, len(rows), step):
+            _upsert_rows_unlocked(table, rows[start:start + step])
+        for file_id, drafts in normalized.items():
+            new_ids = [str(d.chunk_id) for d in drafts if str(getattr(d, "chunk_id", "") or "")]
+            if new_ids:
+                predicate = f"file_id = {file_id} AND chunk_id NOT IN ({_quoted_sql_values(new_ids)})"
+            else:
+                predicate = f"file_id = {file_id}"
+            try:
+                deleted += int(table.count_rows(filter=predicate))
+            except Exception:
+                pass
+            table.delete(predicate)
+    return {"added": added, "deleted": deleted}
+
+
+def replace_chunks_for_file(file_id: int, drafts: list[ChunkDraft], lancedb_dir: Path | None = None) -> dict[str, int]:
+    return replace_chunks_for_files({int(file_id): list(drafts or [])}, lancedb_dir)
+
+
 class ChunkWriteBatcher:
-    """Collects chunk writes for a multi-file ingestion batch to avoid tiny LanceDB commits."""
+    """Collects chunk replacements for a multi-file ingestion batch."""
 
     def __init__(self, lancedb_dir: Path | None = None, *, max_files: int = 64, max_drafts: int = 2000, max_seconds: float = 2.0, embedder: Any = None):
         self.lancedb_dir = lancedb_dir
@@ -322,52 +378,56 @@ class ChunkWriteBatcher:
         self.max_drafts = max(1, int(max_drafts))
         self.max_seconds = max(0.1, float(max_seconds))
         self.embedder = embedder
-        self._delete_ids: set[int] = set()
-        self._drafts: list[ChunkDraft] = []
+        self._replacements: dict[int, list[ChunkDraft]] = {}
         self._files = 0
         self._started_at = time.monotonic()
         self._lock = threading.Lock()
 
+    def pending_file_ids(self) -> list[int]:
+        with self._lock:
+            return sorted(self._replacements)
+
     def stage_delete(self, file_id: int) -> None:
         with self._lock:
-            self._delete_ids.add(int(file_id))
+            self._replacements.setdefault(int(file_id), [])
 
     def stage_drafts(self, drafts: list[ChunkDraft]) -> None:
         with self._lock:
             self._files += 1
-            if drafts:
-                self._drafts.extend(drafts)
+            for draft in drafts:
+                self._replacements.setdefault(int(draft.file_id), []).append(draft)
+
+    def _draft_count_locked(self) -> int:
+        return sum(len(drafts) for drafts in self._replacements.values())
 
     def should_flush(self) -> bool:
         with self._lock:
-            if self._files >= self.max_files or len(self._drafts) >= self.max_drafts:
+            if self._files >= self.max_files or self._draft_count_locked() >= self.max_drafts:
                 return True
             return (time.monotonic() - self._started_at) >= self.max_seconds
 
     def flush(self) -> dict[str, int]:
         with self._lock:
-            if not self._delete_ids and not self._drafts:
+            if not self._replacements:
                 self._files = 0
                 self._started_at = time.monotonic()
                 return {"deleted": 0, "added": 0}
-            delete_ids = sorted(self._delete_ids)
-            drafts = self._drafts
-            self._delete_ids = set()
-            self._drafts = []
-            self._files = 0
-            self._started_at = time.monotonic()
-            missing = [d for d in drafts if not d.vector]
+            replacements = {file_id: list(drafts) for file_id, drafts in self._replacements.items()}
+            all_drafts = [draft for drafts in replacements.values() for draft in drafts]
+            missing = [draft for draft in all_drafts if not draft.vector]
             if missing:
                 if self.embedder is None:
                     from backend.ingestion.embeddings import resolve_embedder
 
                     self.embedder = resolve_embedder()
-                vectors = self.embedder.embed_texts([_embedding_text_for_draft(d) for d in missing])
+                vectors = self.embedder.embed_texts([_embedding_text_for_draft(draft) for draft in missing])
                 for draft, vector in zip(missing, vectors):
                     draft.vector = vector
-            deleted = delete_chunks_for_files(delete_ids, self.lancedb_dir) if delete_ids else 0
-            added = upsert_chunks_to_lancedb(drafts, self.lancedb_dir)
-            return {"deleted": deleted, "added": added}
+            result = replace_chunks_for_files(replacements, self.lancedb_dir)
+            self._replacements = {}
+            self._files = 0
+            self._started_at = time.monotonic()
+            return result
 
 
 def _path_within(path: str, prefix: str) -> bool:

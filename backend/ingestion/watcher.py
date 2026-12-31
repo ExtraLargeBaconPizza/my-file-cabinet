@@ -475,7 +475,34 @@ class FolderWatcherService:
         try:
             batcher.flush()
         except Exception as e:
+            self._mark_batcher_files_pending(batcher.pending_file_ids())
             self._add_warning(f"Could not finish writing indexed text: {e}")
+
+    def _mark_batcher_files_pending(self, file_ids: list[int]) -> None:
+        ids = [int(fid) for fid in (file_ids or [])]
+        if not ids:
+            return
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            for start in range(0, len(ids), 400):
+                chunk = ids[start:start + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"UPDATE file_inventory SET ingestion_status='pending', status='pending' WHERE file_id IN ({placeholders})",
+                    chunk,
+                )
+                conn.execute(
+                    f"UPDATE files SET status='pending' WHERE file_id IN ({placeholders})",
+                    chunk,
+                )
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        finally:
+            conn.close()
 
     def _plan_residency(self) -> dict[str, Any]:
         try:
