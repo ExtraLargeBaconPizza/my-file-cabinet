@@ -1705,13 +1705,72 @@ class RAGService:
             "threshold": threshold if threshold is not None else getattr(preset, "refusal_threshold", 0.18),
         }
 
+    async def _summarization_retrieval(
+        self,
+        message: str,
+        retrieval_query: str,
+        filters: dict[str, Any],
+        preset,
+        *,
+        deep: bool = False,
+    ) -> dict[str, Any]:
+        from backend.rag.answer_policy import extract_requested_topics
+
+        topics = extract_requested_topics(message)
+        queries = [retrieval_query or message]
+        for topic in topics:
+            candidate = f"{topic} {retrieval_query}".strip() if retrieval_query else topic
+            if candidate not in queries:
+                queries.append(candidate)
+        merged: dict[str, Any] = {}
+        results: list[dict[str, Any]] = []
+        top_k = 16 if not deep else 20
+        for query in queries[:6]:
+            res = await asyncio.to_thread(
+                self.retriever.retrieve,
+                query,
+                filters=filters,
+                preset=preset,
+                top_k=top_k,
+                candidate_k=60,
+                neighbor_limit=4,
+            )
+            results.append(res)
+            for chunk in res.get("chunks", []) or []:
+                cid = str(getattr(chunk, "chunk_id", "") or "")
+                score = float(getattr(chunk, "rerank_score", 0.0) or 0.0)
+                existing = merged.get(cid)
+                if existing is None or score > float(getattr(existing, "rerank_score", 0.0) or 0.0):
+                    merged[cid] = chunk
+        chunks = sorted(
+            merged.values(),
+            key=lambda chunk: float(getattr(chunk, "rerank_score", 0.0) or 0.0),
+            reverse=True,
+        )[:top_k]
+        best = max((float(getattr(chunk, "rerank_score", 0.0) or 0.0) for chunk in chunks), default=0.0)
+        threshold = results[0].get("threshold") if results else getattr(preset, "refusal_threshold", 0.18)
+        if threshold is None:
+            threshold = getattr(preset, "refusal_threshold", 0.18)
+        refused = (not chunks) or (isinstance(threshold, (int, float)) and threshold > 0 and best < float(threshold))
+        return {
+            "chunks": chunks,
+            "refused": refused,
+            "best_rerank_score": best,
+            "threshold": threshold,
+        }
+
     async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[str]:
+        from backend.rag.answer_policy import detect_question_shape, is_summarization_question
+
         deep = str(effort or "").strip().lower() == "deep"
+        summarizing = is_summarization_question(message) or detect_question_shape(message) == "summarization"
         yield _sse("status", {"message": "Searching local documents..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
         if deep:
             yield _sse("status", {"message": "Searching more broadly with alternative queries..."})
             result = await self._deep_document_retrieval(message, retrieval_query, filters, preset, cancel_check)
+        elif summarizing:
+            result = await self._summarization_retrieval(message, retrieval_query, filters, preset, deep=False)
         else:
             result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=8, candidate_k=45, neighbor_limit=2)
         if cancel_check():
@@ -1726,13 +1785,13 @@ class RAGService:
                 sorted(named_paths),
                 filters=filters,
                 preset=preset,
-                top_k=16 if deep else 8,
+                top_k=16 if (deep or summarizing) else 8,
             )
             if scoped_result.get("chunks"):
                 result = scoped_result
                 hits = scoped_result["chunks"]
         hits = _scope_hits_to_named_document(message, hits)
-        citations = self._citations_from_hits(hits, 16 if deep else 8)
+        citations = self._citations_from_hits(hits, 16 if (deep or summarizing) else 8)
         best_rerank = result.get("best_rerank_score")
         if best_rerank is None and hits:
             best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
@@ -1752,7 +1811,7 @@ class RAGService:
             refused=bool(result.get("refused") or not hits),
             best_rerank_score=best_rerank,
             threshold=rerank_threshold,
-            limit=16 if deep else 12,
+            limit=16 if (deep or summarizing) else 12,
             reranker=reranker_backend(getattr(self.retriever, "reranker", None)),
             thinking_level=effective_level,
         ))
@@ -1779,7 +1838,7 @@ class RAGService:
             return
         yield _sse("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
-        used_hits = hits[:16 if deep else 12]
+        used_hits = hits[:16 if (deep or summarizing) else 12]
         ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=used_hits)
         if cancel_check():
             yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})

@@ -218,3 +218,17 @@ def test_named_document_paths_detects_quoted_filename():
     hits = [SimpleNamespace(file_path="C:/docs/nda.txt", text="Contract: LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT")]
     query = 'In the contract "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT", does it contain a clause about "Notice Period"?'
     assert _named_document_paths(query, hits) == {"C:/docs/nda.txt"}
+
+
+def test_queried_speaker_and_speaker_topic_boost():
+    from backend.rag.retriever import _apply_speaker_topic_boost, queried_speaker
+
+    query = "What did Barry Hughes think about draft changes to CPS guidance?"
+    assert queried_speaker(query) == "Barry Hughes"
+    rows = [
+        {"text": "Barry Hughes: We would simply take the present public interest factors into account for draft CPS guidance.", "rerank_score": 0.2},
+        {"text": "Another witness: We discussed draft changes to CPS guidance.", "rerank_score": 0.25},
+    ]
+    _apply_speaker_topic_boost(query, rows)
+    assert rows[0]["rerank_score"] > 0.2
+    assert rows[1]["rerank_score"] == 0.25

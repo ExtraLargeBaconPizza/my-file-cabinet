@@ -90,3 +90,15 @@ def test_prompts_do_not_hardcode_dataset_or_benchmark_details():
         "dlr for german aerospace",
     ):
         assert term not in combined, term
+
+
+def test_summarization_topics_and_policy_cover_requested_topics():
+    from backend.rag.answer_policy import extract_requested_topics, is_summarization_question
+
+    q = "Summarize the whole meeting. (meeting topics: Efficacy of the law, Divergence between the law in England and Wales)"
+    assert is_summarization_question(q) is True
+    assert extract_requested_topics(q) == ["Efficacy of the law", "Divergence between the law in England and Wales"]
+    policy = build_answer_policy(q)
+    assert "Cover each requested topic" in policy
+    assert "Efficacy of the law" in policy
+    assert "extract the key points" in policy.lower()

@@ -312,3 +312,22 @@ def test_chunk_batcher_flushes_deletes_and_adds_in_one_batch(tmp_path: Path):
     table = __import__("backend.storage.lancedb_store", fromlist=["open_chunks_table"]).open_chunks_table(lance_dir)
     ids = sorted(row["chunk_id"] for row in table.to_pandas().to_dict(orient="records"))
     assert ids == ["keep-2", "new-1"]
+
+
+def test_transcript_chunking_preserves_turns_and_topic_header():
+    from backend.ingestion.indexer import split_transcript_blocks
+
+    text = (
+        "Meeting transcript (test #0)\n"
+        "Topics: Efficacy of the law\n\n"
+        "Lynne Neagle AM: Good afternoon everyone. Welcome to the session.\n"
+        "Barry Hughes: The law should reflect contemporary society and be evolutionary.\n"
+        "Sian Gwenllian AM: Does the legal framework make things clearer?\n"
+        "Barry Hughes: It will make some things clearer, but there are shades of grey.\n"
+        "Lynne Neagle AM: Let us move to the next topic.\n"
+    )
+    chunks = split_transcript_blocks(text, max_tokens=40, overlap_turns=1)
+    assert len(chunks) >= 2
+    assert all("Topics: Efficacy of the law" in chunk for chunk in chunks)
+    assert any("Barry Hughes:" in chunk for chunk in chunks)
+    assert any("Sian Gwenllian AM:" in chunk for chunk in chunks)

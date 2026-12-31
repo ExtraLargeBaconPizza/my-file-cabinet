@@ -68,6 +68,22 @@ def is_definitional_question(question: str) -> bool:
     return bool(_DEFINITIONAL_RE.search(str(question or "")))
 
 
+_TOPIC_HINT_RE = re.compile(r"\(?\s*(?:meeting\s+)?topics?\s*:\s*([^)]+)\)?", re.IGNORECASE)
+
+
+def extract_requested_topics(question: str) -> list[str]:
+    match = _TOPIC_HINT_RE.search(str(question or ""))
+    if not match:
+        return []
+    raw = match.group(1)
+    parts = [part.strip(" .;") for part in re.split(r"\s*[;,]\s*", raw) if part.strip(" .;")]
+    return parts[:6]
+
+
+def is_summarization_question(question: str) -> bool:
+    return bool(_SUMMARY_RE.search(str(question or "")))
+
+
 def detect_question_shape(question: str) -> QuestionShape:
     q = str(question or "").strip()
     if not q:
@@ -145,11 +161,11 @@ _SHAPE_POLICIES: dict[QuestionShape, str] = {
         "If the evidence names both an individual and a company or role for who performed an action, include the individual's name and any title or credential shown in the evidence."
     ),
     "summarization": (
-        "- This is a summarization question. Cover every major point using only the source content, focus on the exact topic and speakers asked about, attribute statements to the correct speaker/source, and do not add details absent from the source."
+        "- This is a summarization question. First extract the key points from the evidence for the exact topic(s) requested, then write a compact summary covering every major point, decision, position, and outcome using only the source content. Focus on the asked topic(s) and speakers, attribute statements to the correct speaker/source, and do not add details absent from the source or drift into unrelated discussion."
     ),
     "open": (
         "- When the question asks whether a document contains a clause, term, or provision, state clearly when it is absent (for example, 'No such clause found') or answer Yes when present and quote the clause. Only answer Yes if the document itself actually contains the requested topic; do not substitute a related clause, notice type, or provision for the one requested. "
-        "- For questions asking what a named person said or thought about a specific topic, use the passage where that person addresses that exact topic."
+        "- For questions asking what a named person said or thought about a specific topic, use only a passage where that person addresses that exact topic; do not substitute a different statement by the same speaker or a nearby topic. If no such statement is present, say so."
     ),
 }
 
@@ -164,4 +180,8 @@ def build_answer_policy(question: str) -> str:
         labels = extract_constrained_labels(question)
         if labels:
             parts.append("- Allowed labels from the question: " + "; ".join(labels) + ".")
+    if shape == "summarization":
+        topics = extract_requested_topics(question)
+        if topics:
+            parts.append("- Cover each requested topic: " + "; ".join(topics) + ".")
     return "\n".join(parts)

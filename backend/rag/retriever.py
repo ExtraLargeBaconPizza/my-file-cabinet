@@ -188,6 +188,46 @@ def _apply_quoted_phrase_boost(query: str, rows: list[dict[str, Any]]) -> None:
             row["rerank_score"] = QUOTED_PHRASE_FLOOR
 
 
+_SPEAKER_QUERY_RE = re.compile(
+    r"\b(?i:what|how)\s+(?i:did|does|do|was|were|is|are)\s+"
+    r"([A-Z][A-Za-z.'\u2019\-]+(?:\s+[A-Z][A-Za-z.'\u2019\-]+){0,3})"
+    r"|\b(?i:according to)\s+([A-Z][A-Za-z.'\u2019\-]+(?:\s+[A-Z][A-Za-z.'\u2019\-]+){0,3})"
+)
+
+
+def queried_speaker(query: str) -> str:
+    match = _SPEAKER_QUERY_RE.search(str(query or ""))
+    if not match:
+        return ""
+    name = (match.group(1) or match.group(2) or "").strip()
+    if name.lower() in {"the", "this", "that", "they", "it"}:
+        return ""
+    return name
+
+
+def _apply_speaker_topic_boost(query: str, rows: list[dict[str, Any]]) -> None:
+    speaker = queried_speaker(query)
+    if not speaker or not rows:
+        return
+    speaker_lower = speaker.lower()
+    speaker_tokens = _tokenize(speaker_lower)
+    query_tokens = {token for token in _tokenize(query) if token not in _RERANK_STOPWORDS} - speaker_tokens
+    if not query_tokens:
+        return
+    for row in rows:
+        text = str(row.get("text") or "")
+        if not text:
+            continue
+        lowered = text.lower()
+        if not re.search(rf"(?im)^\s*{re.escape(speaker_lower)}\s*:", lowered) and not re.search(
+            rf"(?i){re.escape(speaker_lower)}\s*:", lowered[:500]
+        ):
+            continue
+        if not (query_tokens & _tokenize(lowered)):
+            continue
+        row["rerank_score"] = min(1.0, float(row.get("rerank_score", 0.0) or 0.0) + 0.08)
+
+
 def _sibling_tokenizer(model_path: Path) -> Path | None:
     for candidate in (model_path.with_name(f"{model_path.stem}-tokenizer.json"), model_path.parent / "tokenizer.json"):
         if candidate.is_file():
@@ -683,6 +723,7 @@ class HybridRetriever:
             row.setdefault("score", float(score))
             row["source"] = "document_scope"
         _apply_quoted_phrase_boost(query, rows)
+        _apply_speaker_topic_boost(query, rows)
         rows.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
         top = rows[:top_k]
         chunks = self._rows_to_chunks(top)
@@ -830,6 +871,7 @@ class HybridRetriever:
         for c, s in zip(candidates, rerank_scores):
             c["rerank_score"] = float(s)
         _apply_quoted_phrase_boost(query, candidates)
+        _apply_speaker_topic_boost(query, candidates)
         candidates.sort(key=lambda x: (x.get("rerank_score", 0.0), x.get("score", 0.0)), reverse=True)
         threshold = refusal_threshold_for(self.reranker, preset, query, texts)
         best = float(candidates[0]["rerank_score"]) if candidates else 0.0

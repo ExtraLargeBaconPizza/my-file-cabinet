@@ -84,6 +84,64 @@ def _split_oversized_text(text: str, max_tokens: int) -> list[str]:
     return _hard_wrap_text(text, max_chars)
 
 
+_TRANSCRIPT_SPEAKER_RE = re.compile(r"^([A-Z][A-Za-z0-9.'’\- ]{1,60}?)\s*:\s+(.+)$")
+_TRANSCRIPT_HEADER_LABELS = {"topics", "topic", "agenda", "date", "attendees", "meeting", "meeting transcript"}
+
+
+def _transcript_turns(text: str) -> tuple[list[str], list[str]]:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    header: list[str] = []
+    turns: list[str] = []
+    first_speaker_seen = False
+    for line in lines:
+        match = _TRANSCRIPT_SPEAKER_RE.match(line)
+        label = re.sub(r"[^a-z ]+", " ", (match.group(1) if match else "").lower()).strip()
+        is_speaker = bool(match) and label not in _TRANSCRIPT_HEADER_LABELS
+        if not first_speaker_seen and not is_speaker:
+            header.append(line)
+            continue
+        first_speaker_seen = True
+        turns.append(line)
+    return header, turns
+
+
+def split_transcript_blocks(
+    text: str,
+    *,
+    max_tokens: int = 750,
+    overlap_turns: int = 1,
+) -> list[str]:
+    header, turns = _transcript_turns(text)
+    if len(turns) < 4:
+        return []
+    header_text = "\n".join(header[:4])
+    units: list[str] = []
+    for turn in turns:
+        if _approx_tokens(turn) > max_tokens:
+            units.extend(_split_oversized_text(turn, max_tokens))
+        else:
+            units.append(turn)
+    if not units:
+        return []
+    chunks: list[str] = []
+    current: list[str] = []
+    current_tokens = 0
+    header_tokens = _approx_tokens(header_text) if header_text else 0
+    budget = max(20, max_tokens - header_tokens)
+    for unit in units:
+        unit_tokens = _approx_tokens(unit)
+        if current and current_tokens + unit_tokens > budget:
+            chunks.append("\n".join(current))
+            overlap = current[-max(0, overlap_turns):] if overlap_turns > 0 else []
+            current = list(overlap)
+            current_tokens = sum(_approx_tokens(item) for item in current)
+        current.append(unit)
+        current_tokens += unit_tokens
+    if current:
+        chunks.append("\n".join(current))
+    return [f"{header_text}\n{chunk}" if header_text else chunk for chunk in chunks]
+
+
 def split_text_blocks(text: str, max_tokens: int = 750, overlap_tokens: int = 100) -> list[str]:
     text = text.strip()
     if not text:
@@ -197,7 +255,9 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
     entities: list[dict[str, Any]] = []
     chunk_index = 0
     for block in blocks:
-        pieces = split_text_blocks(block.text)
+        pieces = split_transcript_blocks(block.text)
+        if not pieces:
+            pieces = split_text_blocks(block.text)
         for piece in pieces:
             digest = hashlib.sha1(f"{chunk_index}\0{piece}".encode("utf-8")).hexdigest()[:10]
             chunk_id = f"{file_id}:{chunk_index}:{digest}"
