@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ from lancedb.pydantic import LanceModel, Vector
 
 
 from backend.config import LANCEDB_DIR
+
+logger = logging.getLogger(__name__)
 
 
 EMBED_DIM = 1024  # supports up to 4B-class embedding models; smaller models pad/fit at runtime adapter layer
@@ -53,20 +56,24 @@ def connect_lancedb(db_dir: Path = LANCEDB_DIR):
 
 def _ensure_fts_index(table) -> None:
     # LanceDB 0.20 can use its native inverted index without the optional tantivy package.
+    last_error: Exception | None = None
     for kwargs in ({"use_tantivy": False, "replace": True}, {"use_tantivy": True, "replace": True}, {"replace": True}):
         try:
             table.create_fts_index("text", **kwargs)
             return
-        except Exception:
-            continue
+        except Exception as exc:
+            last_error = exc
+            logger.debug("FTS index attempt failed (%s): %s", kwargs, exc)
+    if last_error is not None:
+        logger.warning("FTS index creation failed for all strategies: %s", last_error)
 
 
 def _ensure_vector_index(table) -> None:
     try:
         if int(table.count_rows()) >= 5000:
             table.create_index(metric="cosine", vector_column_name="vector", replace=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Vector index creation failed: %s", exc)
 
 
 def _create_indexes(table) -> None:
@@ -80,7 +87,8 @@ def _fts_index_healthy(table) -> bool:
             return True
         table.search("the", query_type="fts").limit(1).to_list()
         return True
-    except Exception:
+    except Exception as exc:
+        logger.debug("FTS index health probe failed: %s", exc)
         return False
 
 
@@ -89,7 +97,8 @@ def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vecto
         table = open_chunks_table(db_dir) if db_dir else open_chunks_table()
     try:
         indices = list(table.list_indices())
-    except Exception:
+    except Exception as exc:
+        logger.debug("Could not list chunk table indices: %s", exc)
         indices = []
     text_indexed = False
     vector_indexed = False
@@ -100,6 +109,7 @@ def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vecto
         if "vector_idx" in text or "Ivf" in text or "vector" in text.lower():
             vector_indexed = True
     if rebuild_fts or not text_indexed or not _fts_index_healthy(table):
+        logger.info("Rebuilding chunk text index (rebuild_fts=%s, text_indexed=%s)", rebuild_fts, text_indexed)
         _ensure_fts_index(table)
     if build_vector and not vector_indexed:
         _ensure_vector_index(table)
@@ -123,12 +133,12 @@ def recreate_chunks_table(db_dir: Path = LANCEDB_DIR):
     db = connect_lancedb(db_dir)
     try:
         db.drop_table("chunks")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Chunk table drop during recreate failed (may not exist): %s", exc)
     try:
         shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Chunk table directory removal failed: %s", exc)
     db = connect_lancedb(db_dir)
     table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
     _create_indexes(table)
@@ -145,7 +155,8 @@ def _valid_inventory_ids() -> set[int] | None:
             return {int(r["file_id"]) for r in rows}
         finally:
             conn.close()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Could not load inventory ids for chunk cleanup: %s", exc)
         return None
 
 
@@ -165,11 +176,12 @@ def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
             table.count_rows()
         except Exception:
             table.count_rows(filter="file_id >= 0")
-    except Exception:
+    except Exception as exc:
+        logger.warning("Chunks table unreadable; recreating: %s", exc)
         try:
             db.drop_table("chunks")
-        except Exception:
-            pass
+        except Exception as drop_exc:
+            logger.debug("Chunk table drop during recovery failed: %s", drop_exc)
         shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
         db = connect_lancedb(db_dir)
         table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
@@ -189,13 +201,15 @@ def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR) -> bool:
                 id_column = table_to_arrow(table, columns=["file_id"])
                 table_ids = {int(fid) for fid in id_column.column("file_id").to_pylist()}
                 if table_ids - valid_ids:
+                    stale = len(table_ids - valid_ids)
                     df = table_to_pandas(table)
                     df = df[df["file_id"].isin(valid_ids)]
                     db.drop_table("chunks")
                     table = db.create_table("chunks", data=df, schema=ChunkRecord, mode="overwrite")
                     ensure_chunks_indexes(table, build_vector=False)
-    except Exception:
-        pass
+                    logger.info("Pruned %d stale chunk file ids from the chunk table", stale)
+    except Exception as exc:
+        logger.warning("Chunk table stale-id cleanup failed: %s", exc)
     return True
 
 

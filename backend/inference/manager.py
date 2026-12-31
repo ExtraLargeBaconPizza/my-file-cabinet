@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import os
 import re
 import threading
@@ -22,6 +23,8 @@ from backend.inference.llama_server import (
     llama_server_supports_flag,
 )
 from backend.storage.sqlite_store import get_connection, get_setting, set_setting
+
+logger = logging.getLogger(__name__)
 
 LLAMA_SERVER_HOST = "127.0.0.1"
 LLAMA_SERVER_PORT = 8081
@@ -80,7 +83,8 @@ class InferenceManager:
                 if size is None:
                     try:
                         size = Path(str(path)).stat().st_size
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug("Could not stat active model at %s: %s", path, exc)
                         size = 0
                 return {
                     "name": Path(str(path)).stem,
@@ -95,7 +99,8 @@ class InferenceManager:
                 }
             finally:
                 conn.close()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load active model metadata: %s", exc)
             return None
 
     def _persist_active_model(self, record: dict[str, Any], *, sqlite_path: Path | None = None) -> None:
@@ -110,8 +115,8 @@ class InferenceManager:
                 set_setting(conn, "active_model_verified", bool(record.get("verified", True)))
             finally:
                 conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to persist active model metadata: %s", exc)
 
     def register_active_model(self, record: dict[str, Any], *, sqlite_path: Path | None = None) -> None:
         self._active_model = record

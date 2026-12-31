@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import tempfile
@@ -44,6 +45,8 @@ from backend.ingestion.parsers.json_parser import JsonParser
 from backend.ingestion.parsers.tabular_parser import TabularParser
 from backend.ingestion.utils import is_ignored_path, normalize_windows_path, sha256_file, wait_for_file_readable
 from backend.ingestion.vlm import get_default_vlm_captioner, vlm_version_for_captioner
+
+logger = logging.getLogger(__name__)
 
 
 class ParserRegistry:
@@ -611,6 +614,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
                     extractor_version=EXTRACTOR_VERSION,
                 )
             except Exception as e:
+                logger.warning("Table data could not be stored for %s and was skipped: %s", path_str, e)
                 warnings.append(f"Table data could not be stored and was skipped: {e}")
         elif existing is not None:
             _delete_duckdb_rows_for_file(duckdb_path, file_id)
@@ -659,6 +663,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
         conn.commit()
         return {"status": status, "file_id": file_id, "path": path_str, "chunks": len(drafts), "tables": len(tables), "warning": warning_text, "action": reason or "indexed"}
     except Exception as e:
+        logger.exception("Ingestion failed for %s: %s", path_str, e)
         # best-effort mark failure
         try:
             existing = get_file_by_path(conn, path_str)
@@ -667,7 +672,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             else:
                 upsert_file_inventory(conn, path=path_str, sha256=file_hash if 'file_hash' in locals() else None, file_type=_file_type_from_path(path_str), modified_at=modified_at if 'modified_at' in locals() else None, ingestion_status="error", error_message=str(e), ocr_confidence=None, folder_tag=folder_tag if 'folder_tag' in locals() else "", file_name=p.name, file_size_bytes=file_size_bytes, mtime_epoch=mtime_epoch, chunk_count=0, status="error", last_scanned_at=_utc_now(), folder_id=folder_id)
         except Exception:
-            pass
+            logger.warning("Failed to record ingestion error state for %s", path_str, exc_info=True)
         return {"status": "error", "path": path_str, "error": str(e)}
     finally:
         conn.close()

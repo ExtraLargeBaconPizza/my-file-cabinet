@@ -11,6 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import effective_config
+from backend.health import get_component_health
 from backend.hardware.planner import build_hardware_plan
 from backend.hardware.probe import hardware_report_to_dict, load_model_catalog, probe_hardware
 from backend.hardware.watchdog import get_spillover_watchdog
@@ -269,6 +270,7 @@ def _build_diagnostics() -> dict[str, Any]:
         "hardware": hardware,
         "models": models,
         "retrieval": retrieval,
+        "health": get_component_health().snapshot(),
     }
 
 

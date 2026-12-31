@@ -308,6 +308,10 @@ _ctx:
 - **Eval runner context truth and judge budgeting** (`data/eval/run_benchmark.py`): detects the running llama-server `n_ctx` from `/props` (fallback: inference manager status; `--n-ctx` is fallback only) and records `n_ctx`/`n_ctx_source` in report metadata instead of forcing 32768. The LLM judge trims source excerpts and answers to fit the detected context with an overflow retry, so semantic cases are judged at 16K. This fixes the 32K-vs-8K mismatch that caused clinic SQL `sql_generation_failed` refusals and unjudged general-business cases.
 - **Tests**: `test_hardware_planner.py`, `test_watchdog.py`, `test_eval_metrics.py` cover 16K plans for 16/12/8/6/4 GB GPUs, watchdog floor, server context resolution, and judge prompt budgeting.
 
+## Phase 25 Scope (in progress, architecture hardening)
+- **Behavior snapshots** (`backend/tests/test_rag_events_contract.py`, `test_ingestion_contract.py`): frozen SSE event name/payload-key signatures and ingestion result/store-count contracts to gate refactors without evaluation runs.
+- **Local logging and health** (`backend/logging_config.py`, `backend/health.py`, `backend/config.py`): stdlib logging to stderr plus rotating `<DATA_DIR>/logs/backend.log` (5 MB × 3, `BRIEFCASE_LOG_LEVEL`, default INFO); thread-safe component health snapshots surfaced in `GET /api/system/diagnostics` as `health` (no UI display). Startup, chunk-table health/migration, tabular reconciliation, ingestion/watchdog start, model warm-up/setup, and ingestion error paths now log failures and record component health instead of silently passing; LanceDB repair/prune paths and active-model metadata failures are logged.
+
 ## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
