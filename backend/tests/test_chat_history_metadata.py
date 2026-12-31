@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 
 from backend.api import chat as chat_api
@@ -35,7 +34,7 @@ def test_chat_history_detail_restores_assistant_metadata(tmp_path, monkeypatch):
         conn.close()
 
     monkeypatch.setattr(chat_api, "get_connection", lambda: sqlite_store.get_connection(db))
-    detail = asyncio.run(chat_api.chat_session_detail(sid))
+    detail = chat_api.chat_session_detail(sid)
     assistant_message = [m for m in detail["messages"] if m["role"] == "assistant"][0]
     assert assistant_message["metadata"]["route"]["intent"] == "DIRECT_LOOKUP"
     assert assistant_message["metadata"]["confidence"]["level"] == "high"

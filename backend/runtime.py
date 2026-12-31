@@ -96,8 +96,8 @@ class AppRuntime:
         inference_manager: Any = None,
         watchdog: Any = None,
     ) -> None:
-        self.component_health = component_health or get_component_health()
-        self.cancel_registry = cancel_registry or CancelRegistry()
+        self.component_health = component_health if component_health is not None else get_component_health()
+        self.cancel_registry = cancel_registry if cancel_registry is not None else CancelRegistry()
         self._lock = threading.RLock()
         self._ingestion_manager = ingestion_manager
         self._inference_manager = inference_manager

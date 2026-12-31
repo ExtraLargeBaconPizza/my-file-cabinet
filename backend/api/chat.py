@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from backend.inference.chat_priority import chat_priority
 from backend.inference.manager import get_inference_manager
 from backend.rag.service import RAGService
+from backend.runtime import get_cancel_registry
 from backend.storage.sqlite_store import (
     delete_chat_session,
     get_chat_session,
@@ -23,8 +24,6 @@ from backend.storage.sqlite_store import (
 
 
 router = APIRouter(prefix="/api", tags=["chat"])
-
-_cancel_ids: set[str] = set()
 
 
 class ChatRequest(BaseModel):
@@ -45,14 +44,12 @@ def _sse(event: str, data: dict[str, Any]) -> str:
 
 @router.post("/chat/cancel")
 async def cancel_chat(req: CancelChatRequest):
-    if len(_cancel_ids) > 256:
-        _cancel_ids.clear()
-    _cancel_ids.add(req.request_id)
+    get_cancel_registry().add(req.request_id)
     return {"ok": True}
 
 
 @router.get("/chat/sessions")
-async def chat_sessions():
+def chat_sessions():
     conn = get_connection()
     try:
         return {"sessions": list_chat_sessions(conn)}
@@ -61,7 +58,7 @@ async def chat_sessions():
 
 
 @router.get("/chat/sessions/{session_id}")
-async def chat_session_detail(session_id: int):
+def chat_session_detail(session_id: int):
     conn = get_connection()
     try:
         session = get_chat_session(conn, session_id)
@@ -93,7 +90,7 @@ async def chat_session_detail(session_id: int):
 
 
 @router.delete("/chat/sessions/{session_id}")
-async def remove_chat_session(session_id: int):
+def remove_chat_session(session_id: int):
     conn = get_connection()
     try:
         deleted = delete_chat_session(conn, session_id)
@@ -203,9 +200,10 @@ async def chat(req: ChatRequest):
         return StreamingResponse(error_stream(), media_type="text/event-stream")
     service = RAGService()
     request_id = req.request_id or uuid.uuid4().hex
+    cancel_registry = get_cancel_registry()
 
     def cancel_check() -> bool:
-        return request_id in _cancel_ids
+        return cancel_registry.is_cancelled(request_id)
 
     async def stream_with_cleanup():
         stream_metadata: dict[str, Any] = {}
@@ -237,6 +235,6 @@ async def chat(req: ChatRequest):
             yield _sse("status", {"message": "The local backend hit a temporary error. You can retry."})
             yield _sse("done", {"ok": False, "retryable": True, "error": str(e), "citations": []})
         finally:
-            _cancel_ids.discard(request_id)
+            cancel_registry.discard(request_id)
 
     return StreamingResponse(stream_with_cleanup(), media_type="text/event-stream")
