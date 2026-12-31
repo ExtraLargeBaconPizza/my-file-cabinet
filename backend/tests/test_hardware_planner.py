@@ -76,13 +76,13 @@ def test_qwen4_catalog_has_reasonable_quants_and_split_files():
     assert qwen4["moe"]["disk_table"] is True
 
 
-def test_16gb_geforce_prefers_qwen4_hybrid_at_32k_context():
+def test_16gb_geforce_prefers_qwen4_hybrid_at_16k_context():
     plan = _plan()
     assert "tier" not in plan
     assert plan["device"]["id"] == "rtx-5060-ti"
     assert plan["llm"]["id"] == "qwen4-35b-a3b"
     assert plan["llm"]["target"] == "hybrid"
-    assert plan["llm"]["n_ctx"] == 32768
+    assert plan["llm"]["n_ctx"] == 16384
     assert plan["llm"]["n_cpu_moe"] > 0
     assert plan["llm"]["n_gpu_layers"] == 999
     assert plan["llm"]["cache_type_k"] == "q8_0"
@@ -96,6 +96,29 @@ def test_16gb_geforce_prefers_qwen4_hybrid_at_32k_context():
     assert residency["reranker_on_gpu"] is False
     assert plan["reranker"]["engine"] == "onnx"
     assert plan["reranker"]["target"] == "cpu"
+
+
+def test_8gb_and_12gb_upgrade_to_qwen35_9b_with_8k_context():
+    eight = _plan(gpu_name="NVIDIA GeForce RTX 5060", vram=8.0, ram_total=32.0)
+    assert eight["llm"]["id"] == "qwen3.5-9b"
+    assert eight["llm"]["quant"] == "Q4_K_M"
+    assert eight["llm"]["n_ctx"] == 8192
+    assert eight["llm"]["target"] == "gpu"
+    assert eight["llm"]["gpu_memory_gb"] <= eight["safe_budget_gb"]
+
+    twelve = _plan(gpu_name="NVIDIA GeForce RTX 3060", vram=12.0, ram_total=32.0)
+    assert twelve["llm"]["id"] == "qwen3.5-9b"
+    assert twelve["llm"]["quant"] == "Q8_0"
+    assert twelve["llm"]["n_ctx"] == 8192
+    assert twelve["llm"]["target"] == "gpu"
+    assert twelve["llm"]["gpu_memory_gb"] <= twelve["safe_budget_gb"]
+
+
+def test_23gb_and_above_uses_32k_context():
+    plan = _plan(gpu_name="NVIDIA GeForce RTX 4090", vram=24.0, ram_total=32.0)
+    assert plan["llm"]["id"] == "qwen4-35b-a3b"
+    assert plan["llm"]["n_ctx"] == 32768
+    assert plan["llm"]["gpu_memory_gb"] <= plan["safe_budget_gb"]
 
 
 def test_high_memory_gpu_keeps_aux_models_on_gpu_when_they_fit():
