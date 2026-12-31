@@ -4,7 +4,9 @@ import asyncio
 from types import SimpleNamespace
 
 from backend import main as main_module
+from backend import runtime as runtime_module
 from backend.health import ComponentHealth
+from backend.runtime import AppRuntime
 
 
 class _FakeIngestion:
@@ -33,8 +35,13 @@ class _FakeWatchdog:
 
 class _FakeInference:
     def __init__(self) -> None:
-        self.supervisor = SimpleNamespace(stop=lambda: setattr(self, "supervisor_stopped", True))
         self.supervisor_stopped = False
+
+        class _Supervisor:
+            def stop(inner) -> None:
+                self.supervisor_stopped = True
+
+        self.supervisor = _Supervisor()
         self.warmed = 0
         self.setup = 0
 
@@ -53,6 +60,21 @@ class _FakeConn:
         pass
 
 
+def _patch_storage(monkeypatch, *, chunk_health, reconcile=None, indexed: int = 0) -> None:
+    monkeypatch.setattr(runtime_module, "init_sqlite", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "init_lancedb", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "ensure_chunks_table_healthy", chunk_health)
+    monkeypatch.setattr(runtime_module, "recreate_chunks_table", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "open_chunks_table", lambda *a, **k: SimpleNamespace(count_rows=lambda: 0))
+    monkeypatch.setattr(runtime_module, "reset_inventory_for_reindex", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "init_duckdb", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "reconcile_tabular_catalog", reconcile or (lambda *a, **k: None))
+    monkeypatch.setattr(runtime_module, "get_connection", lambda *a, **k: _FakeConn())
+    monkeypatch.setattr(runtime_module, "get_setting", lambda *a, **k: 2)
+    monkeypatch.setattr(runtime_module, "set_setting", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "FORCE_ONBOARDING_ON_LAUNCH", False)
+
+
 def test_lifespan_logs_and_records_storage_failure(monkeypatch):
     health = ComponentHealth()
     ingestion = _FakeIngestion()
@@ -62,26 +84,18 @@ def test_lifespan_logs_and_records_storage_failure(monkeypatch):
     def fail_health(*args, **kwargs):
         raise RuntimeError("lance broken")
 
+    _patch_storage(monkeypatch, chunk_health=fail_health)
     monkeypatch.setattr(main_module, "configure_logging", lambda **kwargs: None)
-    monkeypatch.setattr(main_module, "get_component_health", lambda: health)
-    monkeypatch.setattr(main_module, "get_connection", lambda *a, **k: _FakeConn())
-    monkeypatch.setattr(main_module, "init_sqlite", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "init_lancedb", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "ensure_chunks_table_healthy", fail_health)
-    monkeypatch.setattr(main_module, "recreate_chunks_table", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "open_chunks_table", lambda *a, **k: SimpleNamespace(count_rows=lambda: 0))
-    monkeypatch.setattr(main_module, "reset_inventory_for_reindex", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "init_duckdb", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "reconcile_tabular_catalog", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "get_setting", lambda *a, **k: 2)
-    monkeypatch.setattr(main_module, "set_setting", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "FORCE_ONBOARDING_ON_LAUNCH", False)
-    monkeypatch.setattr(main_module, "get_ingestion_manager", lambda: ingestion)
-    monkeypatch.setattr(main_module, "get_spillover_watchdog", lambda: watchdog)
-    monkeypatch.setattr(main_module, "get_inference_manager", lambda: inference)
+    runtime = AppRuntime(
+        component_health=health,
+        ingestion_manager=ingestion,
+        inference_manager=inference,
+        watchdog=watchdog,
+    )
+    app = main_module.create_app(runtime)
 
     async def run() -> ComponentHealth:
-        async with main_module.lifespan(main_module.app):
+        async with main_module.lifespan(app):
             for _ in range(200):
                 snap = health.snapshot()
                 if "inference.warmup" in snap and "inference.setup" in snap:
@@ -123,29 +137,18 @@ def test_startup_failure_in_ingestion_and_watchdog_is_recorded(monkeypatch):
         async def stop(self) -> None:
             pass
 
-    def fail_health(*args, **kwargs):
-        return True
-
+    _patch_storage(monkeypatch, chunk_health=lambda *a, **k: True)
     monkeypatch.setattr(main_module, "configure_logging", lambda **kwargs: None)
-    monkeypatch.setattr(main_module, "get_component_health", lambda: health)
-    monkeypatch.setattr(main_module, "get_connection", lambda *a, **k: _FakeConn())
-    monkeypatch.setattr(main_module, "init_sqlite", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "init_lancedb", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "ensure_chunks_table_healthy", fail_health)
-    monkeypatch.setattr(main_module, "recreate_chunks_table", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "open_chunks_table", lambda *a, **k: SimpleNamespace(count_rows=lambda: 0))
-    monkeypatch.setattr(main_module, "reset_inventory_for_reindex", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "init_duckdb", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "reconcile_tabular_catalog", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "get_setting", lambda *a, **k: 2)
-    monkeypatch.setattr(main_module, "set_setting", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "FORCE_ONBOARDING_ON_LAUNCH", False)
-    monkeypatch.setattr(main_module, "get_ingestion_manager", lambda: _BrokenIngestion())
-    monkeypatch.setattr(main_module, "get_spillover_watchdog", lambda: _BrokenWatchdog())
-    monkeypatch.setattr(main_module, "get_inference_manager", lambda: inference)
+    runtime = AppRuntime(
+        component_health=health,
+        ingestion_manager=_BrokenIngestion(),
+        inference_manager=inference,
+        watchdog=_BrokenWatchdog(),
+    )
+    app = main_module.create_app(runtime)
 
     async def run() -> None:
-        async with main_module.lifespan(main_module.app):
+        async with main_module.lifespan(app):
             await asyncio.sleep(0.02)
 
     asyncio.run(run())

@@ -409,6 +409,11 @@ _MANAGER: InferenceManager | None = None
 
 
 def get_inference_manager() -> InferenceManager:
+    from backend.runtime import current_runtime
+
+    runtime = current_runtime()
+    if runtime is not None:
+        return runtime.inference_manager
     global _MANAGER
     if _MANAGER is None:
         _MANAGER = InferenceManager()

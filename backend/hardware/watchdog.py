@@ -399,6 +399,11 @@ _WATCHDOG: SpilloverWatchdog | None = None
 
 
 def get_spillover_watchdog() -> SpilloverWatchdog:
+    from backend.runtime import current_runtime
+
+    runtime = current_runtime()
+    if runtime is not None:
+        return runtime.watchdog
     global _WATCHDOG
     if _WATCHDOG is None:
         _WATCHDOG = SpilloverWatchdog()
