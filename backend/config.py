@@ -23,6 +23,9 @@ SQLITE_DB_PATH = Path(os.environ.get("BRIEFCASE_SQLITE_PATH", str(DATA_DIR / "st
 LANCEDB_DIR = Path(os.environ.get("BRIEFCASE_LANCEDB_DIR", str(DATA_DIR / "lancedb_data")))
 DUCKDB_PATH = Path(os.environ.get("BRIEFCASE_DUCKDB_PATH", str(DATA_DIR / "tabular.duckdb")))
 
+LOG_DIR = Path(os.environ.get("BRIEFCASE_LOG_DIR", str(DATA_DIR / "logs")))
+LOG_LEVEL = os.environ.get("BRIEFCASE_LOG_LEVEL", "INFO")
+
 WATCHDOG_POLL_SECONDS = int(os.environ.get("BRIEFCASE_WATCHDOG_POLL_SECONDS", "3"))
 
 CONFIG_PATH = Path(os.environ.get("BRIEFCASE_CONFIG", str(ROOT_DIR / "app_config.json")))
