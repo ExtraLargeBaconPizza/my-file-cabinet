@@ -165,3 +165,19 @@ def test_scope_selection_prefers_document_table_matching_row_labels_and_years(tm
     ))
     assert scope["cards"]
     assert Path(scope["dataset_root"]).name == "statement_a.txt"
+
+
+def test_record_matching_ignores_numeric_filename_tokens():
+    from backend.rag.service import _card_record_details
+
+    card = {
+        "file_path": "C:/docs/page_36.pdf",
+        "sheet_name": "page_36_table_1",
+        "table_name": "tbl_1_page_36_table_1",
+        "dataset_label": "page_36.pdf",
+        "column_names": ["item", "value"],
+        "column_headers": [],
+    }
+    details = _card_record_details("What is the status for job number 440551485?", card)
+    assert "36" not in details["meta_hits"]
+    assert "36" not in details["col_hits"]
