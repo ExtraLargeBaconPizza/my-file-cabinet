@@ -67,9 +67,7 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
         if (setupIsReady(current)) return;
         if (active) {
           subscribe();
-          return;
         }
-        await beginSetup();
       } catch (e: any) {
         if (activeRef.current) setError(String(e?.message || e));
       } finally {
@@ -97,7 +95,7 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
   const files = progress?.files || [];
   const skippedOptional = files.some((item) => item.status === "skipped");
 
-  let statusLine = "Starting download...";
+  let statusLine = "Ready to download required models.";
   if (checking) statusLine = "Checking setup...";
   else if (starting) statusLine = "Starting download...";
   else if (failed) statusLine = error || progress?.error || "Setup failed. Try again.";
@@ -112,8 +110,6 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
       const label = current ? (ROLE_LABELS[current.role || ""] || current.model_id || current.filename) : null;
       statusLine = label ? `Downloading ${label}...` : "Downloading required models...";
     }
-  } else {
-    statusLine = "Starting download...";
   }
 
   return (
@@ -158,15 +154,15 @@ export function ModelDownloadStep({ onContinue }: { onContinue: () => void | Pro
             Continue
             <ArrowRightIcon />
           </Button>
-        ) : failed ? (
-          <Button className="w-full" onClick={() => void beginSetup()} disabled={starting || checking}>
-            {starting ? <LoaderIcon className="animate-spin" /> : <DownloadIcon />}
-            Try again
-          </Button>
-        ) : (
+        ) : downloading || starting ? (
           <Button className="w-full" disabled>
             <LoaderIcon className="animate-spin" />
             Downloading Models...
+          </Button>
+        ) : (
+          <Button className="w-full" onClick={() => void beginSetup()} disabled={starting || checking}>
+            {starting ? <LoaderIcon className="animate-spin" /> : <DownloadIcon />}
+            Begin Download
           </Button>
         )}
       </div>

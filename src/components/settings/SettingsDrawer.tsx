@@ -197,9 +197,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexing
             </Button>
           </Section>
         </div>
-        <div className="shrink-0 border-t border-line px-5 py-3 text-[11px] leading-4 text-muted">
-          Hardware and model data from StudioTV (CC BY 4.0) · studiotvai.com
-        </div>
       </div>
     </div>
     <ConfirmDialog
