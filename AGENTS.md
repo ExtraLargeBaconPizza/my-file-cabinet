@@ -8,7 +8,7 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
 - Tauri v2 desktop shell + Python FastAPI sidecar + local llama.cpp inference
 
 ## Commit & Change Summary Policy (mandatory)
-- After each completed change, the coding agent must create a focused git commit for that change (do not accumulate unrelated changes or push unless asked).
+- After each completed change, the coding agent must create a focused git commit for that change and merge the completed change into `main` (fast-forward/no-ff as appropriate; do not push unless asked). Do not leave completed work only on a side branch.
 - Stage only the files belonging to that change; never include secrets, generated temp artifacts, or unrelated pre-existing edits.
 - Every commit message and change summary must include:
   - **Summary**: what changed.
@@ -16,6 +16,7 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
   - **Approach**: why this approach was chosen, including key tradeoffs or alternatives rejected.
 - Keep commits small and logically grouped; if a task spans multiple distinct changes, split it into separate commits after each one.
 - Run the relevant tests/lint/build for the touched area before committing when practical.
+- **Evaluation policy**: never run the full benchmark/evaluation suite unless the user explicitly asks for an evaluation run. Implementation and evaluation are separately controlled: use unit tests and targeted checks during implementation, do not automatically run `data/eval/run_benchmark.py` (including `--rebuild-stores`), and keep `--llm-judge` opt-in when an evaluation run is requested.
 
 ## Monorepo Layout
 - /src-tauri/ - Tauri v2 (Rust) desktop app; manages backend sidecar lifecycle.

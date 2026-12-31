@@ -73,7 +73,6 @@ REFUSAL_PATTERNS = [
     r"\bcannot answer\b",
     r"\bcan'?t answer\b",
     r"\bnot provided\b",
-    r"\bnot available\b",
     r"\bnot enough information\b",
     r"\binsufficient (?:information|evidence|data)\b",
     r"\bunanswerable\b",
@@ -197,9 +196,20 @@ def piece_matches(candidate: Any, answer: str, *, exact: bool = False) -> bool:
     return False
 
 
+SOFT_REFUSAL_PATTERNS = [
+    r"\bnot available\b",
+]
+SUBSTANTIVE_ANSWER_MIN_CHARS = 180
+
+
 def is_refusal(answer: str) -> bool:
-    a = norm(answer)
-    return any(re.search(pat, a) for pat in REFUSAL_PATTERNS)
+    raw = str(answer or "")
+    a = norm(raw)
+    if any(re.search(pat, a) for pat in REFUSAL_PATTERNS):
+        return True
+    if len(a) >= SUBSTANTIVE_ANSWER_MIN_CHARS or re.search(r"\[\[cite:[^\]]+\]\]", raw):
+        return False
+    return any(re.search(pat, a) for pat in SOFT_REFUSAL_PATTERNS)
 
 
 def grade_case(case: dict[str, Any], answer: str) -> tuple[bool, str]:
@@ -830,7 +840,8 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         if judge_correct is not None:
             reason = f"semantic judge {'correct' if judge_correct else 'incorrect'}: {judge_rationale[:200]}"
         elif not det_correct:
-            reason = reason + " (semantic judge unavailable)"
+            suffix = "semantic judge not run" if not bool(getattr(args, "llm_judge", False)) else "semantic judge unavailable"
+            reason = reason + f" ({suffix})"
     else:
         gold_correct = det_correct
     effective_correct = gold_correct or bool(judge_correct)
@@ -887,6 +898,7 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
         "negative_case": negative_case,
         "det_correct": det_correct,
         "semantic_mode": semantic_mode,
+        "semantic_unjudged": bool(semantic_mode and not det_correct and judge_correct is None),
         "gold_correct": gold_correct,
         "judge_correct": judge_correct,
         "judge_rationale": judge_rationale,
@@ -920,6 +932,8 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     halluc = sum(1 for r in records if r["hallucination"])
     effective_halluc = sum(1 for r in records if r["effective_hallucination"])
     judged = [r for r in records if r.get("judge_correct") is not None]
+    semantic_cases = [r for r in records if r.get("semantic_mode")]
+    semantic_unjudged = [r for r in semantic_cases if r.get("semantic_unjudged")]
     intent_cases = [r for r in records if r.get("expected_intent")]
     intent_ok = sum(1 for r in intent_cases if r.get("intent_correct"))
     negative = [r for r in records if r.get("negative_case")]
@@ -987,6 +1001,8 @@ def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "effective_answer_accuracy_pct": pct(effective, n),
         "llm_judge_cases": len(judged),
         "llm_judge_accuracy_pct": pct(sum(1 for r in judged if r.get("judge_correct")), len(judged)),
+        "semantic_cases": len(semantic_cases),
+        "semantic_unjudged_cases": len(semantic_unjudged),
         "hallucination_rate_pct": pct(halluc, n),
         "effective_hallucination_rate_pct": pct(effective_halluc, n),
         "intent_routing_accuracy_pct": pct(intent_ok, len(intent_cases)),
@@ -1132,6 +1148,7 @@ def write_markdown_report(
     lines.append(f"| Accuracy (answerable cases, %) | {_fmt(overall.get('answer_accuracy_pct'))} |")
     lines.append(f"| Effective Answer Accuracy incl. LLM judge (%) | {_fmt(overall.get('effective_answer_accuracy_pct'))} |")
     lines.append(f"| LLM Judged Cases / Accuracy (%) | {overall.get('llm_judge_cases')} / {_fmt(overall.get('llm_judge_accuracy_pct'))} |")
+    lines.append(f"| Unjudged Semantic Cases | {overall.get('semantic_unjudged_cases', 0)} / {overall.get('semantic_cases', 0)} |")
     lines.append(f"| Hallucination Rate (%) | {_fmt(overall.get('hallucination_rate_pct'))} |")
     lines.append(f"| Intent Routing Accuracy (%) | {_fmt(overall.get('intent_routing_accuracy_pct'))} |")
     ttft = overall.get("ttft_seconds") or {}

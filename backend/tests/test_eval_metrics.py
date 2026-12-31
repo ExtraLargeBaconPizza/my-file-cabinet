@@ -94,3 +94,32 @@ def test_build_fresh_eval_stores_ingests_only_selected_domains(tmp_path: Path):
     assert Path(rows[0][0]).name == "items.csv"
     assert rows[0][1].startswith("ds:")
     assert rows[0][2].startswith("tbl_")
+
+
+def test_refusal_detection_does_not_flag_substantive_cited_answers():
+    mod = _load_benchmark_module()
+    substantive = (
+        "The defence is not available in Wales, whereas it remains available in England, "
+        "which creates divergence for cross-border cases [[cite:1:0:abc]]."
+    )
+    assert mod.is_refusal(substantive) is False
+    long_answer = (
+        "Barry Hughes discussed the implications of the Bill at length, explaining several "
+        "differences between England and Wales, including how guidance would need to be "
+        "updated for staff working across the border. " * 4
+    )
+    assert mod.is_refusal(long_answer) is False
+    assert mod.is_refusal("The information is not available.") is True
+
+
+def test_group_summary_reports_unjudged_semantic_cases():
+    mod = _load_benchmark_module()
+    records = [
+        _record(semantic_mode=True, det_correct=False, semantic_unjudged=True),
+        _record(semantic_mode=True, det_correct=False, semantic_unjudged=False, judge_correct=False),
+        _record(semantic_mode=False),
+    ]
+    summary = mod._group_summary(records)
+    assert summary["semantic_cases"] == 2
+    assert summary["semantic_unjudged_cases"] == 1
+    assert summary["llm_judge_cases"] == 1
