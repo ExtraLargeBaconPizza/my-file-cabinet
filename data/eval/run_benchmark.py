@@ -451,6 +451,7 @@ def collect_environment(args: argparse.Namespace) -> dict[str, Any]:
         "hostname": platform.node(),
         "llm_base_url": args.llm_base_url,
         "n_ctx": args.n_ctx,
+        "n_ctx_source": getattr(args, "n_ctx_source", None),
     }
     try:
         out = subprocess.run(
@@ -513,6 +514,79 @@ async def llm_available(base_url: str) -> bool:
     except Exception:
         pass
     return False
+
+
+async def _detect_server_n_ctx(base_url: str) -> tuple[int | None, str]:
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}/props")
+            if resp.status_code < 400:
+                data = resp.json()
+                candidates: list[Any] = []
+                if isinstance(data, dict):
+                    defaults = data.get("default_generation_settings")
+                    if isinstance(defaults, dict):
+                        candidates.append(defaults.get("n_ctx"))
+                    candidates.extend([data.get("n_ctx"), data.get("context_size")])
+                for value in candidates:
+                    try:
+                        n_ctx = int(value)
+                    except (TypeError, ValueError):
+                        continue
+                    if n_ctx > 0:
+                        return n_ctx, "server_props"
+    except Exception:
+        pass
+    try:
+        from backend.inference.manager import get_inference_manager
+
+        status = await asyncio.to_thread(get_inference_manager().status)
+        if isinstance(status, dict):
+            value = status.get("n_ctx")
+            try:
+                n_ctx = int(value)
+            except (TypeError, ValueError):
+                n_ctx = 0
+            if n_ctx > 0:
+                return n_ctx, "inference_manager"
+    except Exception:
+        pass
+    return None, ""
+
+
+async def _resolve_n_ctx(args: argparse.Namespace) -> tuple[int, str]:
+    requested = getattr(args, "n_ctx", None)
+    requested_int: int | None = None
+    try:
+        if requested is not None and int(requested) > 0:
+            requested_int = int(requested)
+    except (TypeError, ValueError):
+        requested_int = None
+    detected, source = await _detect_server_n_ctx(args.llm_base_url)
+    if detected is not None:
+        if requested_int is not None and requested_int != detected:
+            print(
+                f"Warning: requested --n-ctx {requested_int} ignored; running llama-server uses n_ctx={detected} ({source}).",
+                file=sys.stderr,
+                flush=True,
+            )
+        return detected, source
+    if requested_int is not None:
+        print(
+            f"Warning: could not detect running server n_ctx; using --n-ctx {requested_int}.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return requested_int, "arg"
+    fallback = 16384
+    print(
+        f"Warning: could not detect running server n_ctx; assuming {fallback}.",
+        file=sys.stderr,
+        flush=True,
+    )
+    return fallback, "fallback"
 
 
 def copy_state_db(src: Path, dst: Path) -> None:
@@ -626,6 +700,112 @@ def _build_fresh_eval_stores(
     return sqlite_path, duckdb_path, lancedb_dir
 
 
+_JUDGE_SYSTEM_PROMPT = "You grade answers objectively. Return JSON only."
+_JUDGE_MAX_TOKENS = 120
+_JUDGE_CONTEXT_MARGIN_TOKENS = 256
+_JUDGE_CHARS_PER_TOKEN = 2.7
+
+
+def _estimate_prompt_tokens(text: str) -> int:
+    if not text:
+        return 0
+    return max(1, math.ceil(len(text) / _JUDGE_CHARS_PER_TOKEN))
+
+
+def _trim_for_context(text: str, max_chars: int) -> str:
+    if not text or max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    marker = "\n[...truncated for judge context...]"
+    if max_chars <= len(marker):
+        return text[:max_chars]
+    return text[: max_chars - len(marker)].rstrip() + marker
+
+
+def _render_judge_prompt(
+    case: dict[str, Any],
+    answer_text: str,
+    source_excerpt: str,
+    *,
+    semantic_mode: bool,
+) -> str:
+    if semantic_mode:
+        return (
+            "You are grading a QA benchmark answer. The gold reference answer is one acceptable "
+            "reference and may not mention every correct detail present in the source document. "
+            "Judge whether the model answer correctly answers the question and is supported by the "
+            "source document and/or gold reference. Do not penalize extra correct details from the source; "
+            "penalize contradictions, unsupported claims, or missing key points requested by the question. "
+            "For meeting/transcript summaries, additional accurate details from the source (including word-form "
+            "numbers paraphrased as digits, e.g. 'twenty two' -> 22) are acceptable and must not be treated as "
+            "unsupported merely because the concise gold reference omits them. "
+            'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
+            f"Question:\n{case.get('question', '')}\n\n"
+            f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
+            + (f"Source document excerpt:\n{source_excerpt}\n\n" if source_excerpt else "")
+            + f"Model answer:\n{answer_text}"
+        )
+    return (
+        "You are grading a QA benchmark answer. Decide whether the model answer is "
+        "semantically correct and supported by the gold reference, even if wording differs. "
+        'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
+        f"Question:\n{case.get('question', '')}\n\n"
+        f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
+        f"Model answer:\n{answer_text}"
+    )
+
+
+def _fit_judge_prompt(
+    case: dict[str, Any],
+    answer: str,
+    source_excerpt: str,
+    *,
+    semantic_mode: bool,
+    n_ctx: int | None,
+) -> str:
+    answer_text = str(answer or "")[:4000]
+    if not n_ctx or int(n_ctx) <= 0:
+        return _render_judge_prompt(case, answer_text, source_excerpt, semantic_mode=semantic_mode)
+    total_budget = max(
+        512,
+        int(n_ctx) - _JUDGE_MAX_TOKENS - _JUDGE_CONTEXT_MARGIN_TOKENS,
+    )
+    system_tokens = _estimate_prompt_tokens(_JUDGE_SYSTEM_PROMPT)
+
+    def prompt_tokens(source: str, answer_value: str) -> int:
+        prompt = _render_judge_prompt(case, answer_value, source, semantic_mode=semantic_mode)
+        return system_tokens + _estimate_prompt_tokens(prompt)
+
+    while answer_text and prompt_tokens("", answer_text) > total_budget:
+        next_len = max(0, int(len(answer_text) * 0.75) - 1)
+        if next_len >= len(answer_text):
+            next_len = len(answer_text) - 1
+        answer_text = _trim_for_context(answer_text, next_len)
+
+    available_source_tokens = max(0, total_budget - prompt_tokens("", answer_text))
+    if source_excerpt and available_source_tokens > 0:
+        source_excerpt = _trim_for_context(
+            source_excerpt,
+            int(available_source_tokens * _JUDGE_CHARS_PER_TOKEN),
+        )
+    else:
+        source_excerpt = ""
+
+    while source_excerpt and prompt_tokens(source_excerpt, answer_text) > total_budget:
+        next_chars = max(0, int(len(source_excerpt) * 0.8) - 1)
+        next_source = _trim_for_context(source_excerpt, next_chars)
+        if next_source == source_excerpt:
+            next_source = ""
+        source_excerpt = next_source
+    return _render_judge_prompt(case, answer_text, source_excerpt, semantic_mode=semantic_mode)
+
+
+def _is_context_overflow_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "exceeds the available context size" in text or "exceed_context_size" in text
+
+
 async def judge_answer(
     llm,
     case: dict[str, Any],
@@ -634,6 +814,7 @@ async def judge_answer(
     eval_root: Path | None = None,
     semantic_mode: bool = False,
     max_source_chars: int = 60000,
+    n_ctx: int | None = None,
 ) -> tuple[bool | None, str]:
     source_excerpt = ""
     if semantic_mode and eval_root is not None:
@@ -647,43 +828,40 @@ async def judge_answer(
                 continue
         if parts:
             source_excerpt = "\n\n".join(parts)[:max_source_chars]
-    if semantic_mode:
-        prompt = (
-            "You are grading a QA benchmark answer. The gold reference answer is one acceptable "
-            "reference and may not mention every correct detail present in the source document. "
-            "Judge whether the model answer correctly answers the question and is supported by the "
-            "source document and/or gold reference. Do not penalize extra correct details from the source; "
-            "penalize contradictions, unsupported claims, or missing key points requested by the question. "
-            "For meeting/transcript summaries, additional accurate details from the source (including word-form "
-            "numbers paraphrased as digits, e.g. 'twenty two' -> 22) are acceptable and must not be treated as "
-            "unsupported merely because the concise gold reference omits them. "
-            'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
-            f"Question:\n{case.get('question', '')}\n\n"
-            f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
-            + (f"Source document excerpt:\n{source_excerpt}\n\n" if source_excerpt else "")
-            + f"Model answer:\n{answer[:4000]}"
-        )
-    else:
-        prompt = (
-            "You are grading a QA benchmark answer. Decide whether the model answer is "
-            "semantically correct and supported by the gold reference, even if wording differs. "
-            'Return JSON only: {"verdict": "CORRECT" or "INCORRECT", "rationale": "short reason"}.\n\n'
-            f"Question:\n{case.get('question', '')}\n\n"
-            f"Gold reference answer:\n{case.get('expected_answer', '')}\n\n"
-            f"Model answer:\n{answer[:4000]}"
-        )
-    try:
-        resp = await llm.chat_completion(
-            messages=[
-                {"role": "system", "content": "You grade answers objectively. Return JSON only."},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.0,
-            max_tokens=120,
-            enable_thinking=False,
-        )
-    except Exception as exc:
-        return None, f"judge error: {type(exc).__name__}: {exc}"
+    prompt = _fit_judge_prompt(
+        case,
+        answer,
+        source_excerpt,
+        semantic_mode=semantic_mode,
+        n_ctx=n_ctx,
+    )
+    resp = None
+    for attempt in range(2):
+        try:
+            resp = await llm.chat_completion(
+                messages=[
+                    {"role": "system", "content": _JUDGE_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.0,
+                max_tokens=_JUDGE_MAX_TOKENS,
+                enable_thinking=False,
+            )
+            break
+        except Exception as exc:
+            if attempt == 0 and _is_context_overflow_error(exc):
+                retry_source = _trim_for_context(source_excerpt, max(0, len(source_excerpt) // 2))
+                prompt = _fit_judge_prompt(
+                    case,
+                    str(answer or "")[:2000],
+                    retry_source,
+                    semantic_mode=semantic_mode,
+                    n_ctx=n_ctx,
+                )
+                continue
+            return None, f"judge error: {type(exc).__name__}: {exc}"
+    if resp is None:
+        return None, "judge error: judge request did not complete"
     content = str(getattr(resp, "content", "") or "").strip()
     verdict = ""
     rationale = ""
@@ -833,7 +1011,12 @@ async def run_case(service, case: dict[str, Any], args: argparse.Namespace, llm,
     )
     if should_judge:
         judge_correct, judge_rationale = await judge_answer(
-            llm, case, answer, eval_root=eval_root, semantic_mode=semantic_mode
+            llm,
+            case,
+            answer,
+            eval_root=eval_root,
+            semantic_mode=semantic_mode,
+            n_ctx=getattr(args, "n_ctx", None),
         )
     if semantic_mode:
         gold_correct = bool(det_correct or judge_correct)
@@ -1149,7 +1332,11 @@ def write_markdown_report(
     lines.append(f"- Model: `{metadata.get('environment', {}).get('model')}`")
     lines.append(f"- Embedding version: `{metadata.get('environment', {}).get('embedding_version')}`")
     lines.append(f"- Indexing mode: `{metadata.get('environment', {}).get('indexing_mode')}`")
-    lines.append(f"- n_ctx: `{metadata.get('environment', {}).get('n_ctx')}`")
+    env = metadata.get("environment", {})
+    n_ctx_line = f"- n_ctx: `{env.get('n_ctx')}`"
+    if env.get("n_ctx_source"):
+        n_ctx_line += f" ({env.get('n_ctx_source')})"
+    lines.append(n_ctx_line)
     lines.append(f"- Verification mode: `{metadata.get('verification_mode')}`")
     lines.append(f"- Commit: `{metadata.get('environment', {}).get('git_commit')}`")
     lines.append("")
@@ -1381,6 +1568,11 @@ async def main_async(args: argparse.Namespace) -> int:
             )
             return 2
 
+    effective_n_ctx, n_ctx_source = await _resolve_n_ctx(args)
+    args.n_ctx = effective_n_ctx
+    args.n_ctx_source = n_ctx_source
+    print(f"Using llama-server context size n_ctx={effective_n_ctx} ({n_ctx_source}).", flush=True)
+
     eval_root = args.eval_root.resolve()
     if not eval_root.exists():
         print(f"Evaluation root does not exist: {eval_root}", file=sys.stderr)
@@ -1544,7 +1736,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, default=None, help="Max cases to run (after domain selection)")
     parser.add_argument("--llm-base-url", default=os.environ.get("BRIEFCASE_LLM_BASE_URL", "http://127.0.0.1:8081"))
     parser.add_argument("--llm-timeout", type=float, default=300.0)
-    parser.add_argument("--n-ctx", type=int, default=32768)
+    parser.add_argument(
+        "--n-ctx",
+        type=int,
+        default=None,
+        help="Optional fallback context size; the running llama-server n_ctx is detected automatically.",
+    )
     parser.add_argument("--isolate-state", action=argparse.BooleanOptionalAction, default=True,
                         help="Use temporary copies of state.db, DuckDB, and LanceDB (default: true)")
     parser.add_argument("--rebuild-stores", action="store_true",

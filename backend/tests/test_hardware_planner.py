@@ -76,13 +76,14 @@ def test_qwen4_catalog_has_reasonable_quants_and_split_files():
     assert qwen4["moe"]["disk_table"] is True
 
 
-def test_16gb_geforce_prefers_qwen4_hybrid_at_8k_context():
+def test_16gb_geforce_prefers_qwen4_hybrid_at_16k_context():
     plan = _plan()
     assert "tier" not in plan
     assert plan["device"]["id"] == "rtx-5060-ti"
     assert plan["llm"]["id"] == "qwen4-35b-a3b"
+    assert plan["llm"]["quant"] == "Q5_K_S"
     assert plan["llm"]["target"] == "hybrid"
-    assert plan["llm"]["n_ctx"] == 8192
+    assert plan["llm"]["n_ctx"] == 16384
     assert plan["llm"]["n_cpu_moe"] > 0
     assert plan["llm"]["n_gpu_layers"] == 999
     assert plan["llm"]["cache_type_k"] == "q8_0"
@@ -98,20 +99,34 @@ def test_16gb_geforce_prefers_qwen4_hybrid_at_8k_context():
     assert plan["reranker"]["target"] == "cpu"
 
 
-def test_8gb_and_12gb_upgrade_to_qwen35_9b_with_8k_context():
+def test_8gb_and_12gb_upgrade_to_qwen35_9b_with_16k_context():
     eight = _plan(gpu_name="NVIDIA GeForce RTX 5060", vram=8.0, ram_total=32.0)
     assert eight["llm"]["id"] == "qwen3.5-9b"
     assert eight["llm"]["quant"] == "Q4_K_M"
-    assert eight["llm"]["n_ctx"] == 8192
+    assert eight["llm"]["n_ctx"] == 16384
     assert eight["llm"]["target"] == "gpu"
     assert eight["llm"]["gpu_memory_gb"] <= eight["safe_budget_gb"]
 
     twelve = _plan(gpu_name="NVIDIA GeForce RTX 3060", vram=12.0, ram_total=32.0)
     assert twelve["llm"]["id"] == "qwen3.5-9b"
     assert twelve["llm"]["quant"] == "Q8_0"
-    assert twelve["llm"]["n_ctx"] == 8192
+    assert twelve["llm"]["n_ctx"] == 16384
     assert twelve["llm"]["target"] == "gpu"
     assert twelve["llm"]["gpu_memory_gb"] <= twelve["safe_budget_gb"]
+
+
+def test_smaller_gpus_also_plan_16k_with_smaller_models():
+    six = _plan(gpu_name="NVIDIA GeForce GTX 1660", vram=6.0, ram_total=32.0)
+    assert six["llm"]["id"] == "qwen3.5-4b"
+    assert six["llm"]["n_ctx"] == 16384
+    assert six["llm"]["target"] == "gpu"
+    assert six["llm"]["gpu_memory_gb"] <= six["safe_budget_gb"]
+
+    four = _plan(gpu_name="NVIDIA GeForce RTX 3050 Ti Laptop GPU", vram=4.0, ram_total=32.0)
+    assert four["llm"]["id"] == "qwen3.5-2b"
+    assert four["llm"]["n_ctx"] == 16384
+    assert four["llm"]["target"] == "gpu"
+    assert four["llm"]["gpu_memory_gb"] <= four["safe_budget_gb"]
 
 
 def test_23gb_and_above_uses_32k_context():

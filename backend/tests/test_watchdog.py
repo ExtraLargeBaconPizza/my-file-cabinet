@@ -225,7 +225,7 @@ def test_optimize_memory_pauses_indexing_shuts_down_aux_and_reduces_context(monk
 
 def test_optimize_memory_stops_server_at_context_floor(monkeypatch):
     wd = SpilloverWatchdog()
-    manager = FakeInferenceManager(plan=_plan(), n_ctx=8192)
+    manager = FakeInferenceManager(plan=_plan(), n_ctx=16384)
     import backend.hardware.watchdog as wdmod
     import backend.ingestion.manager as ingmod
 

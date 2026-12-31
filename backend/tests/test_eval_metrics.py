@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 
 def _load_benchmark_module():
@@ -143,3 +145,63 @@ def test_benchmark_parser_enables_llm_judge_by_default_with_opt_out():
     assert parser.parse_args([]).llm_judge is True
     assert parser.parse_args(["--no-llm-judge"]).llm_judge is False
     assert parser.parse_args(["--llm-judge"]).llm_judge is True
+    assert parser.parse_args([]).n_ctx is None
+    assert parser.parse_args(["--n-ctx", "16384"]).n_ctx == 16384
+
+
+def test_judge_prompt_is_budgeted_to_the_running_context(tmp_path: Path):
+    mod = _load_benchmark_module()
+    docs = tmp_path / "eval" / "general_business" / "docs"
+    docs.mkdir(parents=True)
+    (docs / "long.txt").write_text(
+        "Barry Hughes evidence session transcript. " * 4000,
+        encoding="utf-8",
+    )
+    case = {
+        "id": "general_business-test",
+        "domain": "general_business",
+        "question": "Summarize Barry Hughes's discussion.",
+        "expected_answer": "Barry Hughes discussed the evidence session.",
+        "source_docs": ["docs/long.txt"],
+    }
+
+    class FakeJudgeLLM:
+        def __init__(self):
+            self.messages = None
+            self.max_tokens = None
+
+        async def chat_completion(self, *, messages, **kwargs):
+            self.messages = messages
+            self.max_tokens = kwargs.get("max_tokens")
+            return SimpleNamespace(content='{"verdict": "CORRECT", "rationale": "supported"}')
+
+    llm = FakeJudgeLLM()
+    verdict, rationale = asyncio.run(
+        mod.judge_answer(
+            llm,
+            case,
+            "Barry Hughes discussed the evidence session in detail. " * 40,
+            eval_root=tmp_path / "eval",
+            semantic_mode=True,
+            n_ctx=16384,
+        )
+    )
+    assert verdict is True
+    assert rationale == "supported"
+    assert llm.messages is not None
+    prompt_tokens = sum(mod._estimate_prompt_tokens(m["content"]) for m in llm.messages)
+    assert prompt_tokens + llm.max_tokens <= 16384
+    assert "truncated for judge context" in llm.messages[1]["content"]
+
+
+def test_resolve_n_ctx_prefers_running_server_over_requested(monkeypatch):
+    mod = _load_benchmark_module()
+
+    async def fake_detect(_base_url):
+        return 16384, "server_props"
+
+    monkeypatch.setattr(mod, "_detect_server_n_ctx", fake_detect)
+    args = SimpleNamespace(llm_base_url="http://127.0.0.1:8081", n_ctx=32768)
+    n_ctx, source = asyncio.run(mod._resolve_n_ctx(args))
+    assert n_ctx == 16384
+    assert source == "server_props"

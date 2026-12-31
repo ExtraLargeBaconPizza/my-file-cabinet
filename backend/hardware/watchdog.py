@@ -9,6 +9,7 @@ from typing import Any
 import psutil
 
 from backend.config import WATCHDOG_POLL_SECONDS
+from backend.hardware.planner import SMALL_CONTEXT_TARGET
 from backend.hardware.probe import detect_gpus
 from backend.inference.manager import get_inference_manager
 
@@ -362,8 +363,8 @@ class SpilloverWatchdog:
         running = bool(server.get("running"))
         result["running"] = running
         if running:
-            current_ctx = int(st.get("n_ctx") or 8192)
-            min_ctx = 4096 if str(plan.get("budget_basis") or "") == "cpu_ram" else 8192
+            current_ctx = int(st.get("n_ctx") or SMALL_CONTEXT_TARGET)
+            min_ctx = 4096 if str(plan.get("budget_basis") or "") == "cpu_ram" else SMALL_CONTEXT_TARGET
             ladder = [4096, 8192, 16384, 32768, 65536, 131072]
             lower_candidates = [value for value in ladder if min_ctx <= value < current_ctx]
             lower = max(lower_candidates) if lower_candidates else None
