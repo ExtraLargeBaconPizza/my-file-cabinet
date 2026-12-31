@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from backend.ingestion.service import ingest_file
-from backend.rag.service import list_indexed_table_cards
+from backend.rag.tabular_planner import list_indexed_table_cards
 from backend.storage.duckdb_store import get_duckdb_connection, init_duckdb, open_duckdb
 from backend.storage.lancedb_store import init_lancedb
 from backend.storage.sqlite_store import init_sqlite

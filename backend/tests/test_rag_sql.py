@@ -4,6 +4,8 @@ import asyncio
 import json
 from pathlib import Path
 
+from backend.rag.events import RagEvent
+from backend.rag.prompts import get_domain_preset
 from backend.rag.sql_tool import DuckDBSQLTool, validate_read_only_sql
 from backend.storage.duckdb_store import get_duckdb_connection
 from backend.rag import tabular_answerer as tabular_answerer_module
@@ -190,7 +192,6 @@ def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monke
     svc.context_manager.build_prompt_messages = fake_build
     svc.context_manager.persist_turn = lambda **kwargs: None
 
-    from backend.rag.prompts import get_domain_preset
 
     async def run():
         events = []
@@ -222,7 +223,6 @@ def _parse_sse_event(chunk: str) -> tuple[str, dict]:
 
 def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_table(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
     from backend.rag.service import RAGService
     from backend.storage.sqlite_store import init_sqlite
 
@@ -297,8 +297,8 @@ def test_rag_service_tabular_stream_serializes_decimal_and_cites_referenced_tabl
 
 def test_rag_service_tabular_stream_joins_multiple_clinic_tables(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
-    from backend.rag.service import RAGService, select_tabular_schema_cards
+    from backend.rag.service import RAGService
+    from backend.rag.tabular_planner import select_tabular_schema_cards
     from backend.storage.duckdb_store import init_duckdb
     from backend.storage.sqlite_store import init_sqlite
 
@@ -385,7 +385,6 @@ def test_rag_service_tabular_stream_joins_multiple_clinic_tables(tmp_path: Path,
 
 def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_match(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
     from backend.rag.service import RAGService
     from backend.storage.sqlite_store import init_sqlite
 
@@ -418,7 +417,7 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
 
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         called["fallback"] = True
-        yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
+        yield RagEvent("done", {"ok": True, "fallback": True})
 
     svc._stream_direct_lookup = fake_direct
 
@@ -461,7 +460,6 @@ class RepairingSQLChatLLM:
 
 def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
     from backend.rag.service import RAGService
     from backend.storage.sqlite_store import init_sqlite
 
@@ -577,7 +575,6 @@ def test_sql_result_problem_classification():
 
 def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retrieval_fallback(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
     from backend.rag.service import RAGService
     from backend.storage.sqlite_store import init_sqlite
 
@@ -610,7 +607,7 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
 
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         called["fallback"] = True
-        yield 'event: done\ndata: {"ok": true, "fallback": true}\n\n'
+        yield RagEvent("done", {"ok": True, "fallback": True})
 
     class FakeCtx:
         session_id = 1
@@ -643,7 +640,7 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
 
 
 def test_sql_helpers_handle_non_finite_duplicate_and_derived_cases():
-    from backend.rag.service import _format_sql_value
+    from backend.rag.sql_prompt import _format_sql_value
     from backend.rag.sql_tool import (
         calculation_guidance,
         classify_result_problem,
@@ -673,7 +670,7 @@ def test_json_safe_value_converts_non_finite_floats_to_strings():
 
 
 def test_build_sql_user_prompt_fits_context_with_many_schema_cards():
-    from backend.rag.service import _prompt_token_estimate, build_sql_user_prompt
+    from backend.rag.sql_prompt import _prompt_token_estimate, build_sql_user_prompt
     from backend.rag.sql_tool import SQL_SYSTEM_PROMPT
 
     cards = []
@@ -719,7 +716,6 @@ def test_build_sql_user_prompt_fits_context_with_many_schema_cards():
 
 def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
-    from backend.rag.prompts import get_domain_preset
     from backend.rag.service import RAGService
     from backend.storage.sqlite_store import init_sqlite
 

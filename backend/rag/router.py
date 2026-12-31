@@ -324,15 +324,10 @@ class IntentRouter:
             resp = await self.llm.chat_completion(messages=[prompt, user], temperature=0.0, max_tokens=260, enable_thinking=False)
             obj = _extract_json_object(resp.content) or {}
             raw_intent = str(obj.get("intent", "")).upper().strip()
-            # Legacy labels must never re-open a general-answer path.
-            if raw_intent == "CONVERSATIONAL":
-                raw_intent = "DIRECT_LOOKUP"
             intent = raw_intent
             if intent not in INTENTS:
                 raise ValueError("bad intent")
             raw_domain = str(obj.get("domain") or "").strip().lower()
-            if raw_domain == "other":
-                raw_domain = "general_business"
             domain_hint = raw_domain if raw_domain in DOMAIN_HINTS else (heur.domain_hint if heur else "general_business")
             filters = obj.get("filters") if isinstance(obj.get("filters"), dict) else {}
             folder_filter = filters.get("folder")

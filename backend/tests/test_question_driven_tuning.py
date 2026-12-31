@@ -8,6 +8,7 @@ from backend.rag.prompts import get_domain_preset
 from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService
 from backend.rag import tabular_answerer as tabular_answerer_module
+from backend.rag.events import RagEvent
 
 
 class _FakeLLM:
@@ -40,7 +41,7 @@ def test_answer_stream_resolves_preset_from_route_domain_hint():
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         captured["preset"] = preset
         captured["thinking_level"] = thinking_level
-        yield "event: done\ndata: {\"ok\": true}\n\n"
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_direct_lookup = fake_direct
@@ -64,7 +65,7 @@ def test_answer_stream_defaults_to_general_preset_when_hint_unknown():
 
     async def fake_meta(message, preset, *, session_id, meta_kind="", cancel_check=lambda: False):
         captured["preset"] = preset
-        yield "event: done\ndata: {\"ok\": true}\n\n"
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_meta = fake_meta
@@ -84,7 +85,7 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
 
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         captured["thinking_level"] = thinking_level
-        yield "event: done\ndata: {\"ok\": true}\n\n"
+        yield RagEvent("done", {"ok": True})
 
     card = {
         "file_id": 1,

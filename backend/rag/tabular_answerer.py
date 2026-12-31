@@ -9,7 +9,6 @@ from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.events import RagEvent
 from backend.rag.grounding import compute_answer_confidence
 from backend.rag.prompts import build_system_prompt
-from backend.rag.sse import coerce_event
 from backend.rag.sql_prompt import _format_sql_value, build_sql_user_prompt
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
@@ -432,7 +431,6 @@ async def _stream_tabular_unavailable(
         system_prompt=build_system_prompt(preset),
         user_message=message,
         session_id=session_id,
-        domain_profile=preset.key,
         n_ctx=svc._n_ctx(),
         evidence_hits=[],
     )
@@ -464,7 +462,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     if not schema_cards:
         yield RagEvent("status", {"message": "No tabular schemas matched; searching local documents instead..."})
         async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-            yield coerce_event(ev)
+            yield ev
         return
     selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
     selected_dataset_root = str(schema_cards[0].get("dataset_root") or dataset_root or "")
@@ -517,11 +515,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         except Exception:
             if _is_analytical_question(message):
                 async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="sql_generation_failed"):
-                    yield coerce_event(ev)
+                    yield ev
             else:
                 yield RagEvent("status", {"message": "The table query could not be generated; searching local documents instead..."})
                 async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield coerce_event(ev)
+                    yield ev
             return
         if cancel_check():
             yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
@@ -530,11 +528,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         if _is_no_match_response(raw_sql):
             if _is_analytical_question(message):
                 async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
             async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield coerce_event(ev)
+                yield ev
             return
         sql_text = _extract_sql_from_text(resp.content)
     else:
@@ -569,11 +567,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             if _is_no_match_response(str(resp2.content or "")):
                 if _is_analytical_question(message):
                     async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                        yield coerce_event(ev)
+                        yield ev
                     return
                 yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             repaired_sql_text = _extract_sql_from_text(resp2.content)
             validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
@@ -591,11 +589,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     if not validation.ok or semantic_issue:
         if _is_analytical_question(message):
             async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="invalid_sql"):
-                yield coerce_event(ev)
+                yield ev
             return
         yield RagEvent("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
         async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-            yield coerce_event(ev)
+            yield ev
         return
     sql = validation.normalized_sql
     if cancel_check():
@@ -666,11 +664,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             if _is_no_match_response(raw_fixed):
                 if _is_analytical_question(message):
                     async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                        yield coerce_event(ev)
+                        yield ev
                     return
                 yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
             if fixed_validation.ok:
@@ -700,17 +698,17 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     if result is None:
         if _is_analytical_question(message):
             async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):
-                yield coerce_event(ev)
+                yield ev
             return
         yield RagEvent("status", {"message": "The tabular query failed; searching local documents instead..."})
         async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-            yield coerce_event(ev)
+            yield ev
         return
     post_problem = classify_result_problem(result, message)
     if post_problem and post_problem != "zero_result" and _is_analytical_question(message):
         reason = "execution_failed" if post_problem == "execution_error" else post_problem
         async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason=reason):
-            yield coerce_event(ev)
+            yield ev
         return
     result_sql = str(result.get("sql") or sql)
     columns = list(result.get("columns") or [])
@@ -727,16 +725,16 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         if not strong_matches:
             yield RagEvent("status", {"message": "No rows matched the selected table; searching local documents instead..."})
             async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield coerce_event(ev)
+                yield ev
             return
     if rows and len(rows) == 1 and columns and all(str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns):
         if _is_analytical_question(message):
             async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                yield coerce_event(ev)
+                yield ev
             return
         yield RagEvent("status", {"message": "No matching table row found; searching local documents instead..."})
         async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-            yield coerce_event(ev)
+            yield ev
         return
     row_count = len(rows) if rows else int(result.get("row_count") or 0)
     yield RagEvent("sql", {"sql": result_sql})

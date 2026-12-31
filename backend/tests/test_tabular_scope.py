@@ -7,7 +7,8 @@ from backend.ingestion.indexer import LocalEmbedder
 from backend.ingestion.service import ingest_file
 from backend.rag.prompts import get_domain_preset
 from backend.rag.retriever import HybridRetriever
-from backend.rag.service import RAGService, select_tabular_schema_cards
+from backend.rag.service import RAGService
+from backend.rag.tabular_planner import select_tabular_schema_cards
 from backend.storage.duckdb_store import init_duckdb
 from backend.storage.lancedb_store import init_lancedb
 from backend.storage.sqlite_store import init_sqlite

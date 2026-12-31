@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 
 from backend.rag.router import RouteDecision
-from backend.rag.service import RAGService, find_schema_cards, match_indexed_tabular_tables
+from backend.rag.service import RAGService
+from backend.rag.tabular_planner import find_schema_cards, match_indexed_tabular_tables
 from backend.storage.duckdb_store import init_duckdb, open_duckdb
+from backend.rag.events import RagEvent
 
 
 def _seed_sales_db(tmp_path: Path) -> Path:
@@ -199,7 +201,7 @@ def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_pa
     async def fake_tabular(message, preset, filters, *, session_id, cancel_check, effort="standard"):
         captured["called"] = True
         captured["effort"] = effort
-        yield 'event: done\ndata: {"ok": true}\n\n'
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_tabular = fake_tabular
@@ -218,7 +220,7 @@ def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_pa
 
 
 def test_record_matching_ignores_quoted_contract_identifiers_and_classification(tmp_path: Path):
-    from backend.rag.service import _query_identifiers, _references_table_identity
+    from backend.rag.tabular_planner import _query_identifiers, _references_table_identity
 
     contract_q = 'In the contract "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT", what does the contract say about "Renewal Term"?'
     assert _query_identifiers(contract_q) == []

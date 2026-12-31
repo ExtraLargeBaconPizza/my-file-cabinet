@@ -72,7 +72,7 @@ def normalize_os(value: str | None = None) -> str:
 
 
 def current_profile() -> str:
-    env_profile = normalize_profile(os.environ.get("BRIEFCASE_PROFILE") or os.environ.get("BRIEFCASE_MODE"))
+    env_profile = normalize_profile(os.environ.get("BRIEFCASE_PROFILE"))
     if env_profile:
         return env_profile
     if getattr(sys, "frozen", False):

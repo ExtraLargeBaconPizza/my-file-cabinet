@@ -8,6 +8,7 @@ from backend.rag.prompts import get_domain_preset
 from backend.rag.router import IntentRouter, RouteDecision
 from backend.rag.service import RAGService
 from backend.rag.thinking import bump_thinking_level, max_tokens_for_level, thinking_level_for_question
+from backend.rag.events import RagEvent
 
 
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
@@ -39,7 +40,7 @@ def test_thinking_level_scales_to_question_type_and_difficulty():
     ) == "full"
 
 
-def test_route_decision_derives_level_from_legacy_boolean():
+def test_route_decision_derives_level_from_boolean():
     enabled = RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=True, reason="test")
     disabled = RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, reason="test")
     assert enabled.thinking_level == "brief" and enabled.thinking_enabled is True
@@ -82,7 +83,7 @@ def test_answer_stream_deep_effort_forces_full_thinking_and_passes_effort():
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         captured["thinking_level"] = thinking_level
         captured["effort"] = effort
-        yield 'event: done\ndata: {"ok": true}\n\n'
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_direct_lookup = fake_direct
@@ -107,7 +108,7 @@ def test_answer_stream_standard_effort_keeps_routed_level():
     async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard"):
         captured["thinking_level"] = thinking_level
         captured["effort"] = effort
-        yield 'event: done\ndata: {"ok": true}\n\n'
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_direct_lookup = fake_direct
@@ -241,7 +242,7 @@ def test_answer_stream_done_event_reports_duration():
         return RouteDecision(intent="META", thinking_enabled=False, filters={}, reason="test", domain_hint="general_business", meta_kind="greeting")
 
     async def fake_meta(message, preset, *, session_id, meta_kind="", cancel_check=lambda: False):
-        yield 'event: done\ndata: {"ok": true}\n\n'
+        yield RagEvent("done", {"ok": True})
 
     svc.router.route = fake_route
     svc._stream_meta = fake_meta
@@ -259,7 +260,7 @@ def test_chat_metadata_captures_done_duration():
     from backend.api.chat import _collect_metadata
 
     metadata: dict = {}
-    done, metadata = _collect_metadata('event: done\ndata: {"ok": true, "duration_seconds": 12.5}\n\n', metadata)
+    done, metadata = _collect_metadata(RagEvent("done", {"ok": True, "duration_seconds": 12.5}), metadata)
     assert done["duration_seconds"] == 12.5
     assert metadata["duration_seconds"] == 12.5
 

@@ -169,7 +169,7 @@ def test_scope_selection_prefers_document_table_matching_row_labels_and_years(tm
 
 
 def test_record_matching_ignores_numeric_filename_tokens():
-    from backend.rag.service import _card_record_details
+    from backend.rag.tabular_planner import _card_record_details
 
     card = {
         "file_path": "C:/docs/page_36.pdf",

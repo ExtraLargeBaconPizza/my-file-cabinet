@@ -10,7 +10,6 @@ from backend.rag.grounding import compute_answer_confidence, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, grounded_refusal
 from backend.rag.retriever import reranker_backend
-from backend.rag.sse import coerce_event
 from backend.rag.thinking import bump_thinking_level, level_enables_thinking, max_tokens_for_level
 from backend.storage.sqlite_store import get_connection
 
@@ -145,7 +144,6 @@ async def _stream_meta(
             system_prompt="",
             user_message=message,
             session_id=session_id,
-            domain_profile=preset.key,
             n_ctx=svc._n_ctx(),
             evidence_hits=[],
         )
@@ -503,7 +501,7 @@ async def _stream_context_answer(
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
         return
     for event in final_events:
-        yield coerce_event(event)
+        yield event
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
     yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
 
@@ -574,7 +572,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
             best_rerank=best_rerank,
             rerank_threshold=rerank_threshold,
         ):
-            yield coerce_event(event)
+            yield event
         return
     yield RagEvent("citations", {"citations": citations})
     sys = build_system_prompt(preset, question=message)
@@ -602,7 +600,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
         retry_status="The first pass produced no answer; retrying...",
         thinking_fallback_status="Thinking control fallback used for model compatibility.",
     ):
-        yield coerce_event(event)
+        yield event
 
 
 async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[RagEvent]:
@@ -648,7 +646,7 @@ async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], s
             rerank_threshold=rerank_threshold,
             done_extra=done_extra,
         ):
-            yield coerce_event(event)
+            yield event
         return
     yield RagEvent("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
     yield RagEvent("citations", {"citations": citations})
@@ -678,7 +676,7 @@ async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], s
         first_done_status="Synthesis complete.",
         done_extra=done_extra,
     ):
-        yield coerce_event(event)
+        yield event
 
 
 _DOC_QUOTE_EXT_RE = re.compile(r"\.(?:pdf|docx?|txt|csv|tsv|xlsx?|jsonl?|ndjson|geojson|eml|md)\b", re.IGNORECASE)

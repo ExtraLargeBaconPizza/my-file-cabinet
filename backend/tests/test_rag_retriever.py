@@ -213,7 +213,7 @@ def test_retrieve_document_chunks_scopes_to_named_document(tmp_path: Path):
 
 def test_named_document_paths_detects_quoted_filename():
     from types import SimpleNamespace
-    from backend.rag.service import _named_document_paths
+    from backend.rag.document_answerer import _named_document_paths
 
     hits = [SimpleNamespace(file_path="C:/docs/nda.txt", text="Contract: LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT")]
     query = 'In the contract "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT", does it contain a clause about "Notice Period"?'

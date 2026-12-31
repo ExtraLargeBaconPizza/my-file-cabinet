@@ -76,27 +76,6 @@ class IngestionManager:
             s["last_error"] = self._last_error
         return s
 
-    def _broadcast(self, event_type: str, data: dict) -> None:
-        # lightweight compatibility hook for watchdog/UI notices
-        if event_type == "warning":
-            msg = str((data or {}).get("message") or "").strip()
-            if msg:
-                self._warnings.append(msg)
-                self._warnings = self._warnings[-200:]
-        try:
-            # fire-and-forget if loop exists
-            import asyncio
-            from backend.ingestion.watcher import IngestionEvent
-            loop = asyncio.get_running_loop()
-            loop.create_task(self.event_bus.publish_async(IngestionEvent(type=event_type, data=data)))
-        except Exception:
-            # sync fallback for thread contexts
-            try:
-                from backend.ingestion.watcher import IngestionEvent
-                self.event_bus.publish(IngestionEvent(type=event_type, data=data))
-            except Exception:
-                pass
-
 
 _MANAGER: IngestionManager | None = None
 

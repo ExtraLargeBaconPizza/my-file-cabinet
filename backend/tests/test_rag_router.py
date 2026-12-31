@@ -132,14 +132,14 @@ def test_router_heuristic_lookup_overrides_llm_meta():
     assert d.domain_hint == "accounting_finance"
 
 
-def test_router_legacy_conversational_label_never_opens_meta_path():
-    class LegacyConversationalLLM:
+def test_router_unknown_label_never_opens_meta_path():
+    class UnknownIntentLLM:
         async def chat_completion(self, messages, **kwargs):
             class R:
-                content = '{"intent":"CONVERSATIONAL","domain":"general_business","filters":{},"subqueries":[],"reason":"legacy"}'
+                content = '{"intent":"CONVERSATIONAL","domain":"general_business","filters":{},"subqueries":[],"reason":"unknown"}'
             return R()
 
-    router = IntentRouter(llm_client=LegacyConversationalLLM())
+    router = IntentRouter(llm_client=UnknownIntentLLM())
     d = asyncio.run(router.route("What is the notice period in the vendor agreement?", use_llm=True))
     assert d.intent == "DIRECT_LOOKUP"
 

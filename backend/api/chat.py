@@ -106,14 +106,7 @@ def _persist_stream_metadata(session_id: int, metadata: dict[str, Any]) -> None:
         conn.close()
 
 
-def _collect_metadata(event: RagEvent | str, metadata: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    if isinstance(event, str):
-        from backend.rag.sse import parse_sse_frame
-
-        parsed = parse_sse_frame(event)
-        if parsed is None:
-            return None, metadata
-        event = parsed
+def _collect_metadata(event: RagEvent, metadata: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     data = event.data
     if event.name == "route":
         metadata["route"] = dict(data)

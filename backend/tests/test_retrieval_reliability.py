@@ -287,7 +287,7 @@ def test_followup_query_rewrite_skipped_for_standalone_question(tmp_path: Path):
 
 
 def test_standalone_query_detection():
-    from backend.rag.service import _is_standalone_query
+    from backend.rag.conversation import _is_standalone_query
 
     assert _is_standalone_query("What is the termination notice period in the Vendor A agreement?")
     assert _is_standalone_query('What does the contract "LIMEENERGYCO" say about renewals?')

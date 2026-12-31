@@ -34,6 +34,7 @@ from backend.storage.sqlite_store import (
 from backend.ingestion import ocr as ocr_module
 from backend.ingestion.embeddings import embedding_version_for, resolve_embedder
 from backend.ingestion.extraction_cache import EXTRACTOR_VERSION, get_cached_extraction, store_cached_extraction
+from backend.ingestion.filters import is_ignored_file
 from backend.ingestion.formats import classify_file
 from backend.ingestion.indexer import ChunkWriteBatcher, chunk_parse_blocks, delete_chunks_for_file, replace_chunks_for_file
 from backend.ingestion.parsers.audio_parser import AudioParser
@@ -43,7 +44,7 @@ from backend.ingestion.parsers.fhir_parser import FhirParser
 from backend.ingestion.parsers.image_parser import ImageParser
 from backend.ingestion.parsers.json_parser import JsonParser
 from backend.ingestion.parsers.tabular_parser import TabularParser
-from backend.ingestion.utils import is_ignored_path, normalize_windows_path, sha256_file, wait_for_file_readable
+from backend.ingestion.utils import normalize_windows_path, sha256_file, wait_for_file_readable
 from backend.ingestion.vlm import get_default_vlm_captioner, vlm_version_for_captioner
 
 logger = logging.getLogger(__name__)
@@ -500,7 +501,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
                chunk_batcher: ChunkWriteBatcher | None = None) -> dict[str, Any]:
     path_str = normalize_windows_path(path)
     p = Path(path_str)
-    if is_ignored_path(p):
+    if is_ignored_file(p):
         return {"status": "ignored", "path": path_str}
     if not p.exists() or not p.is_file():
         return {"status": "missing", "path": path_str}

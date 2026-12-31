@@ -14,46 +14,10 @@ from backend.rag.events import RagEvent
 from backend.rag.grounding import AnswerVerifier
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import get_domain_preset
-from backend.rag.router import IntentRouter
 from backend.rag.retriever import HybridRetriever
-from backend.rag.sse import coerce_event
-from backend.rag.tabular_planner import (
-    _card_record_details,
-    _query_identifiers,
-    _references_table_identity,
-    find_schema_cards,
-    list_indexed_table_cards,
-    match_indexed_tabular_tables,
-    select_tabular_schema_cards as _select_tabular_schema_cards_impl,
-)
-
-# Compatibility re-exports used by tests and older callers.
-from backend.rag.conversation import _is_standalone_query
-from backend.rag.document_answerer import _named_document_paths
-from backend.rag.sql_prompt import _format_sql_value, _prompt_token_estimate, build_sql_user_prompt
+from backend.rag.router import IntentRouter
+from backend.rag.tabular_planner import match_indexed_tabular_tables
 from backend.storage.sqlite_store import get_connection
-
-
-def select_tabular_schema_cards(
-    query: str,
-    *,
-    schema_cards: list[dict[str, Any]] | None = None,
-    duckdb_path=None,
-    limit: int = 24,
-    filters: dict[str, Any] | None = None,
-    dataset_id: str | None = None,
-    use_provided_cards: bool = False,
-) -> list[dict[str, Any]]:
-    return _select_tabular_schema_cards_impl(
-        query,
-        schema_cards=schema_cards,
-        duckdb_path=duckdb_path,
-        limit=limit,
-        filters=filters,
-        dataset_id=dataset_id,
-        use_provided_cards=use_provided_cards,
-        loader=list_indexed_table_cards,
-    )
 
 
 _FILE_TYPE_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -225,7 +189,7 @@ class RAGService:
             cancel_check=cancel_check,
             effort=effort,
         ):
-            yield self._tag_done_duration(coerce_event(event), started)
+            yield self._tag_done_duration(event, started)
 
     async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
         async for event in self.answer_stream_events(
@@ -281,18 +245,18 @@ class RAGService:
 
             if route.intent == "META":
                 async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             if route.intent == "TABULAR_ANALYTICS":
                 async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, effort=effort_name):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             if route.intent == "MULTIHOP_REASONING":
                 async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
-                    yield coerce_event(ev)
+                    yield ev
                 return
             async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
-                yield coerce_event(ev)
+                yield ev
         except asyncio.CancelledError:
             raise
         except Exception as e:

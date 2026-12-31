@@ -194,10 +194,6 @@ def is_ignored_file(path: str | Path) -> bool:
     return False
 
 
-# Backwards-compatible name used by ingestion helpers.
-is_ignored_path = is_ignored_file
-
-
 def is_allowed_file(path: str | Path) -> bool:
     p = Path(path)
     if not p.name:
@@ -211,8 +207,6 @@ def is_allowed_file(path: str | Path) -> bool:
         return False
     return ext in ALLOWED_EXTENSIONS
 
-
-is_allowed_path = is_allowed_file
 
 
 def iter_allowed_files(root: str | Path, *, on_progress=None, on_error=None) -> Iterator[Path]:

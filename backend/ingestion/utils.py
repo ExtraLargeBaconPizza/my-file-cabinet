@@ -7,17 +7,6 @@ import time
 from pathlib import Path
 
 
-IGNORE_NAMES = {"thumbs.db", "desktop.ini"}
-IGNORE_SUFFIXES = {".tmp", ".temp"}
-IGNORE_PREFIXES = {"~$"}
-
-
-def is_ignored_path(path: str | Path) -> bool:
-    from backend.ingestion.filters import is_ignored_file
-
-    return is_ignored_file(path)
-
-
 def normalize_windows_path(path: str | Path) -> str:
     p = Path(path)
     # Resolve when possible but don't fail on missing
