@@ -8,7 +8,7 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
 - Tauri v2 desktop shell + Python FastAPI sidecar + local llama.cpp inference
 
 ## Commit & Change Summary Policy (mandatory)
-- After each completed change, the coding agent must create a focused git commit for that change and merge the completed change into `main` (fast-forward/no-ff as appropriate; do not push unless asked). Do not leave completed work only on a side branch.
+- After each completed change, the coding agent must create a focused git commit for that change, merge the completed change into `main` (fast-forward/no-ff as appropriate), and push `main` to `origin` (never force-push; report push failures). Do not leave completed work only on a side branch.
 - Stage only the files belonging to that change; never include secrets, generated temp artifacts, or unrelated pre-existing edits.
 - Every commit message and change summary must include:
   - **Summary**: what changed.
@@ -16,7 +16,7 @@ MyFileCabiNet: turnkey, privacy-first, local-only desktop RAG application for sm
   - **Approach**: why this approach was chosen, including key tradeoffs or alternatives rejected.
 - Keep commits small and logically grouped; if a task spans multiple distinct changes, split it into separate commits after each one.
 - Run the relevant tests/lint/build for the touched area before committing when practical.
-- **Evaluation policy**: never run the full benchmark/evaluation suite unless the user explicitly asks for an evaluation run. Implementation and evaluation are separately controlled: use unit tests and targeted checks during implementation, do not automatically run `data/eval/run_benchmark.py` (including `--rebuild-stores`), and keep `--llm-judge` opt-in when an evaluation run is requested.
+- **Evaluation policy**: never run the full benchmark/evaluation suite unless the user explicitly asks for an evaluation run. Implementation and evaluation are separately controlled: use unit tests and targeted checks during implementation, and do not automatically run `data/eval/run_benchmark.py` (including `--rebuild-stores`). When an evaluation run is explicitly requested, the local LLM judge is enabled by default for eligible failed semantic/long-answer cases; use `--no-llm-judge` to disable it for that run.
 
 ## Monorepo Layout
 - /src-tauri/ - Tauri v2 (Rust) desktop app; manages backend sidecar lifecycle.
@@ -288,7 +288,7 @@ _ctx:
 - **Tests**: `test_document_table_extraction.py` (pipe/HTML/DOCX/PPTX/ODT/RTF/PDF/OCR/image formats, multipage merge, worker fault isolation, per-document ingestion scope), `test_dataset_selection.py` (unrelated-dataset rejection, document table selection by row labels/years, noise rejection), and updated reconciler/reindex coverage.
 
 ## Phase 22 Scope (implemented)
-- **Evaluation controls and measurement** (`data/eval/run_benchmark.py`, `backend/tests/test_eval_metrics.py`): unjudged semantic cases are tracked separately (`semantic_cases`/`semantic_unjudged_cases`), refusal detection ignores mid-answer “not available” phrasing in cited/substantive answers, and `--llm-judge` remains opt-in. `AGENTS.md` now requires commits to be merged into `main` and forbids automatic full benchmark runs unless explicitly requested.
+- **Evaluation controls and measurement** (`data/eval/run_benchmark.py`, `backend/tests/test_eval_metrics.py`): unjudged semantic cases are tracked separately (`semantic_cases`/`semantic_unjudged_cases`), refusal detection ignores mid-answer “not available” phrasing in cited/substantive answers, and explicit benchmark runs enable the LLM judge by default with `--no-llm-judge` as the opt-out. `AGENTS.md` now requires commits to be merged into `main` and pushed to `origin`, and forbids automatic full benchmark runs unless explicitly requested.
 - **Routing guardrails and telemetry** (`backend/rag/answer_policy.py`, `router.py`, `service.py`): definitional questions (“how is X calculated/defined”) route to `DIRECT_LOOKUP` and are not promoted to tabular; route decisions record `route_source` (`heuristic`, `definitional_rule`, `llm`, `table_metadata`, `fallback`) in the route SSE event; benchmark summaries report intent accuracy by route source.
 - **Document-table context and row labels** (`ingestion/parsers/table_extract.py`, `storage/duckdb_store.py`, `ingestion/service.py`, `rag/service.py`): text-pipe tables capture the preceding paragraph/caption, stacked header rows are combined, and capped first-column `row_labels_json` are stored, exposed in schema cards, and used in matching. Row labels/context are bounded in SQL prompts.
 - **Derived SQL reliability** (`rag/sql_tool.py`, `rag/service.py`): deterministic calculation guidance for percentage/per-unit/period-change/total questions, non-finite result classification, duplicate-row normalization, percent and increase/decrease magnitude formatting, and deep-effort SQL uses model thinking.

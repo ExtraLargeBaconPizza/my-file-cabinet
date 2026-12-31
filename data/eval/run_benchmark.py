@@ -1288,13 +1288,13 @@ def write_markdown_report(
     lines.append("")
     lines.append("## Metric Definitions")
     lines.append("")
-    lines.append("- **Gold-Answer Accuracy (%)**: cases graded correct by deterministic rubric (`acceptable_answers` / `expected_answer`, scoring modes `contains`, `exact`, `numeric`, `abstain`); `semantic` cases use the LLM judge when `--llm-judge` is enabled.")
+    lines.append("- **Gold-Answer Accuracy (%)**: cases graded correct by deterministic rubric (`acceptable_answers` / `expected_answer`, scoring modes `contains`, `exact`, `numeric`, `abstain`); `semantic` cases use the local LLM judge by default for benchmark runs (disable with `--no-llm-judge`).")
     lines.append("- **Accuracy (answerable cases, %)**: correct answers on non-negative/non-abstention cases only; complements Gold-Answer Accuracy, which includes unanswerable/refusal cases.")
     lines.append("- **Hallucination Rate (%)**: incorrect answers that do not abstain/refuse (after semantic judge when enabled); for negative/unanswerable cases this is the false-answer rate.")
     lines.append("- **Intent Routing Accuracy (%)**: route intent equals `expected_intent` (case field when present; otherwise documented domain/source/scoring fallback in `run_benchmark.py`).")
     lines.append("- **TTFT**: seconds from question submission to first emitted answer token. **Total Response Time**: seconds to final `done` event.")
     lines.append("- **Source-doc Hit Rate**: cases whose returned citations include at least one expected source document; **answered only** excludes refused/abstained answers. **Source-doc Recall Mean**: mean fraction of expected source documents cited across all cases with expected sources. **Citation Precision**: fraction of returned citations that are expected source documents, averaged over cases with citations; the **incl. zero-citation answered** variant counts answered cases with no citations as 0 so dropping citations cannot inflate precision.")
-    lines.append("- **Effective Answer Accuracy**: deterministic accuracy plus LLM-judge overrides for judged long-form failures when `--llm-judge` is enabled.")
+    lines.append("- **Effective Answer Accuracy**: deterministic accuracy plus LLM-judge overrides for judged long-form failures; judge runs by default and can be disabled with `--no-llm-judge`.")
     lines.append("- **Verifier Trigger Rate**: share of checked answers where the deterministic verifier returned `escalate`/`fail` and verification was triggered (LLM verifier runs only in `enforce` mode).")
     lines.append("- **Verifier Added Latency**: seconds from the last streamed token to the `verification` event (LLM verifier time on escalated answers).")
     lines.append("- **Confidence**: heuristic 0–100 score emitted by the `confidence` SSE event (combining rerank score vs threshold, verifier verdict, and supporting citations; SQL path uses row result); used to check whether high/medium/low buckets are calibrated.")
@@ -1552,8 +1552,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-state-copy", action="store_true", help="Keep isolated stores for debugging")
     parser.add_argument("--verification-mode", choices=["off", "shadow", "enforce"], default=None,
                         help="Override configured answer verification mode (default: from app config)")
-    parser.add_argument("--llm-judge", action="store_true",
-                        help="Use local LLM judge for failed long-form/summary answers")
+    parser.add_argument("--llm-judge", dest="llm_judge", action="store_true", default=True,
+                        help="Use local LLM judge for failed long-form/summary answers (default enabled)")
+    parser.add_argument("--no-llm-judge", dest="llm_judge", action="store_false",
+                        help="Disable the local LLM judge for this benchmark run")
     parser.add_argument("--judge-min-expected-chars", type=int, default=180)
     parser.add_argument("--deep-retry-failed", action="store_true",
                         help="Re-run initially failed cases with effort=deep and track whether the deeper search fixes them")

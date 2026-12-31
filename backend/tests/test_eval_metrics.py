@@ -135,3 +135,11 @@ def test_group_summary_tracks_intent_accuracy_by_route_source():
     summary = mod._group_summary(records)
     assert summary["intent_accuracy_by_route_source"]["heuristic"] == {"cases": 1, "accuracy_pct": 100.0}
     assert summary["intent_accuracy_by_route_source"]["llm"] == {"cases": 2, "accuracy_pct": 50.0}
+
+
+def test_benchmark_parser_enables_llm_judge_by_default_with_opt_out():
+    mod = _load_benchmark_module()
+    parser = mod.build_parser()
+    assert parser.parse_args([]).llm_judge is True
+    assert parser.parse_args(["--no-llm-judge"]).llm_judge is False
+    assert parser.parse_args(["--llm-judge"]).llm_judge is True
