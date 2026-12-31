@@ -491,10 +491,6 @@ class FolderWatcherService:
                     f"UPDATE file_inventory SET ingestion_status='pending', status='pending' WHERE file_id IN ({placeholders})",
                     chunk,
                 )
-                conn.execute(
-                    f"UPDATE files SET status='pending' WHERE file_id IN ({placeholders})",
-                    chunk,
-                )
             conn.commit()
         except Exception:
             try:

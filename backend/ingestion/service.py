@@ -379,10 +379,10 @@ def _store_tabular_in_duckdb(
                         INSERT INTO tabular_files(
                             file_id, file_path, sheet_name, row_count, column_headers_json,
                             table_name, dataset_id, dataset_root, folder_id, content_hash,
-                            extractor_version, columns_json, profiles_json, catalog_version,
+                            extractor_version, columns_json, profiles_json,
                             source_kind, extraction_method, page_number, page_end, table_index,
                             bbox_json, context_text, row_labels_json
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             int(file_id),
@@ -398,7 +398,6 @@ def _store_tabular_in_duckdb(
                             str(extractor_version or ""),
                             json_dumps(item["columns_meta"]),
                             json_dumps(item["profiles_out"]),
-                            1,
                             str(table.get("source_kind") or "native"),
                             str(table.get("extraction_method") or "native"),
                             page_number,

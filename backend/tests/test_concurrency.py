@@ -128,7 +128,7 @@ def test_followup_rewrite_offloads_sqlite_and_keeps_event_loop_ticking(monkeypat
 def test_context_build_offloads_sqlite_and_keeps_event_loop_ticking(monkeypatch):
     cm = ContextManager(llm=None)
 
-    def slow_state(*, session_id, domain_profile):
+    def slow_state(*, session_id):
         time.sleep(0.2)
         return 1, [], ""
 
@@ -140,7 +140,6 @@ def test_context_build_offloads_sqlite_and_keeps_event_loop_ticking(monkeypatch)
             system_prompt="System rules",
             user_message="Hello",
             session_id=None,
-            domain_profile="general_business",
             n_ctx=2048,
             evidence_hits=[],
         )
@@ -155,7 +154,7 @@ def test_meta_stream_offloads_context_persistence_and_keeps_event_loop_ticking()
     from backend.rag.document_answerer import _stream_meta
 
     class _FakeContextManager:
-        def ensure_session(self, session_id, *, domain_profile):
+        def ensure_session(self, session_id):
             return 7
 
         def persist_turn(self, **kwargs):

@@ -313,11 +313,11 @@ def test_rag_service_tabular_stream_joins_multiple_clinic_tables(tmp_path: Path,
         conn.execute('CREATE TABLE "tbl_3_conditions" ("patient" VARCHAR, "encounter" VARCHAR, "description" VARCHAR)')
         conn.execute('CREATE TABLE "tbl_4_medications" ("patient" VARCHAR, "encounter" VARCHAR, "description" VARCHAR)')
         conn.execute(
-            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES "
-            "(1, 'C:/clinic/patients.csv', 'patients', 2, '{}'), "
-            "(2, 'C:/clinic/encounters.csv', 'encounters', 2, '{}'), "
-            "(3, 'C:/clinic/conditions.csv', 'conditions', 2, '{}'), "
-            "(4, 'C:/clinic/medications.csv', 'medications', 2, '{}')"
+            "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json, table_name, dataset_id, dataset_root) VALUES "
+            "(1, 'C:/clinic/patients.csv', 'patients', 2, '{}', 'tbl_1_patients', 'ds:clinic', 'C:/clinic'), "
+            "(2, 'C:/clinic/encounters.csv', 'encounters', 2, '{}', 'tbl_2_encounters', 'ds:clinic', 'C:/clinic'), "
+            "(3, 'C:/clinic/conditions.csv', 'conditions', 2, '{}', 'tbl_3_conditions', 'ds:clinic', 'C:/clinic'), "
+            "(4, 'C:/clinic/medications.csv', 'medications', 2, '{}', 'tbl_4_medications', 'ds:clinic', 'C:/clinic')"
         )
         conn.execute("INSERT INTO tbl_1_patients VALUES ('p1', 'Jane', 'Doe'), ('p2', 'John', 'Smith')")
         conn.execute("INSERT INTO tbl_2_encounters VALUES ('e1', 'p1', 'ambulatory'), ('e2', 'p2', 'emergency')")

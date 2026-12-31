@@ -1,29 +1,19 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
-import duckdb
 import pytest
 
-from backend.ingestion.indexer import ChunkDraft, upsert_chunks_to_lancedb
 from backend.storage.duckdb_store import get_duckdb_connection, init_duckdb
-from backend.storage.lancedb_store import init_lancedb, open_chunks_table
 from backend.storage.migrations import (
-    LancedbMigration,
     Migration,
     MigrationError,
     apply_duckdb_migrations,
     apply_sqlite_migrations,
     run_duckdb_migrations,
-    run_lancedb_migrations,
     run_sqlite_migrations,
 )
-from backend.storage.sqlite_store import get_connection, get_setting, init_sqlite
-
-
-def _draft(chunk_id: str, file_id: int = 1, text: str = "text") -> ChunkDraft:
-    return ChunkDraft(chunk_id, file_id, "C:/docs/a.md", "docs", "md", 1, "[]", "", "", "[]", text, [0.0] * 1024)
+from backend.storage.sqlite_store import get_connection, init_sqlite
 
 
 def test_sqlite_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
@@ -39,7 +29,6 @@ def test_sqlite_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
             "schema_migrations",
             "watched_folders",
             "file_inventory",
-            "files",
             "entity_links",
             "app_settings",
             "chat_sessions",
@@ -47,10 +36,13 @@ def test_sqlite_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
             "ingestion_jobs",
             "extraction_cache",
         }.issubset(tables)
+        assert "files" not in tables
         columns = {r[1] for r in conn.execute("PRAGMA table_info(file_inventory)").fetchall()}
         assert {"file_name", "mtime_epoch", "chunk_count", "folder_id", "embedding_version", "extractor_version"}.issubset(columns)
         chat_columns = {r[1] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
         assert "metadata_json" in chat_columns
+        session_columns = {r[1] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
+        assert "domain_profile" not in session_columns
         versions = [(r["store"], int(r["version"])) for r in conn.execute("SELECT store, version FROM schema_migrations").fetchall()]
         assert versions == [("sqlite", 1)]
     finally:
@@ -59,46 +51,6 @@ def test_sqlite_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
     again = run_sqlite_migrations(db)
     assert again.applied == []
     assert again.current_version == 1
-
-
-def test_sqlite_legacy_database_upgrades_without_data_loss(tmp_path: Path):
-    db = tmp_path / "state.db"
-    raw = sqlite3.connect(str(db))
-    raw.execute(
-        """
-        CREATE TABLE file_inventory (
-            file_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path TEXT NOT NULL UNIQUE,
-            sha256 TEXT,
-            file_type TEXT,
-            modified_at TEXT,
-            ingestion_status TEXT NOT NULL DEFAULT 'pending',
-            error_message TEXT,
-            ocr_confidence REAL,
-            folder_tag TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    raw.execute(
-        "INSERT INTO file_inventory(path, ingestion_status, created_at, updated_at) VALUES ('C:/docs/a.txt', 'indexed', 't', 't')"
-    )
-    raw.commit()
-    raw.close()
-
-    init_sqlite(db)
-
-    conn = get_connection(db)
-    try:
-        columns = {r[1] for r in conn.execute("PRAGMA table_info(file_inventory)").fetchall()}
-        assert {"file_name", "folder_id", "embedding_version", "extractor_version"}.issubset(columns)
-        row = conn.execute("SELECT path, ingestion_status FROM file_inventory").fetchone()
-        assert (row["path"], row["ingestion_status"]) == ("C:/docs/a.txt", "indexed")
-        assert conn.execute("SELECT version FROM schema_migrations WHERE store='sqlite'").fetchone()[0] == 1
-        assert conn.execute("SELECT COUNT(*) FROM app_settings WHERE key='onboarding_complete'").fetchone()[0] == 1
-    finally:
-        conn.close()
 
 
 def test_sqlite_migration_failure_rolls_back_and_retries(tmp_path: Path):
@@ -153,6 +105,7 @@ def test_duckdb_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
             ).fetchall()
         }
         assert {"table_name", "dataset_id", "page_number", "row_labels_json"}.issubset(columns)
+        assert "catalog_version" not in columns
         versions = [int(r[0]) for r in conn.execute("SELECT version FROM schema_migrations WHERE store='duckdb'").fetchall()]
         assert versions == [1]
     finally:
@@ -161,45 +114,6 @@ def test_duckdb_fresh_database_migrates_and_rerun_is_idempotent(tmp_path: Path):
     again = run_duckdb_migrations(db)
     assert again.applied == []
     assert again.current_version == 1
-
-
-def test_duckdb_legacy_database_upgrades_without_data_loss(tmp_path: Path):
-    db = tmp_path / "tabular.duckdb"
-    raw = duckdb.connect(str(db))
-    raw.execute(
-        """
-        CREATE TABLE tabular_files (
-            file_id BIGINT,
-            file_path TEXT,
-            sheet_name TEXT,
-            row_count BIGINT,
-            column_headers_json TEXT,
-            ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-    raw.execute(
-        "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count) VALUES (1, 'C:/a.csv', 'sheet', 3)"
-    )
-    raw.close()
-
-    init_duckdb(db)
-
-    conn = get_duckdb_connection(db)
-    try:
-        row = conn.execute("SELECT file_id, file_path, row_count FROM tabular_files").fetchone()
-        assert tuple(row) == (1, "C:/a.csv", 3)
-        columns = {
-            r[0]
-            for r in conn.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = 'tabular_files'"
-            ).fetchall()
-        }
-        assert {"table_name", "dataset_id", "extractor_version", "context_text"}.issubset(columns)
-        versions = [int(r[0]) for r in conn.execute("SELECT version FROM schema_migrations WHERE store='duckdb'").fetchall()]
-        assert versions == [1]
-    finally:
-        conn.close()
 
 
 def test_duckdb_migration_failure_rolls_back_and_retries(tmp_path: Path):
@@ -237,72 +151,18 @@ def test_duckdb_migration_failure_rolls_back_and_retries(tmp_path: Path):
         conn.close()
 
 
-def test_lancedb_migration_stamps_once_and_preserves_current_chunks(tmp_path: Path):
+def test_init_helpers_create_current_schema(tmp_path: Path):
     sqlite_path = tmp_path / "state.db"
-    lance_dir = tmp_path / "lancedb"
+    duck_path = tmp_path / "tabular.duckdb"
     init_sqlite(sqlite_path)
-
-    first = run_lancedb_migrations(lance_dir, sqlite_path)
-    assert first.applied == [1]
-    assert first.current_version == 1
-
+    init_duckdb(duck_path)
     conn = get_connection(sqlite_path)
     try:
-        assert get_setting(conn, "chunk_format_version") == 2
-        assert conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE store='lancedb'").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM app_settings WHERE key='onboarding_complete'").fetchone()[0] == 1
     finally:
         conn.close()
-
-    upsert_chunks_to_lancedb([_draft("1:0:keep", text="keep")], lance_dir)
-    second = run_lancedb_migrations(lance_dir, sqlite_path)
-    assert second.applied == []
-    assert second.current_version == 1
-    rows = open_chunks_table(lance_dir).to_arrow().to_pylist()
-    assert [r["chunk_id"] for r in rows] == ["1:0:keep"]
-
-
-def test_lancedb_legacy_chunk_format_recreates_table_and_resets_inventory(tmp_path: Path):
-    sqlite_path = tmp_path / "state.db"
-    lance_dir = tmp_path / "lancedb"
-    init_sqlite(sqlite_path)
-    conn = get_connection(sqlite_path)
+    dconn = get_duckdb_connection(duck_path)
     try:
-        conn.execute(
-            "INSERT INTO file_inventory(path, ingestion_status, created_at, updated_at) VALUES ('C:/docs/a.md', 'indexed', 't', 't')"
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO app_settings(key, value_json, updated_at) VALUES ('chunk_format_version', '1', 't')"
-        )
-        conn.commit()
+        assert "tabular_files" in {r[0] for r in dconn.execute("SHOW TABLES").fetchall()}
     finally:
-        conn.close()
-    init_lancedb(lance_dir)
-    upsert_chunks_to_lancedb([_draft("1:0:old", text="old")], lance_dir)
-
-    report = run_lancedb_migrations(lance_dir, sqlite_path)
-    assert report.applied == [1]
-    assert open_chunks_table(lance_dir).count_rows() == 0
-    conn = get_connection(sqlite_path)
-    try:
-        assert get_setting(conn, "chunk_format_version") == 2
-        status = conn.execute("SELECT ingestion_status FROM file_inventory WHERE path='C:/docs/a.md'").fetchone()[0]
-        assert status == "pending"
-    finally:
-        conn.close()
-
-
-def test_lancedb_migration_failure_is_not_stamped(tmp_path: Path):
-    sqlite_path = tmp_path / "state.db"
-    init_sqlite(sqlite_path)
-
-    def boom(db_dir: Path, state_path: Path) -> None:
-        raise RuntimeError("lance boom")
-
-    with pytest.raises(MigrationError) as exc_info:
-        run_lancedb_migrations(tmp_path / "lancedb", sqlite_path, migrations=[LancedbMigration(1, "boom", boom)])
-    assert exc_info.value.store == "lancedb"
-    conn = get_connection(sqlite_path)
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE store='lancedb'").fetchone()[0] == 0
-    finally:
-        conn.close()
+        dconn.close()

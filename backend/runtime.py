@@ -14,7 +14,6 @@ from backend.storage.lancedb_store import (
     init_lancedb,
     open_chunks_table,
 )
-from backend.storage.migrations import run_lancedb_migrations
 from backend.storage.sqlite_store import (
     get_connection,
     init_sqlite,
@@ -135,7 +134,6 @@ class AppRuntime:
         try:
             init_sqlite()
             init_duckdb()
-            run_lancedb_migrations()
             init_lancedb()
             health.record_ok("storage.migrations")
         except Exception as exc:

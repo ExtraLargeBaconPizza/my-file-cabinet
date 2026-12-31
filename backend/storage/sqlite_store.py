@@ -33,11 +33,6 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
     run_sqlite_migrations(db_path)
     conn = get_connection(db_path)
     try:
-        conn.execute(
-            "DELETE FROM files WHERE NOT EXISTS "
-            "(SELECT 1 FROM file_inventory i WHERE i.file_id = files.file_id)"
-        )
-        conn.commit()
         now = _utc_now()
         defaults: dict[str, Any] = {
             "model_source_dir": None,
@@ -56,49 +51,6 @@ def init_sqlite(db_path: Path = SQLITE_DB_PATH) -> None:
         conn.commit()
     finally:
         conn.close()
-
-
-def _sync_files_row(conn: sqlite3.Connection, file_id: int) -> None:
-    row = conn.execute("SELECT * FROM file_inventory WHERE file_id=?", (int(file_id),)).fetchone()
-    if not row:
-        conn.execute("DELETE FROM files WHERE file_id=?", (int(file_id),))
-        return
-    d = dict(row)
-    status = d.get("status") or ("synced" if d.get("ingestion_status") in ("indexed", "warning") else d.get("ingestion_status") or "synced")
-    conn.execute(
-        "DELETE FROM files WHERE file_path=? AND file_id<>?",
-        (d.get("path"), int(d["file_id"])),
-    )
-    conn.execute(
-        """
-        INSERT INTO files(file_id, folder_id, file_path, file_name, file_type, file_size_bytes, mtime_epoch, sha256, chunk_count, status, last_scanned_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(file_id) DO UPDATE SET
-            folder_id=excluded.folder_id,
-            file_path=excluded.file_path,
-            file_name=excluded.file_name,
-            file_type=excluded.file_type,
-            file_size_bytes=excluded.file_size_bytes,
-            mtime_epoch=excluded.mtime_epoch,
-            sha256=excluded.sha256,
-            chunk_count=excluded.chunk_count,
-            status=excluded.status,
-            last_scanned_at=excluded.last_scanned_at
-        """,
-        (
-            int(d["file_id"]),
-            d.get("folder_id"),
-            d.get("path"),
-            d.get("file_name") or Path(str(d.get("path") or "")).name,
-            d.get("file_type"),
-            d.get("file_size_bytes"),
-            d.get("mtime_epoch"),
-            d.get("sha256"),
-            int(d.get("chunk_count") or 0),
-            status,
-            d.get("last_scanned_at"),
-        ),
-    )
 
 
 def upsert_file_inventory(conn: sqlite3.Connection, *, path: str, sha256: str | None, file_type: str, modified_at: str | None,
@@ -145,7 +97,6 @@ def upsert_file_inventory(conn: sqlite3.Connection, *, path: str, sha256: str | 
             ),
         )
         file_id = int(cur.lastrowid)
-    _sync_files_row(conn, file_id)
     if commit:
         conn.commit()
     return file_id
@@ -172,14 +123,12 @@ def update_file_scan_state(conn: sqlite3.Connection, file_id: int, *, mtime_epoc
         """,
         (mtime_epoch, file_size_bytes, last_scanned_at, status, chunk_count, _utc_now(), int(file_id)),
     )
-    _sync_files_row(conn, int(file_id))
     if commit:
         conn.commit()
 
 
 def delete_file_inventory(conn: sqlite3.Connection, file_id: int) -> None:
     conn.execute("DELETE FROM file_inventory WHERE file_id = ?", (file_id,))
-    conn.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
     conn.commit()
 
 
@@ -252,23 +201,23 @@ def set_setting(conn: sqlite3.Connection, key: str, value: Any) -> None:
     conn.commit()
 
 
-def create_chat_session(conn: sqlite3.Connection, *, title: str = "New chat", domain_profile: str = "general_business") -> dict[str, Any]:
+def create_chat_session(conn: sqlite3.Connection, *, title: str = "New chat") -> dict[str, Any]:
     now = _utc_now()
     cur = conn.execute(
-        "INSERT INTO chat_sessions(title, domain_profile, created_at, updated_at) VALUES(?,?,?,?)",
-        (title, domain_profile, now, now),
+        "INSERT INTO chat_sessions(title, created_at, updated_at) VALUES(?,?,?)",
+        (title, now, now),
     )
     conn.commit()
     row = conn.execute("SELECT * FROM chat_sessions WHERE id=?", (int(cur.lastrowid),)).fetchone()
     return dict(row)
 
 
-def get_or_create_chat_session(conn: sqlite3.Connection, session_id: int | None, *, domain_profile: str) -> dict[str, Any]:
+def get_or_create_chat_session(conn: sqlite3.Connection, session_id: int | None) -> dict[str, Any]:
     if session_id is not None:
         row = conn.execute("SELECT * FROM chat_sessions WHERE id=?", (int(session_id),)).fetchone()
         if row:
             return dict(row)
-    return create_chat_session(conn, title="New chat", domain_profile=domain_profile)
+    return create_chat_session(conn, title="New chat")
 
 
 def get_chat_session(conn: sqlite3.Connection, session_id: int) -> dict[str, Any] | None:

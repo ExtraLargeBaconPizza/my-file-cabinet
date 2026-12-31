@@ -98,13 +98,6 @@ def test_purge_folder_cascades_sqlite_lancedb_and_duckdb(tmp_path: Path):
         assert links == 0
         remains = conn.execute("SELECT file_id FROM file_inventory").fetchall()
         assert [int(r["file_id"]) for r in remains] == [file_id_b]
-        files_gone = conn.execute(
-            f"SELECT COUNT(*) FROM files WHERE file_id IN ({','.join('?' for _ in ids_a)})",
-            ids_a,
-        ).fetchone()[0]
-        assert files_gone == 0
-        files_remains = conn.execute("SELECT file_id FROM files").fetchall()
-        assert [int(r["file_id"]) for r in files_remains] == [file_id_b]
     finally:
         conn.close()
 
@@ -169,12 +162,6 @@ def test_reingesting_same_path_after_purge_succeeds(tmp_path: Path):
     assert second["status"] in {"indexed", "warning"}, second
     assert int(second["file_id"]) != int(first["file_id"])
 
-    conn = get_connection(sqlite_path)
-    try:
-        files_rows = conn.execute("SELECT file_id, file_path FROM files").fetchall()
-        assert [(int(r["file_id"]), r["file_path"]) for r in files_rows] == [(int(second["file_id"]), str(note.resolve()))]
-    finally:
-        conn.close()
 
 
 def test_purge_folder_failure_rolls_back_sqlite(tmp_path: Path, monkeypatch):

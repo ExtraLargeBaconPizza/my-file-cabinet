@@ -7,7 +7,6 @@ from pathlib import Path
 from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService, find_schema_cards, match_indexed_tabular_tables
 from backend.storage.duckdb_store import init_duckdb, open_duckdb
-from backend.storage.lancedb_store import init_lancedb
 
 
 def _seed_sales_db(tmp_path: Path) -> Path:
@@ -180,10 +179,7 @@ def test_find_schema_cards_merges_all_duckdb_columns_and_samples(tmp_path: Path)
             "INSERT INTO tabular_files(file_id, file_path, sheet_name, row_count, column_headers_json) VALUES (?,?,?,?,?)",
             (7, "C:/docs/wide.csv", "wide", 1, json.dumps({name: name.upper() for name in columns})),
         )
-    lance_dir = tmp_path / "lancedb_data"
-    init_lancedb(lance_dir)
-
-    cards = find_schema_cards("What is field_24?", lancedb_dir=lance_dir, duckdb_path=db, limit=4)
+    cards = find_schema_cards("What is field_24?", duckdb_path=db, limit=4)
 
     assert cards
     card = cards[0]

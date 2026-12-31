@@ -149,8 +149,6 @@ def test_deletion_purges_rows(tmp_path, monkeypatch):
     try:
         row = sqlite_store.get_file_by_path(conn, str(f.resolve()))
         assert row is None
-        files_rows = conn.execute("SELECT * FROM files").fetchall()
-        assert len(files_rows) == 0
     finally:
         conn.close()
 

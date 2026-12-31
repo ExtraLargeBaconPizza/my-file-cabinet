@@ -13,7 +13,6 @@ from backend.ingestion.filters import iter_allowed_files
 from backend.ingestion.utils import normalize_windows_path, sha256_file, wait_for_file_readable
 from backend.storage.purger import canonical_path, path_is_within
 from backend.storage.sqlite_store import (
-    _sync_files_row,
     _utc_now,
     get_connection,
     list_watched_folders,
@@ -157,7 +156,6 @@ class Reconciler:
                             "UPDATE file_inventory SET file_size_bytes=?, mtime_epoch=?, modified_at=?, last_scanned_at=?, file_name=?, file_type=?, folder_id=COALESCE(?, folder_id), status='synced', updated_at=? WHERE file_id=?",
                             (size_bytes, mtime_epoch, time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(mtime_epoch)), now, Path(disk_path).name, Path(disk_path).suffix.lower().lstrip("."), folder_id, now, int(existing["file_id"])),
                         )
-                        _sync_files_row(conn, int(existing["file_id"]))
                         dirty += 1
                         _commit_if_needed()
                         actions_by_index[index] = ReconcileAction("UNCHANGED", disk_path, int(existing["file_id"]), size_bytes, mtime_epoch, digest, "hash_match")

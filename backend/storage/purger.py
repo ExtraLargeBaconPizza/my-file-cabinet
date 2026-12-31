@@ -81,7 +81,6 @@ def _delete_sqlite_rows(conn, file_ids: list[int], folder_id: int) -> None:
         placeholders = ",".join("?" for _ in batch)
         conn.execute(f"DELETE FROM entity_links WHERE source_file_id IN ({placeholders})", batch)
         conn.execute(f"UPDATE entity_links SET target_file_id = NULL WHERE target_file_id IN ({placeholders})", batch)
-        conn.execute(f"DELETE FROM files WHERE file_id IN ({placeholders})", batch)
         conn.execute(f"DELETE FROM file_inventory WHERE file_id IN ({placeholders})", batch)
     conn.execute("DELETE FROM watched_folders WHERE id = ?", (int(folder_id),))
 

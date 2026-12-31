@@ -6,13 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.config import DUCKDB_PATH, LANCEDB_DIR, SQLITE_DB_PATH
+from backend.config import DUCKDB_PATH, SQLITE_DB_PATH
 
 logger = logging.getLogger(__name__)
 
 SQLITE_STORE = "sqlite"
 DUCKDB_STORE = "duckdb"
-LANCEDB_STORE = "lancedb"
 
 MIGRATIONS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -41,13 +40,6 @@ class Migration:
     apply: Callable[[Any], None]
 
 
-@dataclass(frozen=True)
-class LancedbMigration:
-    version: int
-    name: str
-    apply: Callable[[Path, Path], None]
-
-
 @dataclass
 class MigrationReport:
     store: str
@@ -60,13 +52,6 @@ class MigrationReport:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
-    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
-    columns = {str(row[1]) for row in rows}
-    if column not in columns:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
 
 
 def _sqlite_baseline_schema(conn) -> None:
@@ -93,6 +78,15 @@ def _sqlite_baseline_schema(conn) -> None:
             error_message TEXT,
             ocr_confidence REAL,
             folder_tag TEXT,
+            file_name TEXT,
+            file_size_bytes INTEGER,
+            mtime_epoch REAL,
+            chunk_count INTEGER DEFAULT 0,
+            status TEXT,
+            last_scanned_at TEXT,
+            folder_id INTEGER,
+            embedding_version TEXT,
+            extractor_version TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
@@ -129,7 +123,6 @@ def _sqlite_baseline_schema(conn) -> None:
         CREATE TABLE IF NOT EXISTS chat_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
-            domain_profile TEXT NOT NULL DEFAULT 'general_business',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
@@ -143,6 +136,7 @@ def _sqlite_baseline_schema(conn) -> None:
             role TEXT NOT NULL,
             content TEXT NOT NULL,
             citations_json TEXT,
+            metadata_json TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
         )
@@ -193,6 +187,7 @@ def _sqlite_baseline_schema(conn) -> None:
     for statement in (
         "CREATE INDEX IF NOT EXISTS idx_file_inventory_status ON file_inventory(ingestion_status)",
         "CREATE INDEX IF NOT EXISTS idx_file_inventory_folder ON file_inventory(folder_tag)",
+        "CREATE INDEX IF NOT EXISTS idx_file_inventory_folder_id ON file_inventory(folder_id)",
         "CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_state ON ingestion_jobs(state, priority, job_id)",
         "CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_folder ON ingestion_jobs(folder)",
         "CREATE INDEX IF NOT EXISTS idx_extraction_cache_last_used ON extraction_cache(last_used_at)",
@@ -200,39 +195,6 @@ def _sqlite_baseline_schema(conn) -> None:
         "CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id)",
     ):
         conn.execute(statement)
-    for column, ddl in (
-        ("file_name", "file_name TEXT"),
-        ("file_size_bytes", "file_size_bytes INTEGER"),
-        ("mtime_epoch", "mtime_epoch REAL"),
-        ("chunk_count", "chunk_count INTEGER DEFAULT 0"),
-        ("status", "status TEXT"),
-        ("last_scanned_at", "last_scanned_at TEXT"),
-        ("folder_id", "folder_id INTEGER"),
-        ("embedding_version", "embedding_version TEXT"),
-        ("extractor_version", "extractor_version TEXT"),
-    ):
-        _ensure_column(conn, "file_inventory", column, ddl)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_file_inventory_folder_id ON file_inventory(folder_id)")
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS files (
-            file_id INTEGER PRIMARY KEY,
-            folder_id INTEGER,
-            file_path TEXT NOT NULL UNIQUE,
-            file_name TEXT,
-            file_type TEXT,
-            file_size_bytes INTEGER,
-            mtime_epoch REAL,
-            sha256 TEXT,
-            chunk_count INTEGER NOT NULL DEFAULT 0,
-            status TEXT NOT NULL DEFAULT 'synced',
-            last_scanned_at TEXT
-        )
-        """
-    )
-    _ensure_column(conn, "chat_messages", "metadata_json", "metadata_json TEXT")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)")
 
 
 SQLITE_MIGRATIONS: list[Migration] = [
@@ -272,7 +234,7 @@ def apply_sqlite_migrations(conn, migrations: list[Migration], *, store: str = S
             conn.execute("BEGIN")
             migration.apply(conn)
             conn.execute(
-                "INSERT OR REPLACE INTO schema_migrations(store, version, name, applied_at) VALUES(?,?,?,?)",
+                "INSERT INTO schema_migrations(store, version, name, applied_at) VALUES(?,?,?,?)",
                 (store, int(migration.version), migration.name, _utc_now()),
             )
             conn.commit()
@@ -300,32 +262,6 @@ def run_sqlite_migrations(db_path: Path | None = None, *, migrations: list[Migra
     return MigrationReport(SQLITE_STORE, applied=applied, current_version=current)
 
 
-# ---------------------------------------------------------------------------
-# DuckDB
-# ---------------------------------------------------------------------------
-
-_DUCKDB_TABULAR_FILE_COLUMNS = [
-    ("column_headers_json", "column_headers_json TEXT"),
-    ("table_name", "table_name TEXT"),
-    ("dataset_id", "dataset_id TEXT"),
-    ("dataset_root", "dataset_root TEXT"),
-    ("folder_id", "folder_id BIGINT"),
-    ("content_hash", "content_hash TEXT"),
-    ("extractor_version", "extractor_version TEXT"),
-    ("columns_json", "columns_json TEXT"),
-    ("profiles_json", "profiles_json TEXT"),
-    ("catalog_version", "catalog_version INTEGER DEFAULT 0"),
-    ("source_kind", "source_kind TEXT"),
-    ("extraction_method", "extraction_method TEXT"),
-    ("page_number", "page_number BIGINT"),
-    ("page_end", "page_end BIGINT"),
-    ("table_index", "table_index INTEGER"),
-    ("bbox_json", "bbox_json TEXT"),
-    ("context_text", "context_text TEXT"),
-    ("row_labels_json", "row_labels_json TEXT"),
-]
-
-
 def ensure_duckdb_baseline_schema(conn) -> None:
     conn.execute(
         """
@@ -335,12 +271,26 @@ def ensure_duckdb_baseline_schema(conn) -> None:
             sheet_name TEXT,
             row_count BIGINT,
             column_headers_json TEXT,
-            ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            table_name TEXT,
+            dataset_id TEXT,
+            dataset_root TEXT,
+            folder_id BIGINT,
+            content_hash TEXT,
+            extractor_version TEXT,
+            columns_json TEXT,
+            profiles_json TEXT,
+            source_kind TEXT,
+            extraction_method TEXT,
+            page_number BIGINT,
+            page_end BIGINT,
+            table_index INTEGER,
+            bbox_json TEXT,
+            context_text TEXT,
+            row_labels_json TEXT
         )
         """
     )
-    for _column, ddl in _DUCKDB_TABULAR_FILE_COLUMNS:
-        conn.execute(f"ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS {ddl}")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS tabular_rows (
@@ -400,7 +350,7 @@ def apply_duckdb_migrations(conn, migrations: list[Migration], *, store: str = D
             conn.execute("BEGIN TRANSACTION")
             migration.apply(conn)
             conn.execute(
-                "INSERT OR REPLACE INTO schema_migrations(store, version, name, applied_at) VALUES(?,?,?,?)",
+                "INSERT INTO schema_migrations(store, version, name, applied_at) VALUES(?,?,?,?)",
                 [store, int(migration.version), migration.name, _utc_now()],
             )
             conn.execute("COMMIT")
@@ -428,89 +378,3 @@ def run_duckdb_migrations(db_path: Path | None = None, *, migrations: list[Migra
         applied = apply_duckdb_migrations(conn, list(migrations or DUCKDB_MIGRATIONS), store=DUCKDB_STORE)
         current = _duckdb_current_version(conn, DUCKDB_STORE)
     return MigrationReport(DUCKDB_STORE, applied=applied, current_version=current)
-
-
-# ---------------------------------------------------------------------------
-# LanceDB (migration history stored in the SQLite state database)
-# ---------------------------------------------------------------------------
-
-
-def _lancedb_chunks_format_v2(db_dir: Path, sqlite_path: Path) -> None:
-    from backend.storage.lancedb_store import init_lancedb, recreate_chunks_table
-    from backend.storage.sqlite_store import get_connection, get_setting, reset_inventory_for_reindex, set_setting
-
-    conn = get_connection(sqlite_path)
-    try:
-        chunk_version = int(get_setting(conn, "chunk_format_version", 1) or 1)
-    finally:
-        conn.close()
-    if chunk_version < 2:
-        logger.info("Upgrading LanceDB chunk format version %s -> 2; scheduling reindex", chunk_version)
-        recreate_chunks_table(db_dir)
-        reset_inventory_for_reindex(sqlite_path)
-        conn = get_connection(sqlite_path)
-        try:
-            set_setting(conn, "chunk_format_version", 2)
-        finally:
-            conn.close()
-    else:
-        init_lancedb(db_dir)
-
-
-LANCEDB_MIGRATIONS: list[LancedbMigration] = [
-    LancedbMigration(1, "chunks_format_v2", _lancedb_chunks_format_v2),
-]
-
-
-def _ensure_sqlite_migration_table(sqlite_path: Path) -> set[int]:
-    from backend.storage.sqlite_store import get_connection
-
-    conn = get_connection(sqlite_path)
-    try:
-        conn.execute(MIGRATIONS_TABLE_SQL)
-        conn.commit()
-        return _sqlite_applied_versions(conn, LANCEDB_STORE)
-    finally:
-        conn.close()
-
-
-def _record_lancedb_migration(sqlite_path: Path, migration: LancedbMigration) -> None:
-    from backend.storage.sqlite_store import get_connection
-
-    conn = get_connection(sqlite_path)
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO schema_migrations(store, version, name, applied_at) VALUES(?,?,?,?)",
-            (LANCEDB_STORE, int(migration.version), migration.name, _utc_now()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def run_lancedb_migrations(
-    db_dir: Path | None = None,
-    sqlite_path: Path | None = None,
-    *,
-    migrations: list[LancedbMigration] | None = None,
-) -> MigrationReport:
-    target_dir = Path(db_dir) if db_dir else LANCEDB_DIR
-    target_sqlite = Path(sqlite_path) if sqlite_path else SQLITE_DB_PATH
-    applied = _ensure_sqlite_migration_table(target_sqlite)
-    newly_applied: list[int] = []
-    seen_versions: set[int] = set()
-    for migration in sorted(migrations or LANCEDB_MIGRATIONS, key=lambda item: item.version):
-        if migration.version in seen_versions:
-            raise ValueError(f"Duplicate migration version {migration.version} for {LANCEDB_STORE}")
-        seen_versions.add(migration.version)
-        if migration.version in applied:
-            continue
-        try:
-            migration.apply(target_dir, target_sqlite)
-            _record_lancedb_migration(target_sqlite, migration)
-        except Exception as exc:
-            logger.exception("LanceDB migration %s (%s) failed", migration.version, migration.name)
-            raise MigrationError(LANCEDB_STORE, migration.version, migration.name, exc) from exc
-        newly_applied.append(int(migration.version))
-    current = max(applied | set(newly_applied), default=0)
-    return MigrationReport(LANCEDB_STORE, applied=newly_applied, current_version=current)

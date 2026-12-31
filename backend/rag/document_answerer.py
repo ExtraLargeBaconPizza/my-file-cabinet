@@ -139,7 +139,7 @@ async def _stream_meta(
 ) -> AsyncIterator[RagEvent]:
     """Answer only social/app-state turns without invoking the LLM."""
     if hasattr(svc.context_manager, "ensure_session"):
-        sid = await asyncio.to_thread(svc.context_manager.ensure_session, session_id, domain_profile=preset.key)
+        sid = await asyncio.to_thread(svc.context_manager.ensure_session, session_id)
     else:
         ctx = await svc.context_manager.build_prompt_messages(
             system_prompt="",
@@ -374,7 +374,7 @@ async def _stream_document_refusal(
         question=message,
     ))
     # persist no bulky chunks
-    ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=[])
+    ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, n_ctx=svc._n_ctx(), evidence_hits=[])
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
     done = {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id}
     if done_extra:
@@ -579,7 +579,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
     yield RagEvent("citations", {"citations": citations})
     sys = build_system_prompt(preset, question=message)
     used_hits = hits[:16 if (deep or summarizing) else 12]
-    ctx = await svc.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=used_hits)
+    ctx = await svc.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, n_ctx=svc._n_ctx(), evidence_hits=used_hits)
     if cancel_check():
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
         return
@@ -654,7 +654,7 @@ async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], s
     yield RagEvent("citations", {"citations": citations})
     sys = build_system_prompt(preset, question=message) + "\nFor multihop questions: resolve intermediate entities step by step across the evidence, reason across documents, flag contradictions, and cite every claim."
     used_hits = hits[:12]
-    ctx = await svc.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=used_hits)
+    ctx = await svc.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, n_ctx=svc._n_ctx(), evidence_hits=used_hits)
     if cancel_check():
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
         return

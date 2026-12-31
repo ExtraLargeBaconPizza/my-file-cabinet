@@ -63,7 +63,6 @@ class _FakeConn:
 def _patch_storage(monkeypatch, *, chunk_health, reconcile=None, indexed: int = 0) -> None:
     monkeypatch.setattr(runtime_module, "init_sqlite", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "init_duckdb", lambda *a, **k: None)
-    monkeypatch.setattr(runtime_module, "run_lancedb_migrations", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "init_lancedb", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "ensure_chunks_table_healthy", chunk_health)
     monkeypatch.setattr(runtime_module, "open_chunks_table", lambda *a, **k: SimpleNamespace(count_rows=lambda: 0))
@@ -204,7 +203,7 @@ def test_migration_failure_is_fatal_and_recorded(monkeypatch):
         raise RuntimeError("migration exploded")
 
     _patch_storage(monkeypatch, chunk_health=lambda *a, **k: True)
-    monkeypatch.setattr(runtime_module, "run_lancedb_migrations", broken_migration)
+    monkeypatch.setattr(runtime_module, "init_sqlite", broken_migration)
     monkeypatch.setattr(main_module, "configure_logging", lambda **kwargs: None)
     app = main_module.create_app(runtime)
 

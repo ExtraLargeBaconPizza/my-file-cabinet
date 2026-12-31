@@ -135,24 +135,6 @@ def init_lancedb(db_dir: Path = LANCEDB_DIR):
         return db
 
 
-def recreate_chunks_table(db_dir: Path = LANCEDB_DIR):
-    """Drop and rebuild the chunk table (used for one-time index format migrations)."""
-    with LANCEDB_WRITE_LOCK:
-        db = connect_lancedb(db_dir)
-        try:
-            db.drop_table("chunks")
-        except Exception as exc:
-            logger.debug("Chunk table drop during recreate failed (may not exist): %s", exc)
-        try:
-            shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
-        except Exception as exc:
-            logger.debug("Chunk table directory removal failed: %s", exc)
-        db = connect_lancedb(db_dir)
-        table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
-        _create_indexes(table)
-        return table
-
-
 def _valid_inventory_ids(db_path: Path | None = None) -> set[int] | None:
     try:
         from backend.storage.sqlite_store import get_connection

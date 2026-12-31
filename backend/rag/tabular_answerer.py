@@ -195,7 +195,6 @@ async def _resolve_tabular_scope(
     found = await asyncio.to_thread(
         find_schema_cards,
         message,
-        lancedb_dir=svc.lancedb_dir,
         duckdb_path=svc.duckdb_path,
         limit=24,
     )
@@ -792,7 +791,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         question=message,
     ))
     # Persist only Q/A citation IDs (no raw rows/chunks in history)
-    ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=[])
+    ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, n_ctx=svc._n_ctx(), evidence_hits=[])
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
     yield RagEvent("done", {
         "ok": True,

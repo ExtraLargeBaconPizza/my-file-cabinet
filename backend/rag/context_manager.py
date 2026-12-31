@@ -157,10 +157,10 @@ class ContextManager:
             snippet = snippet.rstrip() + "..."
         return meta + "\n" + snippet
 
-    def _load_prompt_state(self, *, session_id: int | None, domain_profile: str) -> tuple[int, list[dict[str, Any]], str]:
+    def _load_prompt_state(self, *, session_id: int | None) -> tuple[int, list[dict[str, Any]], str]:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
         try:
-            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
+            session = get_or_create_chat_session(conn, session_id)
             sid = int(session["id"])
             history = list_chat_messages(conn, sid)
             user_profile = str(get_setting(conn, "user_profile", "") or "").strip()
@@ -187,10 +187,10 @@ class ContextManager:
         finally:
             conn.close()
 
-    def ensure_session(self, session_id: int | None, *, domain_profile: str) -> int:
+    def ensure_session(self, session_id: int | None) -> int:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
         try:
-            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
+            session = get_or_create_chat_session(conn, session_id)
             return int(session["id"])
         finally:
             conn.close()
@@ -272,14 +272,12 @@ class ContextManager:
         system_prompt: str,
         user_message: str,
         session_id: int | None,
-        domain_profile: str,
         n_ctx: int,
         evidence_hits: list[Any] | None = None,
     ) -> BuiltContext:
         sid, history, user_profile = await asyncio.to_thread(
             self._load_prompt_state,
             session_id=session_id,
-            domain_profile=domain_profile,
         )
         budget = self._budget(n_ctx)
 

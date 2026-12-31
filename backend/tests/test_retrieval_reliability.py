@@ -257,7 +257,7 @@ def test_followup_query_rewrite_uses_recent_history(tmp_path: Path):
     init_sqlite(db)
     llm = _RewriteLLM()
     svc = RAGService(llm=llm, sqlite_path=db)
-    sid = svc.context_manager.ensure_session(None, domain_profile="legal_compliance")
+    sid = svc.context_manager.ensure_session(None)
     conn = get_connection(db)
     try:
         add_chat_message(conn, session_id=sid, role="user", content="Compare Vendor A and Vendor B payment terms.")
@@ -274,7 +274,7 @@ def test_followup_query_rewrite_skipped_for_standalone_question(tmp_path: Path):
     init_sqlite(db)
     llm = _RewriteLLM()
     svc = RAGService(llm=llm, sqlite_path=db)
-    sid = svc.context_manager.ensure_session(None, domain_profile="legal_compliance")
+    sid = svc.context_manager.ensure_session(None)
     conn = get_connection(db)
     try:
         add_chat_message(conn, session_id=sid, role="user", content="Compare Vendor A and Vendor B payment terms.")
@@ -311,7 +311,7 @@ def test_followup_query_rewrite_falls_back_when_llm_fails(tmp_path: Path):
     db = tmp_path / "state.db"
     init_sqlite(db)
     svc = RAGService(llm=FailingLLM(), sqlite_path=db)
-    sid = svc.context_manager.ensure_session(None, domain_profile="general_business")
+    sid = svc.context_manager.ensure_session(None)
     conn = get_connection(db)
     try:
         add_chat_message(conn, session_id=sid, role="user", content="Earlier question")

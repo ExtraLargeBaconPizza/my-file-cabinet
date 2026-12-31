@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from backend.rag.sql_prompt import _profile_summary
-from backend.storage.lancedb_store import open_chunks_table, table_to_rows
+
+logger = logging.getLogger(__name__)
 
 
 def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samples: bool = True, dataset_id: str | None = None) -> list[dict[str, Any]]:
@@ -16,80 +18,34 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
         collection_label_for_root,
         dataset_id_for_root,
         dataset_root_for_file,
-        legacy_table_name,
+        make_table_name,
     )
 
     cards: list[dict[str, Any]] = []
-    filter_in_python = False
+    select_sql = """
+        SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
+               table_name, dataset_id, dataset_root, folder_id,
+               content_hash, columns_json, profiles_json,
+               source_kind, extraction_method, page_number, page_end,
+               table_index, bbox_json, context_text, row_labels_json
+        FROM tabular_files
+    """
     try:
         with open_duckdb(duckdb_path) as conn:
             try:
                 if dataset_id:
                     rows = conn.execute(
-                        """
-                        SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
-                               table_name, dataset_id, dataset_root, folder_id,
-                               content_hash, columns_json, profiles_json,
-                               source_kind, extraction_method, page_number, page_end,
-                               table_index, bbox_json, context_text, row_labels_json
-                        FROM tabular_files
-                        WHERE dataset_id = ?
-                        ORDER BY file_path, sheet_name
-                        LIMIT ?
-                        """,
+                        select_sql + " WHERE dataset_id = ? ORDER BY file_path, sheet_name LIMIT ?",
                         (str(dataset_id), max(1, int(limit))),
                     ).fetchall()
-                    if not rows:
-                        filter_in_python = True
-                        rows = conn.execute(
-                            """
-                            SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
-                                   table_name, dataset_id, dataset_root, folder_id,
-                                   content_hash, columns_json, profiles_json,
-                                   source_kind, extraction_method, page_number, page_end,
-                                   table_index, bbox_json, context_text, row_labels_json
-                            FROM tabular_files
-                            ORDER BY file_path, sheet_name
-                            LIMIT ?
-                            """,
-                            (max(1, int(limit), 5000),),
-                        ).fetchall()
                 else:
                     rows = conn.execute(
-                        """
-                        SELECT file_id, file_path, sheet_name, row_count, column_headers_json,
-                               table_name, dataset_id, dataset_root, folder_id,
-                               content_hash, columns_json, profiles_json,
-                               source_kind, extraction_method, page_number, page_end,
-                               table_index, bbox_json, context_text, row_labels_json
-                        FROM tabular_files
-                        ORDER BY file_path, sheet_name
-                        LIMIT ?
-                        """,
+                        select_sql + " ORDER BY file_path, sheet_name LIMIT ?",
                         (max(1, int(limit)),),
                     ).fetchall()
-            except Exception:
-                try:
-                    legacy_rows = conn.execute(
-                        """
-                        SELECT file_id, file_path, sheet_name, row_count, column_headers_json
-                        FROM tabular_files
-                        ORDER BY file_path, sheet_name
-                        LIMIT ?
-                        """,
-                        (max(1, int(limit)),),
-                    ).fetchall()
-                except Exception:
-                    legacy_rows = conn.execute(
-                        """
-                        SELECT file_id, file_path, sheet_name, row_count
-                        FROM tabular_files
-                        ORDER BY file_path, sheet_name
-                        LIMIT ?
-                        """,
-                        (max(1, int(limit)),),
-                    ).fetchall()
-                rows = [tuple(r) + (None,) * 15 for r in legacy_rows]
+            except Exception as exc:
+                logger.warning("Could not read tabular catalog rows: %s", exc)
+                return []
             all_relationships: list[dict[str, Any]] = []
             try:
                 rel_rows = conn.execute(
@@ -108,7 +64,8 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                         "confidence": float(row[5] or 0.0),
                         "reason": str(row[6] or ""),
                     })
-            except Exception:
+            except Exception as exc:
+                logger.debug("Could not read tabular relationships: %s", exc)
                 all_relationships = []
             for (file_id, file_path, sheet_name, row_count, headers_json,
                  stored_table_name, stored_dataset_id, stored_dataset_root, folder_id,
@@ -118,7 +75,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                  stored_row_labels_json) in rows:
                 if file_id is None:
                     continue
-                table_name = str(stored_table_name or legacy_table_name(file_id, sheet_name))
+                table_name = str(stored_table_name or make_table_name(int(file_id), str(sheet_name or ""), 0))
                 dataset_root = str(stored_dataset_root or dataset_root_for_file(str(file_path or "")))
                 dataset_id = str(stored_dataset_id or dataset_id_for_root(dataset_root))
                 source_kind = str(stored_source_kind or "native")
@@ -147,20 +104,11 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     stored_columns = json.loads(columns_json or "{}") or {}
                 except Exception:
                     stored_columns = {}
-                if isinstance(stored_columns, list):
-                    stored_column_types = {
-                        str(item.get("name")): str(item.get("type"))
-                        for item in stored_columns
-                        if isinstance(item, dict) and item.get("name")
-                    }
-                elif isinstance(stored_columns, dict):
-                    stored_column_types = {
-                        str(name): str(meta.get("type"))
-                        for name, meta in stored_columns.items()
-                        if isinstance(meta, dict) and meta.get("type")
-                    }
-                else:
-                    stored_column_types = {}
+                stored_column_types = {
+                    str(name): str(meta.get("type"))
+                    for name, meta in stored_columns.items()
+                    if isinstance(meta, dict) and meta.get("type")
+                } if isinstance(stored_columns, dict) else {}
                 display_cols: list[str] = []
                 column_names: list[str] = []
                 column_headers: list[str] = []
@@ -243,77 +191,20 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     "context_text": context_text,
                     "row_labels": row_labels,
                 })
-    except Exception:
-        pass
-    if dataset_id and filter_in_python:
-        cards = [card for card in cards if str(card.get("dataset_id") or "") == str(dataset_id)]
+    except Exception as exc:
+        logger.warning("Could not load tabular catalog cards: %s", exc)
     return cards
 
 
-def find_schema_cards(query: str, *, lancedb_dir=None, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
-    """Return canonical DuckDB catalog cards, falling back to legacy LanceDB cards."""
+def find_schema_cards(query: str, *, duckdb_path=None, limit: int = 6) -> list[dict[str, Any]]:
+    """Return canonical DuckDB catalog cards relevant to the query."""
     db_cards = list_indexed_table_cards(duckdb_path=duckdb_path, limit=max(int(limit), 500))
-    if db_cards:
-        relevant = _pick_relevant_schema_cards(query, db_cards)
-        if relevant:
-            return relevant[:limit]
-        return db_cards[:limit]
-    try:
-        table = open_chunks_table(lancedb_dir) if lancedb_dir else open_chunks_table()
-    except Exception:
+    if not db_cards:
         return []
-    cards: list[dict[str, Any]] = []
-    rows: list[dict[str, Any]] = []
-    ql = (query or "").lower()
-    wants_tabular = any(k in ql for k in ("excel", "xlsx", "xls", "csv", "tsv", "spreadsheet", "workbook", "sheet", "tabular", "table"))
-    try:
-        rows = table.search(query, query_type="fts").limit(80).to_list()
-    except Exception:
-        pass
-    if not rows or wants_tabular:
-        try:
-            rows = rows + table_to_rows(
-                table,
-                columns=["file_id", "file_path", "file_type", "section_header", "text"],
-            )
-        except Exception:
-            pass
-    seen: set[tuple[Any, str]] = set()
-    for r in rows:
-        header = str(r.get("section_header", "") or "")
-        text = str(r.get("text", "") or "")
-        file_type = str(r.get("file_type", "") or "").lower()
-        fpath = str(r.get("file_path") or "")
-        ext = Path(fpath).suffix.lower().lstrip(".")
-        looks_like_schema = header.startswith("Table Schema:") or "Table Schema:" in text[:60] or (file_type in {"xlsx", "xls", "ods", "csv", "tsv", "parquet", "json", "jsonl", "schema_card"} and ("Columns:" in text and "Rows:" in text)) or (ext in {"xlsx", "xls", "ods", "csv", "tsv", "parquet"} and ("Columns:" in text and "Rows:" in text))
-        if not looks_like_schema:
-            continue
-        key = (r.get("file_id"), header or Path(fpath).name or text[:120])
-        if key in seen:
-            continue
-        seen.add(key)
-        sheet_name = header.replace("Table Schema:", "").strip() if header.startswith("Table Schema:") else ""
-        if not sheet_name:
-            m_table = re.search(r"^Table:\s*(.+)$", text, re.MULTILINE)
-            if m_table:
-                sheet_name = m_table.group(1).strip()
-        table_name = _infer_table_name(text)
-        if r.get("file_id") is not None and sheet_name:
-            from backend.storage.tabular_catalog import legacy_table_name
-
-            table_name = legacy_table_name(r.get("file_id"), sheet_name)
-        card_text = f"DuckDB table: {table_name}\n{text}" if table_name else text
-        if fpath and fpath not in card_text:
-            card_text = f"Source file: {fpath}\n{card_text}"
-        cards.append({
-            "file_id": r.get("file_id"),
-            "file_path": fpath,
-            "section_header": header or f"Table Schema: {sheet_name or Path(fpath).stem}",
-            "text": card_text,
-            "table_name": table_name,
-            "sheet_name": sheet_name,
-        })
-    return cards[: max(1, int(limit))]
+    relevant = _pick_relevant_schema_cards(query, db_cards)
+    if relevant:
+        return relevant[:limit]
+    return db_cards[:limit]
 
 
 _FILTER_STOPWORDS = {
@@ -669,7 +560,7 @@ def match_indexed_tabular_tables(
             and len(record["meta_hits"]) >= 1
             and record_cue
         )
-        legacy_accepted = False
+        metadata_accepted = False
         if details is not None:
             meta_overlap = details["meta_overlap"]
             col_overlap = details["col_overlap"]
@@ -682,17 +573,17 @@ def match_indexed_tabular_tables(
                 + len(sample_overlap) + len(year_overlap)
             )
             if _is_extracted_card(card):
-                legacy_accepted = bool(
+                metadata_accepted = bool(
                     explicit_ref
                     or (has_cue and phrase_hits)
                     or (has_cue and evidence_hits >= 3)
                 )
             else:
-                legacy_accepted = bool(
+                metadata_accepted = bool(
                     explicit_ref
                     or (has_cue and (evidence_hits >= 2 or phrase_hits))
                 )
-        if legacy_accepted or record_accepted:
+        if metadata_accepted or record_accepted:
             match_score = max(
                 int(details["score"]) if details else 0,
                 int(record["score"]) if record_accepted else 0,
@@ -911,11 +802,3 @@ def select_tabular_schema_cards(
             return []
     dataset_cards = [c for c in cards if str(c.get("dataset_id") or "") == str(dataset_id)]
     return _order_cards_in_dataset(dataset_cards, scores, has_cue=has_cue, limit=limit)
-
-
-def _infer_table_name(text: str) -> str:
-    m = re.search(r"Table:\s*([A-Za-z0-9_]+)", text)
-    if m:
-        name = m.group(1)
-        return "tbl_" + re.sub(r"[^a-zA-Z0-9_]+", "_", name).strip("_").lower()[:40]
-    return "unknown_table"

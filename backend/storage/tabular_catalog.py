@@ -92,13 +92,6 @@ def dataset_root_for_document(file_path: str | Path) -> str:
     return _display_path(Path(str(file_path)))
 
 
-def legacy_table_name(file_id: Any, sheet_name: Any) -> str:
-    import re
-
-    safe = re.sub(r"[^a-zA-Z0-9_]+", "_", str(sheet_name)).strip("_").lower() or "sheet"
-    return f"tbl_{int(file_id)}_{safe[:40]}"
-
-
 def make_table_name(file_id: int, sheet_name: str, ordinal: int = 0) -> str:
     import re
 
@@ -142,8 +135,6 @@ def _safe_json(value: Any, default: Any) -> Any:
 def decode_table_columns(row: dict[str, Any]) -> dict[str, dict[str, Any]]:
     columns = _safe_json(row.get("columns_json"), {})
     profiles = _safe_json(row.get("profiles_json"), {})
-    if isinstance(columns, list):
-        columns = {str(c.get("name") if isinstance(c, dict) else c): c for c in columns}
     if not isinstance(columns, dict):
         columns = {}
     if not isinstance(profiles, dict):
@@ -285,32 +276,19 @@ def reconcile_tabular_catalog(*, duckdb_path=None, sqlite_path=None) -> dict[str
     with open_duckdb(duckdb_path) as conn:
         ensure_duckdb_schema(conn)
         try:
-            rows = conn.execute(
-                "SELECT file_id, file_path, sheet_name, table_name, dataset_id, dataset_root FROM tabular_files"
-            ).fetchall()
+            rows = conn.execute("SELECT file_id, sheet_name, table_name FROM tabular_files").fetchall()
         except Exception:
             rows = []
         valid_names: set[str] = set()
         stale_file_ids: set[int] = set()
-        for file_id, file_path, sheet_name, stored_name, stored_dataset_id, stored_dataset_root in rows:
+        for file_id, sheet_name, stored_name in rows:
             if file_id is None:
                 continue
             if valid_file_ids is not None and int(file_id) not in valid_file_ids:
                 stale_file_ids.add(int(file_id))
                 continue
-            resolved_name = str(stored_name or legacy_table_name(file_id, sheet_name))
+            resolved_name = str(stored_name or make_table_name(int(file_id), str(sheet_name or ""), 0))
             valid_names.add(resolved_name)
-            resolved_root = str(stored_dataset_root or dataset_root_for_file(str(file_path or "")))
-            resolved_ds = str(stored_dataset_id or dataset_id_for_root(resolved_root))
-            if stored_name != resolved_name or stored_dataset_id != resolved_ds or stored_dataset_root != resolved_root:
-                try:
-                    conn.execute(
-                        "UPDATE tabular_files SET table_name=?, dataset_id=?, dataset_root=? "
-                        "WHERE file_id=? AND sheet_name IS NOT DISTINCT FROM ?",
-                        (resolved_name, resolved_ds, resolved_root, file_id, sheet_name),
-                    )
-                except Exception:
-                    pass
         try:
             existing = [str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()]
         except Exception:

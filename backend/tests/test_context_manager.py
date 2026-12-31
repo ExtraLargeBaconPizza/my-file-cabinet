@@ -23,7 +23,7 @@ def test_context_manager_prunes_old_history_and_keeps_recent(tmp_path):
     init_sqlite(db)
     conn = get_connection(db)
     try:
-        conn.execute("INSERT INTO chat_sessions(title, domain_profile, created_at, updated_at) VALUES('t','general_business','now','now')")
+        conn.execute("INSERT INTO chat_sessions(title, created_at, updated_at) VALUES('t','now','now')")
         session_id = int(conn.execute("SELECT id FROM chat_sessions").fetchone()["id"])
         conn.commit()
         # create > 6 turns (12 messages) to trigger rolling summary
@@ -39,7 +39,6 @@ def test_context_manager_prunes_old_history_and_keeps_recent(tmp_path):
         system_prompt="System rules " + ("s" * 500),
         user_message="What is the latest status?",
         session_id=session_id,
-        domain_profile="general_business",
         n_ctx=2048,
         evidence_hits=hits,
     ))
@@ -79,7 +78,6 @@ def test_single_question_gives_unused_history_space_to_full_evidence(tmp_path):
         system_prompt="System rules",
         user_message="What does the agreement say about renewals?",
         session_id=None,
-        domain_profile="general_business",
         n_ctx=8192,
         evidence_hits=hits,
     ))

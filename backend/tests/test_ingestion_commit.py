@@ -337,9 +337,3 @@ def test_watcher_marks_failed_batcher_files_pending(tmp_path: Path):
     stub = SimpleNamespace(sqlite_path=sqlite_path)
     FolderWatcherService._mark_batcher_files_pending(stub, [file_id])
     assert _inventory_status(sqlite_path, file_id) == "pending"
-    conn = get_connection(sqlite_path)
-    try:
-        row = conn.execute("SELECT status FROM files WHERE file_id = ?", (file_id,)).fetchone()
-        assert row["status"] == "pending"
-    finally:
-        conn.close()
