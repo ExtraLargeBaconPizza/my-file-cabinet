@@ -238,7 +238,8 @@ async def _resolve_tabular_scope(
     forced_dataset = str((filters or {}).get("dataset_id") or "")
     if forced_dataset:
         if forced_dataset in groups:
-            selected = select_tabular_schema_cards(
+            selected = await asyncio.to_thread(
+                select_tabular_schema_cards,
                 message,
                 schema_cards=found_cards,
                 duckdb_path=svc.duckdb_path,
@@ -368,7 +369,8 @@ async def _resolve_tabular_scope(
         return {"cards": [], "dataset_root": None, "reason": "no_match"}
     auto_picked = chosen_via_rank
 
-    selected = select_tabular_schema_cards(
+    selected = await asyncio.to_thread(
+        select_tabular_schema_cards,
         message,
         schema_cards=found_cards,
         duckdb_path=svc.duckdb_path,
@@ -440,7 +442,7 @@ async def _stream_tabular_unavailable(
         n_ctx=svc._n_ctx(),
         evidence_hits=[],
     )
-    svc.context_manager.persist_turn(
+    await asyncio.to_thread(svc.context_manager.persist_turn, 
         session_id=ctx.session_id,
         user_message=message,
         assistant_message=answer,
@@ -795,7 +797,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     ))
     # Persist only Q/A citation IDs (no raw rows/chunks in history)
     ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=[])
-    svc.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+    await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
     yield RagEvent("done", {
         "ok": True,
         "citations": citations,

@@ -133,7 +133,7 @@ async def _stream_meta(
 ) -> AsyncIterator[RagEvent]:
     """Answer only social/app-state turns without invoking the LLM."""
     if hasattr(svc.context_manager, "ensure_session"):
-        sid = svc.context_manager.ensure_session(session_id, domain_profile=preset.key)
+        sid = await asyncio.to_thread(svc.context_manager.ensure_session, session_id, domain_profile=preset.key)
     else:
         ctx = await svc.context_manager.build_prompt_messages(
             system_prompt="",
@@ -147,9 +147,9 @@ async def _stream_meta(
     if cancel_check():
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": sid, "meta": True})
         return
-    answer = svc._meta_answer(meta_kind)
+    answer = await asyncio.to_thread(svc._meta_answer, meta_kind)
     yield RagEvent("token", {"text": answer})
-    svc.context_manager.persist_turn(session_id=sid, user_message=message, assistant_message=answer, citations=[])
+    await asyncio.to_thread(svc.context_manager.persist_turn, session_id=sid, user_message=message, assistant_message=answer, citations=[])
     yield RagEvent("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
 
 def _retrieval_payload(
@@ -347,7 +347,7 @@ async def _stream_document_refusal(
     rerank_threshold: float | None,
     done_extra: dict[str, Any] | None = None,
 ) -> AsyncIterator[RagEvent]:
-    answer = svc._refusal_answer()
+    answer = await asyncio.to_thread(svc._refusal_answer)
     checked_citations = trim_citations(answer, citations, hits, question=message)
     yield RagEvent("token", {"text": answer})
     yield RagEvent("citations", {"citations": checked_citations})
@@ -364,7 +364,7 @@ async def _stream_document_refusal(
     ))
     # persist no bulky chunks
     ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=svc._n_ctx(), evidence_hits=[])
-    svc.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
+    await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=checked_citations)
     done = {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id}
     if done_extra:
         done.update(done_extra)
@@ -411,7 +411,7 @@ async def _stream_context_answer(
             answer=answer,
             question=message,
         ))
-        svc.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+        await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
         yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
         return
     temperature = 0.0 if deep else preset.temperature
@@ -492,7 +492,7 @@ async def _stream_context_answer(
         return
     for event in final_events:
         yield coerce_event(event)
-    svc.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
+    await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
     yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
 
 async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:

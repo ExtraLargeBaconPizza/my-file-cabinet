@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import re
+from typing import Any, Callable
 
 from backend.storage.sqlite_store import (
     get_chat_session,
@@ -9,7 +11,7 @@ from backend.storage.sqlite_store import (
     update_chat_session_title,
 )
 
-async def ensure_chat_title(svc, session_id: int, user_message: str) -> str | None:
+def _load_title_state(svc, session_id: int, user_message: str) -> tuple[str, str] | None:
     conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
     try:
         session = get_chat_session(conn, session_id)
@@ -24,47 +26,71 @@ async def ensure_chat_title(svc, session_id: int, user_message: str) -> str | No
                 lines.append(f"{row.get('role')}: {content}")
         fallback_line = "user: " + re.sub(r"\s+", " ", user_message).strip()[:400]
         transcript = "\n".join(lines) or fallback_line
-        title = ""
-        if svc.llm.enabled:
-            try:
-                resp = await svc.llm.chat_completion(
-                    messages=[
-                        {"role": "system", "content": "You create short, descriptive chat titles."},
-                        {
-                            "role": "user",
-                            "content": (
-                                "Update the title of this conversation to a concise 2 to 6 word title. "
-                                "Keep it stable if the topic is the same, but refine it when the topic changes. "
-                                "Return only the title, without quotes or ending punctuation.\n\n"
-                                f"Current title: {existing or '(none)'}\n"
-                                f"Recent conversation:\n{transcript}\n\nTitle:"
-                            ),
-                        },
-                    ],
-                    temperature=0.2,
-                    max_tokens=24,
-                    enable_thinking=False,
-                )
-                candidate = (resp.content or "").strip()
-                candidate = candidate.splitlines()[0].strip() if candidate else ""
-                candidate = re.sub(r"^(title|chat title)\s*:\s*", "", candidate, flags=re.IGNORECASE)
-                candidate = candidate.strip(" \"'`“”‘’.,;:!?-")
-                if candidate:
-                    title = re.sub(r"\s+", " ", candidate)[:80].strip()
-            except Exception:
-                title = ""
-        if not title:
-            if existing and existing != "New chat":
-                return existing
-            words = re.sub(r"\s+", " ", user_message.strip()).split()
-            title = " ".join(words[:6])[:60].strip().rstrip(".,;:!?")
-        if not title:
-            title = "New chat"
-        if title != existing:
-            update_chat_session_title(conn, session_id, title)
-        return title
+        return existing, transcript
     finally:
         conn.close()
+
+
+def _save_title(svc, session_id: int, title: str) -> None:
+    conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
+    try:
+        update_chat_session_title(conn, session_id, title)
+    finally:
+        conn.close()
+
+
+def _load_followup_messages(svc, session_id: int) -> list[dict[str, Any]]:
+    conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
+    try:
+        return list_chat_messages(conn, int(session_id), limit=8)
+    finally:
+        conn.close()
+
+
+async def ensure_chat_title(svc, session_id: int, user_message: str) -> str | None:
+    state = await asyncio.to_thread(_load_title_state, svc, session_id, user_message)
+    if state is None:
+        return None
+    existing, transcript = state
+    title = ""
+    if svc.llm.enabled:
+        try:
+            resp = await svc.llm.chat_completion(
+                messages=[
+                    {"role": "system", "content": "You create short, descriptive chat titles."},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Update the title of this conversation to a concise 2 to 6 word title. "
+                            "Keep it stable if the topic is the same, but refine it when the topic changes. "
+                            "Return only the title, without quotes or ending punctuation.\n\n"
+                            f"Current title: {existing or '(none)'}\n"
+                            f"Recent conversation:\n{transcript}\n\nTitle:"
+                        ),
+                    },
+                ],
+                temperature=0.2,
+                max_tokens=24,
+                enable_thinking=False,
+            )
+            candidate = (resp.content or "").strip()
+            candidate = candidate.splitlines()[0].strip() if candidate else ""
+            candidate = re.sub(r"^(title|chat title)\s*:\s*", "", candidate, flags=re.IGNORECASE)
+            candidate = candidate.strip(" \"'`“”‘’.,;:!?-")
+            if candidate:
+                title = re.sub(r"\s+", " ", candidate)[:80].strip()
+        except Exception:
+            title = ""
+    if not title:
+        if existing and existing != "New chat":
+            return existing
+        words = re.sub(r"\s+", " ", user_message.strip()).split()
+        title = " ".join(words[:6])[:60].strip().rstrip(".,;:!?")
+    if not title:
+        title = "New chat"
+    if title != existing:
+        await asyncio.to_thread(_save_title, svc, session_id, title)
+    return title
 
 async def _rewrite_followup_query(svc, message: str, session_id: int | None, cancel_check: Callable[[], bool]) -> str:
     """Resolve conversational follow-ups into a standalone retrieval query."""
@@ -74,11 +100,7 @@ async def _rewrite_followup_query(svc, message: str, session_id: int | None, can
     if _is_standalone_query(original):
         return original
     try:
-        conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
-        try:
-            rows = list_chat_messages(conn, int(session_id), limit=8)
-        finally:
-            conn.close()
+        rows = await asyncio.to_thread(_load_followup_messages, svc, session_id)
     except Exception:
         return original
     if not rows:

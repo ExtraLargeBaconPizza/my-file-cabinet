@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 from dataclasses import dataclass, field
@@ -156,6 +157,36 @@ class ContextManager:
             snippet = snippet.rstrip() + "..."
         return meta + "\n" + snippet
 
+    def _load_prompt_state(self, *, session_id: int | None, domain_profile: str) -> tuple[int, list[dict[str, Any]], str]:
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
+            sid = int(session["id"])
+            history = list_chat_messages(conn, sid)
+            user_profile = str(get_setting(conn, "user_profile", "") or "").strip()
+            return sid, history, user_profile
+        finally:
+            conn.close()
+
+    def _load_summary(self, session_id: int) -> dict[str, Any] | None:
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            return get_chat_session_summary(conn, session_id)
+        finally:
+            conn.close()
+
+    def _save_summary(self, session_id: int, summary_text: str, summarized_message_count: int) -> None:
+        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
+        try:
+            upsert_chat_session_summary(
+                conn,
+                session_id=session_id,
+                summary_text=summary_text,
+                summarized_message_count=summarized_message_count,
+            )
+        finally:
+            conn.close()
+
     def ensure_session(self, session_id: int | None, *, domain_profile: str) -> int:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
         try:
@@ -164,15 +195,15 @@ class ContextManager:
         finally:
             conn.close()
 
-    async def maybe_update_summary(self, conn, *, session_id: int, messages: list[dict[str, Any]], force: bool = False) -> tuple[str, bool]:
+    async def maybe_update_summary(self, *, session_id: int, messages: list[dict[str, Any]], force: bool = False) -> tuple[str, bool]:
         # Trigger after more than 6 user/assistant turns (12 messages) or when build() flags 30% context pressure.
         message_count = len([m for m in messages if m.get("role") in ("user", "assistant")])
         threshold_turns = message_count > 12
         if not (force or threshold_turns):
-            existing = get_chat_session_summary(conn, session_id)
+            existing = await asyncio.to_thread(self._load_summary, session_id)
             return (existing.get("summary_text", "") if existing else ""), False
 
-        existing = get_chat_session_summary(conn, session_id) or {}
+        existing = await asyncio.to_thread(self._load_summary, session_id) or {}
         summarized_count = int(existing.get("summarized_message_count") or 0)
         # Keep last 4 messages verbatim; summarize older delta.
         cutoff = max(0, len(messages) - 4)
@@ -184,7 +215,7 @@ class ContextManager:
 
         prev = str(existing.get("summary_text") or "").strip()
         new_summary = await self._summarize_messages(prev, older)
-        upsert_chat_session_summary(conn, session_id=session_id, summary_text=new_summary, summarized_message_count=cutoff)
+        await asyncio.to_thread(self._save_summary, session_id, new_summary, cutoff)
         return new_summary, True
 
     async def _summarize_messages(self, previous_summary: str, messages: list[dict[str, Any]]) -> str:
@@ -245,85 +276,86 @@ class ContextManager:
         n_ctx: int,
         evidence_hits: list[Any] | None = None,
     ) -> BuiltContext:
-        conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
-        try:
-            session = get_or_create_chat_session(conn, session_id, domain_profile=domain_profile)
-            sid = int(session["id"])
-            history = list_chat_messages(conn, sid)
-            budget = self._budget(n_ctx)
+        sid, history, user_profile = await asyncio.to_thread(
+            self._load_prompt_state,
+            session_id=session_id,
+            domain_profile=domain_profile,
+        )
+        budget = self._budget(n_ctx)
 
-            # Zone A
-            user_profile = str(get_setting(conn, "user_profile", "") or "").strip()
-            zone_a = system_prompt.strip()
-            if user_profile:
-                zone_a += f"\n\nUser profile/context:\n{user_profile}"
-            zone_a = self._trim_to_tokens(zone_a, budget.zone_a_tokens)
+        # Zone A
+        zone_a = system_prompt.strip()
+        if user_profile:
+            zone_a += f"\n\nUser profile/context:\n{user_profile}"
+        zone_a = self._trim_to_tokens(zone_a, budget.zone_a_tokens)
 
-            # Zone B (rolling summary)
-            hist_tokens = sum(estimate_tokens(_msg_text(m)) for m in history)
-            force_summary = hist_tokens > int(n_ctx * 0.30)
-            summary_text, summary_updated = await self.maybe_update_summary(conn, session_id=sid, messages=history, force=force_summary)
-            zone_b = self._trim_to_tokens(summary_text, budget.zone_b_tokens) if summary_text else ""
+        # Zone B (rolling summary)
+        hist_tokens = sum(estimate_tokens(_msg_text(m)) for m in history)
+        force_summary = hist_tokens > int(n_ctx * 0.30)
+        summary_text, summary_updated = await self.maybe_update_summary(
+            session_id=sid,
+            messages=history,
+            force=force_summary,
+        )
+        zone_b = self._trim_to_tokens(summary_text, budget.zone_b_tokens) if summary_text else ""
 
-            # Zone C (recent verbatim 2-4 pairs = 4-8 messages)
-            recent = history[-8:]
-            # keep last 4 messages minimum, but trim if too large
-            zone_c_msgs: list[dict[str, str]] = []
-            kept: list[dict[str, Any]] = []
-            for m in reversed(recent):
-                candidate = [m] + kept
-                toks = sum(estimate_tokens(_msg_text(x)) for x in candidate)
-                if toks > budget.zone_c_tokens and kept:
-                    break
-                kept = candidate
-                if len(kept) >= 8:
-                    break
-            for m in kept:
-                zone_c_msgs.append({"role": str(m.get("role", "user")), "content": str(m.get("content", ""))})
-            pruned = max(0, len(history) - len(kept))
+        # Zone C (recent verbatim 2-4 pairs = 4-8 messages)
+        recent = history[-8:]
+        # keep last 4 messages minimum, but trim if too large
+        zone_c_msgs: list[dict[str, str]] = []
+        kept: list[dict[str, Any]] = []
+        for m in reversed(recent):
+            candidate = [m] + kept
+            toks = sum(estimate_tokens(_msg_text(x)) for x in candidate)
+            if toks > budget.zone_c_tokens and kept:
+                break
+            kept = candidate
+            if len(kept) >= 8:
+                break
+        for m in kept:
+            zone_c_msgs.append({"role": str(m.get("role", "user")), "content": str(m.get("content", ""))})
+        pruned = max(0, len(history) - len(kept))
 
-            # Zone D (ephemeral evidence for active turn only). Space reserved for
-            # a summary or recent turns but not used goes to evidence so whole
-            # chunks fit in a single-question conversation.
-            brief_prefix = "Running case brief (older conversation summary):\n"
-            used_tokens = (
-                estimate_tokens(zone_a)
-                + (estimate_tokens(brief_prefix + zone_b) if zone_b else 0)
-                + sum(estimate_tokens(_msg_text(m)) for m in zone_c_msgs)
-            )
-            response_reserve = int(budget.n_ctx * 0.10)
-            zone_d_budget = max(budget.zone_d_tokens, budget.n_ctx - used_tokens - response_reserve)
-            evidence_text, overflow = self._format_evidence(evidence_hits or [], zone_d_budget, query=user_message)
-            zone_d = evidence_text
+        # Zone D (ephemeral evidence for active turn only). Space reserved for
+        # a summary or recent turns but not used goes to evidence so whole
+        # chunks fit in a single-question conversation.
+        brief_prefix = "Running case brief (older conversation summary):\n"
+        used_tokens = (
+            estimate_tokens(zone_a)
+            + (estimate_tokens(brief_prefix + zone_b) if zone_b else 0)
+            + sum(estimate_tokens(_msg_text(m)) for m in zone_c_msgs)
+        )
+        response_reserve = int(budget.n_ctx * 0.10)
+        zone_d_budget = max(budget.zone_d_tokens, budget.n_ctx - used_tokens - response_reserve)
+        evidence_text, overflow = self._format_evidence(evidence_hits or [], zone_d_budget, query=user_message)
+        zone_d = evidence_text
 
-            messages: list[dict[str, str]] = [{"role": "system", "content": zone_a}]
-            if zone_b:
-                messages.append({"role": "system", "content": brief_prefix + zone_b})
-            messages.extend(zone_c_msgs)
-            # active turn with ephemeral evidence
-            user_content = user_message
-            if zone_d:
-                user_content = f"Question:\n{user_message}\n\nEvidence (ephemeral for this turn only):\n{zone_d}\n\nAnswer with inline citations when using evidence."
-            messages.append({"role": "user", "content": user_content})
+        messages: list[dict[str, str]] = [{"role": "system", "content": zone_a}]
+        if zone_b:
+            messages.append({"role": "system", "content": brief_prefix + zone_b})
+        messages.extend(zone_c_msgs)
+        # active turn with ephemeral evidence
+        user_content = user_message
+        if zone_d:
+            user_content = f"Question:\n{user_message}\n\nEvidence (ephemeral for this turn only):\n{zone_d}\n\nAnswer with inline citations when using evidence."
+        messages.append({"role": "user", "content": user_content})
 
-            stats = {
-                "n_ctx": budget.n_ctx,
-                "zone_tokens": {"A": estimate_tokens(zone_a), "B": estimate_tokens(zone_b), "C": sum(estimate_tokens(m['content']) for m in zone_c_msgs), "D": estimate_tokens(zone_d)},
-                "history_messages": len(history),
-                "recent_messages_kept": len(zone_c_msgs),
-            }
-            return BuiltContext(
-                messages=messages,
-                session_id=sid,
-                summary_text=zone_b,
-                summary_updated=summary_updated,
-                pruned_history_messages=pruned,
-                evidence_text=zone_d,
-                overflow_reduced=overflow,
-                stats=stats,
-            )
-        finally:
-            conn.close()
+        stats = {
+            "n_ctx": budget.n_ctx,
+            "zone_tokens": {"A": estimate_tokens(zone_a), "B": estimate_tokens(zone_b), "C": sum(estimate_tokens(m['content']) for m in zone_c_msgs), "D": estimate_tokens(zone_d)},
+            "history_messages": len(history),
+            "recent_messages_kept": len(zone_c_msgs),
+        }
+        return BuiltContext(
+            messages=messages,
+            session_id=sid,
+            summary_text=zone_b,
+            summary_updated=summary_updated,
+            pruned_history_messages=pruned,
+            evidence_text=zone_d,
+            overflow_reduced=overflow,
+            stats=stats,
+        )
 
     def persist_turn(
         self,

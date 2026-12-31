@@ -92,16 +92,19 @@ def get_model_setup_status():
 async def start_model_download(req: ModelDownloadRequest | None = Body(default=None)):
     payload = req or ModelDownloadRequest()
     mgr = get_inference_manager()
-    catalog_model = _find_catalog_model(payload.filename) if payload.filename else None
+    catalog_model = await asyncio.to_thread(_find_catalog_model, payload.filename) if payload.filename else None
     repo_id = payload.repo_id or (catalog_model or {}).get("repo_id")
     filename = payload.filename or (catalog_model or {}).get("filename")
     total_bytes = int(payload.total_bytes or (catalog_model or {}).get("size_bytes") or 0)
     expected_sha256 = payload.expected_sha256 or (catalog_model or {}).get("sha256")
     if not filename or (not repo_id and not payload.url):
-        report = probe_hardware()
-        catalog = load_model_catalog()
-        plan = build_hardware_plan(report, catalog)
-        llm = plan.get("llm") or {}
+        def _planned_llm_config() -> dict[str, Any]:
+            report = probe_hardware()
+            catalog = load_model_catalog()
+            plan = build_hardware_plan(report, catalog)
+            return plan.get("llm") or {}
+
+        llm = await asyncio.to_thread(_planned_llm_config)
         filename = filename or llm.get("filename")
         repo_id = repo_id or llm.get("repo_id")
         total_bytes = int(total_bytes or llm.get("size_bytes") or 0)

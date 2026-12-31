@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,10 @@ from lancedb.pydantic import LanceModel, Vector
 from backend.config import LANCEDB_DIR
 
 logger = logging.getLogger(__name__)
+
+# Shared by every LanceDB writer (indexing, purge, startup repair, index rebuilds).
+# Readers rely on LanceDB's snapshot semantics instead of taking this lock.
+LANCEDB_WRITE_LOCK = threading.RLock()
 
 
 EMBED_DIM = 1024  # supports up to 4B-class embedding models; smaller models pad/fit at runtime adapter layer
@@ -93,56 +98,59 @@ def _fts_index_healthy(table) -> bool:
 
 
 def ensure_chunks_indexes(table=None, db_dir: Path | None = None, *, build_vector: bool = True, rebuild_fts: bool = False):
-    if table is None:
-        table = open_chunks_table(db_dir) if db_dir else open_chunks_table()
-    try:
-        indices = list(table.list_indices())
-    except Exception as exc:
-        logger.debug("Could not list chunk table indices: %s", exc)
-        indices = []
-    text_indexed = False
-    vector_indexed = False
-    for idx in indices:
-        text = str(idx)
-        if "FTS" in text or "text_idx" in text:
-            text_indexed = True
-        if "vector_idx" in text or "Ivf" in text or "vector" in text.lower():
-            vector_indexed = True
-    if rebuild_fts or not text_indexed or not _fts_index_healthy(table):
-        logger.info("Rebuilding chunk text index (rebuild_fts=%s, text_indexed=%s)", rebuild_fts, text_indexed)
-        _ensure_fts_index(table)
-    if build_vector and not vector_indexed:
-        _ensure_vector_index(table)
-    return table
+    with LANCEDB_WRITE_LOCK:
+        if table is None:
+            table = open_chunks_table(db_dir) if db_dir else open_chunks_table()
+        try:
+            indices = list(table.list_indices())
+        except Exception as exc:
+            logger.debug("Could not list chunk table indices: %s", exc)
+            indices = []
+        text_indexed = False
+        vector_indexed = False
+        for idx in indices:
+            text = str(idx)
+            if "FTS" in text or "text_idx" in text:
+                text_indexed = True
+            if "vector_idx" in text or "Ivf" in text or "vector" in text.lower():
+                vector_indexed = True
+        if rebuild_fts or not text_indexed or not _fts_index_healthy(table):
+            logger.info("Rebuilding chunk text index (rebuild_fts=%s, text_indexed=%s)", rebuild_fts, text_indexed)
+            _ensure_fts_index(table)
+        if build_vector and not vector_indexed:
+            _ensure_vector_index(table)
+        return table
 
 
 def init_lancedb(db_dir: Path = LANCEDB_DIR):
-    db = connect_lancedb(db_dir)
-    table_name = "chunks"
-    if table_name in db.table_names():
-        table = db.open_table(table_name)
-        ensure_chunks_indexes(table, build_vector=False)
-    else:
-        table = db.create_table(table_name, schema=ChunkRecord, mode="overwrite")
-        ensure_chunks_indexes(table, build_vector=False)
-    return db
+    with LANCEDB_WRITE_LOCK:
+        db = connect_lancedb(db_dir)
+        table_name = "chunks"
+        if table_name in db.table_names():
+            table = db.open_table(table_name)
+            ensure_chunks_indexes(table, build_vector=False)
+        else:
+            table = db.create_table(table_name, schema=ChunkRecord, mode="overwrite")
+            ensure_chunks_indexes(table, build_vector=False)
+        return db
 
 
 def recreate_chunks_table(db_dir: Path = LANCEDB_DIR):
     """Drop and rebuild the chunk table (used for one-time index format migrations)."""
-    db = connect_lancedb(db_dir)
-    try:
-        db.drop_table("chunks")
-    except Exception as exc:
-        logger.debug("Chunk table drop during recreate failed (may not exist): %s", exc)
-    try:
-        shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
-    except Exception as exc:
-        logger.debug("Chunk table directory removal failed: %s", exc)
-    db = connect_lancedb(db_dir)
-    table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
-    _create_indexes(table)
-    return table
+    with LANCEDB_WRITE_LOCK:
+        db = connect_lancedb(db_dir)
+        try:
+            db.drop_table("chunks")
+        except Exception as exc:
+            logger.debug("Chunk table drop during recreate failed (may not exist): %s", exc)
+        try:
+            shutil.rmtree(Path(db_dir) / "chunks.lance", ignore_errors=True)
+        except Exception as exc:
+            logger.debug("Chunk table directory removal failed: %s", exc)
+        db = connect_lancedb(db_dir)
+        table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+        _create_indexes(table)
+        return table
 
 
 def _valid_inventory_ids(db_path: Path | None = None) -> set[int] | None:
@@ -162,7 +170,7 @@ def _valid_inventory_ids(db_path: Path | None = None) -> set[int] | None:
         return None
 
 
-def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR, *, sqlite_path: Path | None = None) -> bool:
+def _ensure_chunks_table_healthy_locked(db_dir: Path, sqlite_path: Path | None = None) -> bool:
     """Verify the chunks table is readable and drop stale derived chunks.
 
     Returns ``False`` when the table had to be recreated, which means callers
@@ -219,10 +227,18 @@ def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR, *, sqlite_path: Path
     return True
 
 
+def ensure_chunks_table_healthy(db_dir: Path = LANCEDB_DIR, *, sqlite_path: Path | None = None) -> bool:
+    with LANCEDB_WRITE_LOCK:
+        return _ensure_chunks_table_healthy_locked(db_dir, sqlite_path)
+
+
 def open_chunks_table(db_dir: Path = LANCEDB_DIR):
     db = connect_lancedb(db_dir)
     if "chunks" not in db.table_names():
-        table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
-        _create_indexes(table)
-        return table
+        with LANCEDB_WRITE_LOCK:
+            db = connect_lancedb(db_dir)
+            if "chunks" not in db.table_names():
+                table = db.create_table("chunks", schema=ChunkRecord, mode="overwrite")
+                _create_indexes(table)
+                return table
     return db.open_table("chunks")

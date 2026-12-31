@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.storage.lancedb_store import connect_lancedb, open_chunks_table, table_to_pandas
+from backend.storage.lancedb_store import LANCEDB_WRITE_LOCK, connect_lancedb, open_chunks_table, table_to_pandas
 
 
 @dataclass
@@ -298,7 +298,7 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
     return drafts, entities
 
 
-_LANCEDB_WRITE_LOCK = threading.RLock()
+_LANCEDB_WRITE_LOCK = LANCEDB_WRITE_LOCK
 
 
 def _quoted_sql_values(values: list[str]) -> str:

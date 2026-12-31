@@ -497,7 +497,8 @@ async def ingestion_events():
 
     async def gen():
         try:
-            yield f"data: {json.dumps({'type': 'snapshot', 'data': mgr.status()})}\n\n"
+            snapshot = await asyncio.to_thread(mgr.status)
+            yield f"data: {json.dumps({'type': 'snapshot', 'data': snapshot})}\n\n"
             while True:
                 event = await q.get()
                 payload = {"type": event.type, "data": event.data, "ts": event.ts}

@@ -9,6 +9,8 @@ import duckdb
 
 from backend.config import DUCKDB_PATH
 
+# Process-wide lock: DuckDB permits a single writer per database file, so all
+# app connections (ingestion swaps and chat SQL queries) serialize through it.
 DUCKDB_LOCK = threading.RLock()
 
 
