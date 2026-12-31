@@ -84,19 +84,19 @@ def mode_hash_workers() -> int:
 def mode_embedding_backend() -> str:
     """Return the embedding backend for the active indexing mode.
 
-    Balanced and quality use the local semantic embedder selected by hardware
-    tier. Fast mode is the only explicit hash-embedding path.
+    Balanced and quality use the local semantic embedder selected by the hardware
+    planner. Fast mode is the only explicit hash-embedding path.
     """
     if get_indexing_mode() == "fast":
         return "hash"
     try:
-        from backend.hardware.probe import cached_model_selection, embedding_backend_for_tier
+        from backend.hardware.planner import cached_hardware_plan
 
-        selection = cached_model_selection() or {}
+        selection = cached_hardware_plan() or {}
         configured = str(selection.get("embedding_backend") or "").strip().lower()
         if configured in {"hash", "llama"}:
             return configured
-        return embedding_backend_for_tier(str(selection.get("tier") or ""))
+        return "hash"
     except Exception:
         return "hash"
 

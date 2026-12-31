@@ -326,10 +326,12 @@ def test_embedding_status_reports_degraded_hash_fallback(tmp_path: Path, monkeyp
     embeddings.shutdown_gpu_embedding_service()
     monkeypatch.setenv("BRIEFCASE_EMBEDDING_BACKEND", "llama")
     monkeypatch.setenv("BRIEFCASE_EMBEDDING_MODEL", str(tmp_path / "missing.gguf"))
+    from backend.hardware import planner as planner_module
+
     monkeypatch.setattr(
-        probe_module,
-        "cached_model_selection",
-        lambda: {"tier": "tier1", "embedding_backend": "llama", "embedding": {"filename": "missing-embed.gguf"}},
+        planner_module,
+        "cached_hardware_plan",
+        lambda: {"embedding_backend": "llama", "embedding": {"filename": "missing-embed.gguf"}, "residency": {}},
     )
     status = embeddings.embedding_status()
     assert status["selected_backend"] == "llama"

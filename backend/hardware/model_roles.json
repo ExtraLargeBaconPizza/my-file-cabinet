@@ -1,0 +1,68 @@
+{
+  "embedding": [
+    {
+      "name": "Qwen3-Embedding-0.6B",
+      "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "repo_id": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "size_bytes": 650000000,
+      "quant": "Q8_0"
+    }
+  ],
+  "reranker": [
+    {
+      "name": "ms-marco-MiniLM-L6-v2",
+      "filename": "ms-marco-MiniLM-L6-v2.onnx",
+      "source_filename": "onnx/model.onnx",
+      "repo_id": "cross-encoder/ms-marco-MiniLM-L6-v2",
+      "size_bytes": 91011230,
+      "tokenizer_filename": "ms-marco-MiniLM-L6-v2-tokenizer.json",
+      "tokenizer_source_filename": "tokenizer.json",
+      "tokenizer_size_bytes": 711396,
+      "max_length": 512,
+      "refusal_threshold": 0.02,
+      "engine": "onnx",
+      "languages": ["en"],
+      "quant": "fp32",
+      "cpu_only": true,
+      "vram_gb": 0.0,
+      "ram_gb": 0.25
+    },
+    {
+      "name": "Qwen3-Reranker-0.6B",
+      "filename": "qwen3-reranker-0.6b-q8_0.gguf",
+      "repo_id": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+      "size_bytes": 639153184,
+      "max_length": 4096,
+      "refusal_threshold": 0.1,
+      "engine": "llama_rerank",
+      "score_transform": "identity",
+      "languages": [],
+      "quant": "Q8_0",
+      "cpu_only": false,
+      "vram_gb": 0.8,
+      "ram_gb": 0.2
+    }
+  ],
+  "vlm": [
+    {
+      "name": "Qwen3-VL-2B",
+      "filename": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+      "mmproj": "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+      "repo_id": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+      "size_bytes": 1107409952,
+      "required": true,
+      "vram_gb": 2.1,
+      "ram_gb": 0.5
+    },
+    {
+      "name": "Qwen3-VL-4B",
+      "filename": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+      "mmproj": "mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+      "repo_id": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+      "size_bytes": 2497281664,
+      "required": true,
+      "vram_gb": 3.8,
+      "ram_gb": 0.7
+    }
+  ]
+}

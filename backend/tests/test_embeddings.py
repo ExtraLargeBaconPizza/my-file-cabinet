@@ -41,7 +41,7 @@ def test_gpu_embedding_service_splits_batches_on_http_400(monkeypatch):
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
     service = emb.GpuEmbeddingService(port=9999)
-    service._ensure_started = lambda: True
+    service._ensure_started = lambda *args, **kwargs: True
 
     vectors = service.embed_texts(["alpha", "beta", "gamma"])
 

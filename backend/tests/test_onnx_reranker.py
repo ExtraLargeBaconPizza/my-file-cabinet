@@ -102,7 +102,9 @@ def _catalog(monkeypatch, tmp_path: Path, *, threshold=0.02, languages=("en",)) 
     }
     monkeypatch.setattr(retriever_module, "MODELS_DIR", tmp_path / "models")
     monkeypatch.setattr(retriever_module, "BIN_DIR", tmp_path / "bin")
-    monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier2", "reranker": entry})
+    from backend.hardware import planner as planner_module
+
+    monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"reranker": entry})
     return entry
 
 

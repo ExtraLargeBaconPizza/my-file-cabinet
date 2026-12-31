@@ -161,8 +161,35 @@ def _collect_metadata(chunk: str, metadata: dict[str, Any]) -> tuple[dict[str, A
     return None, metadata
 
 
+def _indexing_blocks_chat() -> bool:
+    try:
+        from backend.hardware.planner import cached_hardware_plan
+
+        residency = (cached_hardware_plan() or {}).get("residency") or {}
+        if residency.get("chat_during_indexing"):
+            return False
+    except Exception:
+        pass
+    try:
+        from backend.ingestion.manager import get_ingestion_manager
+
+        state = str((get_ingestion_manager().controller.status() or {}).get("status") or "")
+    except Exception:
+        return False
+    return state in {"indexing", "paused"}
+
+
 @router.post("/chat")
 async def chat(req: ChatRequest):
+    if _indexing_blocks_chat():
+        message = "Your computer is using its graphics memory to finish indexing. Please wait for indexing to finish before asking a question."
+
+        async def busy_stream():
+            yield _sse("status", {"message": "Indexing is using the GPU..."})
+            yield _sse("token", {"text": message})
+            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "error": message})
+
+        return StreamingResponse(busy_stream(), media_type="text/event-stream")
     try:
         await asyncio.to_thread(get_inference_manager().ensure_running)
     except Exception as e:

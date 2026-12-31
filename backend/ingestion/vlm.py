@@ -95,11 +95,19 @@ class LocalVlmCaptioner:
 
             model_path, mmproj_path, _name = files
             try:
-                from backend.inference.manager import get_inference_manager
+                from backend.hardware.planner import cached_hardware_plan
 
-                get_inference_manager().suspend_for_ingestion()
+                vlm_policy = (cached_hardware_plan() or {}).get("vlm_policy") or {}
+                concurrent = bool(vlm_policy.get("concurrent_with_main_llm"))
             except Exception:
-                pass
+                concurrent = False
+            if not concurrent:
+                try:
+                    from backend.inference.manager import get_inference_manager
+
+                    get_inference_manager().suspend_for_ingestion()
+                except Exception:
+                    pass
             try:
                 from backend.hardware.probe import probe_hardware
 

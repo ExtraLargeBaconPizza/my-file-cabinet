@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from backend.hardware import probe as probe_module
-from backend.hardware.probe import embedding_backend_for_tier
+from backend.hardware import planner as planner_module
 
 
-def _selection(tier: str, backend: str, embedding_filename: str) -> dict:
-    return {
-        "tier": tier,
+def _selection(*, backend: str = "llama", embedding_filename: str = "Qwen3-Embedding-0.6B-Q8_0.gguf", reranker: dict | None = None) -> dict:
+    selection = {
         "embedding_backend": backend,
-        "llm": {"name": "Test LLM", "filename": "llm.gguf", "repo_id": "org/llm", "size_bytes": 100},
+        "llm": {
+            "name": "Test LLM",
+            "filename": "llm.gguf",
+            "repo_id": "org/llm",
+            "size_bytes": 100,
+            "files": [{"filename": "llm.gguf", "source_filename": "llm.gguf", "size_bytes": 100}],
+        },
         "embedding": {"name": "Test Embed", "filename": embedding_filename, "repo_id": "org/embed", "size_bytes": 50},
         "vlm": {
             "name": "Test VLM",
@@ -21,15 +25,12 @@ def _selection(tier: str, backend: str, embedding_filename: str) -> dict:
             "size_bytes": 25,
         },
     }
+    if reranker is not None:
+        selection["reranker"] = reranker
+    return selection
 
 
-def test_embedding_backend_policy_matches_hardware_tier():
-    assert embedding_backend_for_tier("tier1") == "llama"
-    assert embedding_backend_for_tier("tier2") == "llama"
-    assert embedding_backend_for_tier("tier3") == "llama"
-
-
-def test_quality_mode_follows_hardware_tier(tmp_path: Path, monkeypatch):
+def test_quality_mode_follows_hardware_plan(tmp_path: Path, monkeypatch):
     from backend.ingestion import modes
     from backend.storage import sqlite_store
 
@@ -40,48 +41,67 @@ def test_quality_mode_follows_hardware_tier(tmp_path: Path, monkeypatch):
     modes.reset_indexing_mode_cache()
     try:
         modes.set_indexing_mode("balanced")
-        monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier1"})
+        monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"embedding_backend": "llama"})
         assert modes.mode_embedding_backend() == "llama"
         modes.set_indexing_mode("quality")
-        monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier1"})
+        monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"embedding_backend": "llama"})
         assert modes.mode_embedding_backend() == "llama"
-        monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier2"})
-        assert modes.mode_embedding_backend() == "llama"
-        monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier3"})
-        assert modes.mode_embedding_backend() == "llama"
+        monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"embedding_backend": "hash"})
+        assert modes.mode_embedding_backend() == "hash"
         modes.set_indexing_mode("fast")
         assert modes.mode_embedding_backend() == "hash"
     finally:
         modes.reset_indexing_mode_cache()
 
 
-def test_setup_plan_includes_tier_appropriate_models_and_vlm_everywhere():
+def test_setup_plan_includes_planned_models_and_vlm_everywhere():
     from backend.setup_components import build_setup_items
 
-    low = build_setup_items(_selection("tier1", "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf"))
+    low = build_setup_items(_selection())
     assert [item["role"] for item in low] == ["llm", "embedding", "vlm", "vlm_mmproj"]
     assert all(item["filename"] != "llm.gguf" or item["role"] == "llm" for item in low)
 
-    medium = build_setup_items(_selection("tier2", "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf"))
+    medium = build_setup_items(_selection(embedding_filename="Qwen3-Embedding-0.6B-Q8_0.gguf"))
     assert [item["filename"] for item in medium if item["role"] == "embedding"] == ["Qwen3-Embedding-0.6B-Q8_0.gguf"]
     assert {item["role"] for item in medium} == {"llm", "embedding", "vlm", "vlm_mmproj"}
 
-    high = build_setup_items(_selection("tier3", "llama", "Qwen3-Embedding-4B-Q8_0.gguf"))
+    high = build_setup_items(_selection(embedding_filename="Qwen3-Embedding-4B-Q8_0.gguf"))
     assert [item["filename"] for item in high if item["role"] == "embedding"] == ["Qwen3-Embedding-4B-Q8_0.gguf"]
     assert "mmproj.gguf" in {item["filename"] for item in high}
 
 
-def test_embedding_service_uses_tier_model_and_adapts_dimension(tmp_path: Path, monkeypatch):
+def test_setup_plan_includes_every_split_llm_file():
+    from backend.setup_components import build_setup_items
+
+    selection = _selection()
+    selection["llm"] = {
+        "name": "Qwen4 35B-A3B",
+        "filename": "part-00001-of-00002.gguf",
+        "repo_id": "org/qwen4",
+        "size_bytes": 300,
+        "files": [
+            {"filename": "part-00001-of-00002.gguf", "source_filename": "Q4/part-00001-of-00002.gguf", "size_bytes": 200},
+            {"filename": "part-00002-of-00002.gguf", "source_filename": "Q4/part-00002-of-00002.gguf", "size_bytes": 100},
+        ],
+    }
+    items = build_setup_items(selection)
+    llm_items = [item for item in items if item["role"] == "llm"]
+    assert [item["filename"] for item in llm_items] == ["part-00001-of-00002.gguf", "part-00002-of-00002.gguf"]
+    assert all(item["register_active"] is False for item in llm_items)
+    assert sum(item["total_bytes"] for item in llm_items) == 300
+
+
+def test_embedding_service_uses_plan_model_and_adapts_dimension(tmp_path: Path, monkeypatch):
     from backend.ingestion import embeddings
 
     monkeypatch.setattr(
-        probe_module,
-        "cached_model_selection",
-        lambda: {"tier": "tier3", "embedding_backend": "llama", "embedding": {"filename": "Qwen3-Embedding-4B-Q8_0.gguf"}},
+        planner_module,
+        "cached_hardware_plan",
+        lambda: {"embedding_backend": "llama", "embedding": {"filename": "Qwen3-Embedding-0.6B-Q8_0.gguf"}},
     )
     monkeypatch.delenv("BRIEFCASE_EMBEDDING_MODEL", raising=False)
     monkeypatch.delenv("BRIEFCASE_EMBEDDING_BACKEND", raising=False)
-    model_path = tmp_path / "Qwen3-Embedding-4B-Q8_0.gguf"
+    model_path = tmp_path / "Qwen3-Embedding-0.6B-Q8_0.gguf"
     model_path.write_bytes(b"model")
     service = embeddings.GpuEmbeddingService(models_dir=tmp_path, port=8098)
     assert service._resolve_model() == model_path
@@ -167,27 +187,31 @@ def test_ocr_detects_rapidocr_fallback_and_reads_text(tmp_path: Path, monkeypatc
     assert result.warning is None
 
 
-def _reranker_selection(tier: str) -> dict:
+def _reranker_selection(engine: str) -> dict:
     from backend.hardware.probe import load_model_catalog
 
-    selection = _selection(tier, "llama", "Qwen3-Embedding-0.6B-Q8_0.gguf")
-    selection["reranker"] = dict(load_model_catalog()["models"][tier]["reranker"][0])
-    return selection
+    entry = next(
+        dict(item)
+        for item in load_model_catalog()["models"]["reranker"]
+        if item.get("engine", "onnx") == engine
+    )
+    return _selection(reranker=entry)
 
 
-def test_every_tier_reranker_entry_declares_its_files_and_threshold():
+def test_every_reranker_entry_declares_its_files_and_threshold():
     from backend.hardware.probe import load_model_catalog
 
-    for tier in ("tier1", "tier2", "tier3"):
-        entry = load_model_catalog()["models"][tier]["reranker"][0]
+    entries = load_model_catalog()["models"]["reranker"]
+    assert {entry.get("engine", "onnx") for entry in entries} == {"onnx", "llama_rerank"}
+    for entry in entries:
         for key in ("filename", "repo_id", "size_bytes"):
-            assert entry.get(key), f"{tier} reranker is missing {key}"
+            assert entry.get(key), f"reranker is missing {key}"
         assert int(entry["size_bytes"]) > 0
         assert 0 < float(entry["refusal_threshold"]) < 1
         engine = entry.get("engine", "onnx")
         if engine == "onnx":
             for key in ("source_filename", "tokenizer_filename", "tokenizer_source_filename"):
-                assert entry.get(key), f"{tier} onnx reranker is missing {key}"
+                assert entry.get(key), f"onnx reranker is missing {key}"
             assert int(entry["tokenizer_size_bytes"]) > 0
             assert entry["tokenizer_filename"] != entry["tokenizer_source_filename"]
             assert entry.get("languages")
@@ -197,10 +221,10 @@ def test_every_tier_reranker_entry_declares_its_files_and_threshold():
             assert entry.get("score_transform") in {"identity", "sigmoid"}
 
 
-def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
+def test_setup_plan_downloads_the_cpu_reranker_and_its_tokenizer():
     from backend.setup_components import build_setup_items
 
-    items = build_setup_items(_reranker_selection("tier1"))
+    items = build_setup_items(_reranker_selection("onnx"))
     assert [item["role"] for item in items] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker", "reranker_tokenizer"]
 
     model = items[4]
@@ -218,7 +242,11 @@ def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
     assert tokenizer["optional"] is True
     assert all(not item.get("optional") for item in items[:4])
 
-    gpu_items = build_setup_items(_reranker_selection("tier2"))
+
+def test_setup_plan_downloads_the_gpu_reranker():
+    from backend.setup_components import build_setup_items
+
+    gpu_items = build_setup_items(_reranker_selection("llama_rerank"))
     assert [item["role"] for item in gpu_items] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker"]
     gpu_model = gpu_items[4]
     assert gpu_model["filename"] == "qwen3-reranker-0.6b-q8_0.gguf"
@@ -230,11 +258,11 @@ def test_setup_plan_downloads_the_tier_reranker_and_its_tokenizer():
 def test_missing_reranker_does_not_count_as_incomplete_setup(tmp_path: Path):
     from backend.setup_components import build_setup_items, setup_missing_items
 
-    items = build_setup_items(_reranker_selection("tier2"))
+    items = build_setup_items(_reranker_selection("onnx"))
     empty = tmp_path / "empty-models"
 
     assert [item["role"] for item in setup_missing_items(items, models_dir=empty, include_optional=False)] == ["llm", "embedding", "vlm", "vlm_mmproj"]
-    assert [item["role"] for item in setup_missing_items(items, models_dir=empty)] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker"]
+    assert [item["role"] for item in setup_missing_items(items, models_dir=empty)] == ["llm", "embedding", "vlm", "vlm_mmproj", "reranker", "reranker_tokenizer"]
 
 
 def test_downloader_builds_repository_path_from_source_filename():

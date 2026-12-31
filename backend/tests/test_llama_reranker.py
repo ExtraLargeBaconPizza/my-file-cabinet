@@ -176,7 +176,9 @@ def _llama_catalog(monkeypatch, tmp_path: Path, *, threshold: float = 0.05) -> d
     models = tmp_path / "models"
     models.mkdir(exist_ok=True)
     (models / "reranker.gguf").write_bytes(b"gguf")
-    monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier2", "reranker": entry})
+    from backend.hardware import planner as planner_module
+
+    monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"reranker": entry})
     return entry
 
 

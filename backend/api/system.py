@@ -11,7 +11,8 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import effective_config
-from backend.hardware.probe import hardware_report_to_dict, load_model_catalog, probe_hardware, select_model_tier
+from backend.hardware.planner import build_hardware_plan
+from backend.hardware.probe import hardware_report_to_dict, load_model_catalog, probe_hardware
 from backend.hardware.watchdog import get_spillover_watchdog
 from backend.inference.manager import get_inference_manager
 from backend.storage.sqlite_store import get_connection, get_setting, set_setting
@@ -30,11 +31,21 @@ class ModelDownloadRequest(BaseModel):
 
 def _find_catalog_model(filename: str) -> dict[str, Any] | None:
     catalog = load_model_catalog()
-    for tier_cfg in catalog.get("models", {}).values():
-        entries = tier_cfg if isinstance(tier_cfg, list) else tier_cfg.get("llm", [])
+    models = catalog.get("models") or {}
+    for section in ("chat", "embedding", "reranker", "vlm"):
+        entries = models.get(section) or []
         for entry in entries:
-            if isinstance(entry, dict) and entry.get("filename") == filename:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("filename") == filename:
                 return entry
+            for variant in entry.get("quantizations") or []:
+                if not isinstance(variant, dict):
+                    continue
+                if variant.get("filename") == filename:
+                    return {**entry, **variant}
+                if any(isinstance(item, dict) and item.get("filename") == filename for item in variant.get("files") or []):
+                    return {**entry, **variant}
     return None
 
 
@@ -47,10 +58,10 @@ def get_config():
 def get_hardware():
     report = probe_hardware()
     catalog = load_model_catalog()
-    tier = select_model_tier(report, catalog)
+    plan = build_hardware_plan(report, catalog)
     return {
         "hardware": hardware_report_to_dict(report),
-        "model_selection": tier,
+        "hardware_plan": plan,
     }
 
 
@@ -88,8 +99,8 @@ async def start_model_download(req: ModelDownloadRequest | None = Body(default=N
     if not filename or (not repo_id and not payload.url):
         report = probe_hardware()
         catalog = load_model_catalog()
-        tier = select_model_tier(report, catalog)
-        llm = tier.get("llm") or {}
+        plan = build_hardware_plan(report, catalog)
+        llm = plan.get("llm") or {}
         filename = filename or llm.get("filename")
         repo_id = repo_id or llm.get("repo_id")
         total_bytes = int(total_bytes or llm.get("size_bytes") or 0)

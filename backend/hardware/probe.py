@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +48,8 @@ class GpuInfo:
     driver_version: str | None = None
     is_display_active: bool = False
     source: str = "unknown"
-    backend: str = "unknown"  # cuda|vulkan|cpu|unknown
+    backend: str = "unknown"  # cuda|metal|vulkan|cpu|unknown
+    unified_memory: bool = False
 
 
 @dataclass
@@ -266,6 +266,41 @@ def _list_llama_devices(llama_server_path: Path | None = None) -> str:
         return ""
 
 
+def _detect_apple_gpu() -> list[GpuInfo]:
+    if sys.platform != "darwin" or platform.machine().lower() not in {"arm64", "aarch64"}:
+        return []
+    name = "Apple Silicon"
+    try:
+        proc = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            **subprocess_platform_kwargs(),
+        )
+        if proc.returncode == 0 and (proc.stdout or "").strip():
+            name = proc.stdout.strip()
+    except Exception:
+        pass
+    vm = psutil.virtual_memory()
+    total_gb = _bytes_to_gb(vm.total)
+    free_gb = _bytes_to_gb(vm.available)
+    return [
+        GpuInfo(
+            name=name,
+            vendor="Apple",
+            vram_total_gb=total_gb,
+            vram_free_gb=free_gb,
+            cuda_capable=False,
+            vulkan_capable=False,
+            is_display_active=True,
+            source="sysctl",
+            backend="metal",
+            unified_memory=True,
+        )
+    ]
+
+
 def select_target_gpu(gpus: list[GpuInfo]) -> GpuInfo | None:
     if not gpus:
         return None
@@ -302,102 +337,10 @@ def _resolve_local_model_path(filename: str, extra_dirs: list[Path] | None = Non
     return None
 
 
-def embedding_backend_for_tier(tier: str | None) -> str:
-    """Use the bundled local semantic embedder for every known hardware tier.
-
-    Tier 1 runs Qwen3-Embedding-0.6B on CPU; higher tiers follow the catalog
-    placement. The hashed embedder is only an explicit fast-mode/degraded
-    fallback, not the default for balanced indexing.
-    """
-    value = str(tier or "").strip().lower()
-    if value in {"tier1", "low", "low_end", "tier2", "medium", "mid", "tier3", "high", "high_end"}:
-        return "llama"
-    return "hash"
-
-
-def select_model_tier(report: HardwareReport, catalog: dict[str, Any], model_source_dirs: list[Path] | None = None) -> dict[str, Any]:
-    gpu = report.selected_gpu
-    has_discrete = gpu is not None and gpu.vram_total_gb > 0
-    total_vram = gpu.vram_total_gb if gpu else 0.0
-    display_attached = bool(gpu.is_display_active) if gpu else report.display_attached
-    if has_discrete:
-        safe_vram = compute_safe_vram_budget_gb(total_vram_gb=total_vram, display_attached=display_attached)
-        basis = "vram"
-    else:
-        safe_vram = compute_cpu_ram_budget_gb(report.ram_available_gb)
-        basis = "cpu_ram"
-
-    # Tier selection
-    if (not has_discrete) or safe_vram < 7.5:
-        tier = "tier1"
-    elif safe_vram < 20:
-        tier = "tier2"
-    else:
-        tier = "tier3"
-
-    tier_cfg = catalog["models"][tier]
-    # pick LLM based on safe_vram
-    llm_choices = tier_cfg["llm"]
-    chosen_llm = llm_choices[0]
-    for cand in llm_choices:
-        min_v = float(cand.get("min_safe_vram_gb", 0))
-        if safe_vram >= min_v:
-            chosen_llm = cand
-    embedding = tier_cfg["embedding"][0]
-    embedding_backend = str(tier_cfg.get("embedding_backend") or embedding_backend_for_tier(tier)).strip().lower()
-    if embedding_backend not in {"hash", "llama"}:
-        embedding_backend = embedding_backend_for_tier(tier)
-    reranker = tier_cfg["reranker"][0]
-    # placement rules
-    llm_target = "gpu" if has_discrete else "cpu"
-    embed_target = "cpu"
-    rerank_target = "gpu" if has_discrete else "cpu"
-    if tier == "tier2":
-        embed_target = "cpu" if total_vram <= 12 else "gpu"
-    elif tier == "tier3":
-        embed_target = "gpu" if has_discrete else "cpu"
-
-    vlm = catalog["models"]["vlm"][0]
-    vlm_note = "Installed during setup; loaded on demand and never concurrent with main LLM on <24GB GPUs."
-    if tier == "tier3":
-        vlm = catalog["models"]["vlm"][1]
-
-    def enrich(model: dict[str, Any], target: str) -> dict[str, Any]:
-        m = dict(model)
-        m["local_path"] = _resolve_local_model_path(m["filename"], model_source_dirs)
-        m["target"] = target
-        return m
-
-    reranker_selection = enrich(reranker, rerank_target)
-    tokenizer_filename = str(reranker.get("tokenizer_filename") or "")
-    reranker_selection["tokenizer_local_path"] = (
-        _resolve_local_model_path(tokenizer_filename, model_source_dirs) if tokenizer_filename else None
-    )
-
-    return {
-        "tier": tier,
-        "safe_vram_budget_gb": safe_vram,
-        "budget_basis": basis,
-        "display_attached": display_attached,
-        "selected_gpu_name": gpu.name if gpu else None,
-        "llm": enrich(chosen_llm, llm_target),
-        "embedding": enrich(embedding, embed_target),
-        "embedding_backend": embedding_backend,
-        "reranker": reranker_selection,
-        "vlm": enrich(vlm, "gpu" if has_discrete else "cpu"),
-        "vlm_policy": {"on_demand": False, "installed_at_setup": True, "concurrent_with_main_llm": bool(tier == "tier3"), "note": vlm_note},
-        "notes": [],
-    }
-
-
-@lru_cache(maxsize=1)
-def cached_model_selection() -> dict[str, Any]:
-    report = probe_hardware()
-    catalog = load_model_catalog()
-    return select_model_tier(report, catalog)
-
-
 def detect_gpus() -> list[GpuInfo]:
+    apple = _detect_apple_gpu()
+    if apple:
+        return apple
     nvidia = _detect_nvidia_gpus()
     wmi_gpus = _detect_wmi_gpus()
     return _merge_gpu_lists(nvidia, wmi_gpus)

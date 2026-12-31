@@ -36,36 +36,26 @@ class GpuEmbeddingService:
         self._failed = False
         self._last_error: str | None = None
         self._files_cache: tuple[float, Path | None] | None = None
+        self._placement: str | None = None
 
     def _preferred_embedding_filename(self) -> str | None:
         raw_override = os.environ.get("BRIEFCASE_EMBEDDING_BACKEND")
         explicit_llama = raw_override is not None and raw_override.strip().lower() in {"llama", "gpu", "auto", "local"}
         selection: dict[str, Any] = {}
         try:
-            from backend.hardware.probe import cached_model_selection
+            from backend.hardware.planner import cached_hardware_plan
 
-            selection = cached_model_selection() or {}
+            selection = cached_hardware_plan() or {}
         except Exception:
             selection = {}
-        tier = str(selection.get("tier") or "")
         backend = selection.get("embedding_backend")
-        if backend is None and tier:
-            from backend.hardware.probe import embedding_backend_for_tier
-
-            backend = embedding_backend_for_tier(tier)
         if str(backend or "") == "hash" and not explicit_llama:
             return None
         embedding = selection.get("embedding") or {}
         filename = embedding.get("filename") if isinstance(embedding, dict) else None
         if filename:
             return str(filename)
-        if explicit_llama:
-            return "Qwen3-Embedding-0.6B-Q8_0.gguf"
-        return {
-            "tier1": "Qwen3-Embedding-0.6B-Q8_0.gguf",
-            "tier2": "Qwen3-Embedding-0.6B-Q8_0.gguf",
-            "tier3": "Qwen3-Embedding-4B-Q8_0.gguf",
-        }.get(tier)
+        return "Qwen3-Embedding-0.6B-Q8_0.gguf"
 
     def _resolve_model(self) -> Path | None:
         now = time.monotonic()
@@ -117,13 +107,24 @@ class GpuEmbeddingService:
             stamp = "unknown"
         return f"llama:{model.name}:{stamp}"
 
-    def _ensure_started(self) -> bool:
+    def _ensure_started(self, placement: str = "gpu") -> bool:
         model_path = self._resolve_model()
         if model_path is None:
             return False
+        requested = str(placement or "gpu").lower()
         with self._lock:
-            if self._supervisor is not None and self._supervisor.is_running():
+            if self._supervisor is not None and self._supervisor.is_running() and self._placement == requested:
                 return True
+            if self._supervisor is not None and self._supervisor.is_running() and self._placement != requested:
+                try:
+                    self._supervisor.stop()
+                except Exception:
+                    pass
+                self._supervisor = None
+                self._placement = None
+            if self._failed and self._placement is not None:
+                self._failed = False
+                self._last_error = None
             if self._failed:
                 return False
             from backend.inference.llama_server import LlamaServerSupervisor, ServerLaunchConfig, llama_server_supports_flag
@@ -133,19 +134,22 @@ class GpuEmbeddingService:
                 self._failed = True
                 self._last_error = f"llama-server executable not found: {supervisor.exe_path}"
                 return False
-            try:
-                from backend.hardware.probe import probe_hardware
+            use_gpu = requested == "gpu"
+            if use_gpu:
+                try:
+                    from backend.hardware.probe import probe_hardware
 
-                report = probe_hardware()
-                has_gpu = bool(report.selected_gpu is not None and report.selected_gpu.vram_total_gb > 0)
-            except Exception:
-                has_gpu = False
+                    report = probe_hardware()
+                    has_gpu = bool(report.selected_gpu is not None and report.selected_gpu.vram_total_gb > 0)
+                except Exception:
+                    has_gpu = False
+                use_gpu = has_gpu
             cfg = ServerLaunchConfig(
                 model_path=model_path,
                 host="127.0.0.1",
                 port=self.port,
                 n_ctx=int(os.environ.get("BRIEFCASE_EMBED_CTX", "2048")),
-                n_gpu_layers=999 if has_gpu else 0,
+                n_gpu_layers=999 if use_gpu else 0,
                 fit_off=llama_server_supports_flag(supervisor.exe_path, "--fit"),
                 extra_args=["--embedding", "--pooling", "last"],
             )
@@ -153,10 +157,12 @@ class GpuEmbeddingService:
                 supervisor.start(cfg)
                 self._wait_ready()
                 self._supervisor = supervisor
+                self._placement = requested
                 return True
             except Exception as e:
                 self._last_error = str(e)
                 self._failed = True
+                self._placement = requested
                 try:
                     supervisor.stop()
                 except Exception:
@@ -179,7 +185,7 @@ class GpuEmbeddingService:
             time.sleep(0.5)
         raise RuntimeError("Timed out waiting for local embedding server")
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], *, placement: str | None = None) -> list[list[float]]:
         if not texts:
             return []
         if len(texts) > 1:
@@ -189,8 +195,17 @@ class GpuEmbeddingService:
                 wait_for_chat_idle(float(os.environ.get("BRIEFCASE_CHAT_PRIORITY_WAIT_S", "30")))
             except Exception:
                 pass
+        requested_placement = placement
+        if requested_placement is None:
+            try:
+                from backend.hardware.planner import cached_hardware_plan
+
+                residency = (cached_hardware_plan() or {}).get("residency") or {}
+                requested_placement = str(residency.get("embedding_ingest_placement") or "gpu")
+            except Exception:
+                requested_placement = "gpu"
         with self._lock:
-            if not self._ensure_started():
+            if not self._ensure_started(requested_placement):
                 raise RuntimeError(self._last_error or "Local GPU embedding model is unavailable")
             import httpx
 
@@ -232,6 +247,7 @@ class GpuEmbeddingService:
         with self._lock:
             supervisor = self._supervisor
             self._supervisor = None
+            self._placement = None
             if supervisor is not None:
                 try:
                     supervisor.stop()
@@ -251,13 +267,34 @@ def get_gpu_embedding_service() -> GpuEmbeddingService:
         return _GPU_EMBEDDER
 
 
-def resolve_embedder(embedder: Any = None) -> Any:
+class PlacementEmbedder:
+    def __init__(self, service: GpuEmbeddingService, placement: str) -> None:
+        self.service = service
+        self.placement = placement
+        self.version = service.version
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        return self.service.embed_texts(texts, placement=self.placement)
+
+
+def _embedding_placement(role: str) -> str:
+    try:
+        from backend.hardware.planner import cached_hardware_plan
+
+        residency = (cached_hardware_plan() or {}).get("residency") or {}
+        key = "embedding_query_placement" if role == "query" else "embedding_ingest_placement"
+        return str(residency.get(key) or ("gpu" if role != "query" else "cpu"))
+    except Exception:
+        return "gpu" if role != "query" else "cpu"
+
+
+def resolve_embedder(embedder: Any = None, *, role: str = "ingest") -> Any:
     if embedder is not None:
         return embedder
     if _selected_backend() == "llama":
         service = get_gpu_embedding_service()
         if service.is_available():
-            return service
+            return PlacementEmbedder(service, _embedding_placement(role))
     from backend.ingestion.indexer import LocalEmbedder
 
     return LocalEmbedder()
@@ -292,11 +329,10 @@ def embedding_status() -> dict[str, Any]:
     policy: str | None = None
     expected_model: str | None = None
     try:
-        from backend.hardware.probe import cached_model_selection, embedding_backend_for_tier
+        from backend.hardware.planner import cached_hardware_plan
 
-        selection = cached_model_selection() or {}
-        tier = str(selection.get("tier") or "") or None
-        policy = embedding_backend_for_tier(tier)
+        selection = cached_hardware_plan() or {}
+        policy = str(selection.get("embedding_backend") or "")
         if policy == "llama":
             expected_model = str((selection.get("embedding") or {}).get("filename") or "") or None
     except Exception:
@@ -315,9 +351,10 @@ def embedding_status() -> dict[str, Any]:
         "version": current_embedding_version(),
         "model": str(model) if model else None,
         "model_name": model.name if model else None,
-        "tier": tier,
-        "tier_policy": policy,
+        "policy": policy or None,
         "expected_model": expected_model,
+        "ingest_placement": _embedding_placement("ingest"),
+        "query_placement": _embedding_placement("query"),
     }
 
 

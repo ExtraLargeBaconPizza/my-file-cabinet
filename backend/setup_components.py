@@ -102,31 +102,39 @@ def _unique_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def build_setup_items(selection: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Build the required one-time setup download list for the detected hardware tier."""
+    """Build the required one-time setup download list for the planned hardware."""
     if selection is None:
-        from backend.hardware.probe import cached_model_selection
+        from backend.hardware.planner import cached_hardware_plan
 
-        selection = cached_model_selection()
+        selection = cached_hardware_plan()
     selection = selection or {}
     items: list[dict[str, Any]] = []
 
     llm = selection.get("llm") or {}
     if isinstance(llm, dict) and llm.get("filename"):
-        items.append({
-            "filename": str(llm["filename"]),
-            "repo_id": llm.get("repo_id"),
-            "total_bytes": int(llm.get("size_bytes") or 0),
-            "expected_sha256": llm.get("sha256"),
-            "model_id": str(llm.get("name") or Path(str(llm["filename"])).stem),
-            "role": "llm",
-        })
+        files = [item for item in (llm.get("files") or []) if isinstance(item, dict) and item.get("filename")]
+        if not files:
+            files = [{
+                "filename": str(llm["filename"]),
+                "source_filename": llm.get("source_filename"),
+                "size_bytes": int(llm.get("size_bytes") or 0),
+            }]
+        model_id = str(llm.get("name") or Path(str(llm["filename"])).stem)
+        single = len(files) == 1
+        for file_entry in files:
+            items.append({
+                "filename": str(file_entry.get("filename")),
+                "source_filename": file_entry.get("source_filename"),
+                "repo_id": llm.get("repo_id"),
+                "total_bytes": int(file_entry.get("size_bytes") or 0),
+                "expected_sha256": llm.get("sha256"),
+                "model_id": model_id,
+                "role": "llm",
+                "register_active": single,
+            })
 
     embedding = selection.get("embedding") or {}
-    embedding_backend = str(selection.get("embedding_backend") or "").strip().lower()
-    if not embedding_backend:
-        from backend.hardware.probe import embedding_backend_for_tier
-
-        embedding_backend = embedding_backend_for_tier(str(selection.get("tier") or ""))
+    embedding_backend = str(selection.get("embedding_backend") or "llama").strip().lower()
     if embedding_backend == "llama" and isinstance(embedding, dict) and embedding.get("filename"):
         items.append({
             "filename": str(embedding["filename"]),

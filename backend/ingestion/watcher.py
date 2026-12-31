@@ -477,7 +477,18 @@ class FolderWatcherService:
         except Exception as e:
             self._add_warning(f"Could not finish writing indexed text: {e}")
 
+    def _plan_residency(self) -> dict[str, Any]:
+        try:
+            from backend.hardware.planner import cached_hardware_plan
+
+            return (cached_hardware_plan() or {}).get("residency") or {}
+        except Exception:
+            return {}
+
     def suspend_model_for_ingestion(self) -> None:
+        residency = self._plan_residency()
+        if residency.get("chat_during_indexing"):
+            return
         try:
             from backend.inference.manager import get_inference_manager
 
@@ -487,6 +498,9 @@ class FolderWatcherService:
 
     def _shutdown_aux_models(self) -> None:
         if self.controller.state != "idle":
+            return
+        residency = self._plan_residency()
+        if residency.get("aux_resident_on_gpu"):
             return
         try:
             from backend.ingestion.vlm import shutdown_vlm_captioner

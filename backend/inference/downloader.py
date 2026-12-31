@@ -338,6 +338,7 @@ class ModelDownloader:
                 "model_id": raw.get("model_id") or filename.removesuffix(".gguf").lower(),
                 "role": raw.get("role") or "model",
                 "optional": bool(raw.get("optional")),
+                "register_active": raw.get("register_active", True),
                 "downloaded_bytes": 0,
                 "percent": 0.0,
                 "status": "pending",
@@ -403,7 +404,7 @@ class ModelDownloader:
         )
 
     def _notify_llm_ready(self, item: dict[str, Any], path: Path, size: int, sha256: str) -> None:
-        if item.get("role") != "llm" or self.on_ready is None:
+        if item.get("role") != "llm" or item.get("register_active") is False or self.on_ready is None:
             return
         try:
             self.on_ready(path=path, size_bytes=size, sha256=sha256, model_id=item.get("model_id"))

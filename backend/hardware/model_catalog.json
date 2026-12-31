@@ -1,32 +1,3760 @@
 {
+  "schema_version": 2,
+  "source": {
+    "name": "StudioTV LLM VRAM Calculator",
+    "url": "https://studiotvai.com/llm-vram-calculator",
+    "models_url": "https://studiotvai.com/api/models.json",
+    "gpus_url": "https://studiotvai.com/api/gpus.json",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "StudioTV, https://studiotvai.com",
+    "rules_version": "2026.12.19",
+    "models_updated": "2026-12-31T01:07:06.984Z",
+    "generated_with": "backend.hardware.catalog_sync",
+    "download_cap_gib": 60.0
+  },
+  "gpus": [
+    {
+      "id": "rtx-5090",
+      "name": "GeForce RTX 5090 · 32 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 32.0,
+      "bandwidth_tbs": 1.792,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5090"
+    },
+    {
+      "id": "rtx-4090",
+      "name": "GeForce RTX 4090 · 24 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 24.0,
+      "bandwidth_tbs": 1.008,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4090"
+    },
+    {
+      "id": "rtx-4090-48",
+      "name": "GeForce RTX 4090 48 GB (modified) · 48 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 48.0,
+      "bandwidth_tbs": 1.008,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4090 48 GB (modified)"
+    },
+    {
+      "id": "rtx-4090-d",
+      "name": "GeForce RTX 4090 D · 24 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 24.0,
+      "bandwidth_tbs": 1.008,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4090 D"
+    },
+    {
+      "id": "rtx-3090-ti",
+      "name": "GeForce RTX 3090 Ti · 24 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 24.0,
+      "bandwidth_tbs": 1.008,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3090 Ti"
+    },
+    {
+      "id": "rtx-3090",
+      "name": "GeForce RTX 3090 · 24 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 24.0,
+      "bandwidth_tbs": 0.936,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3090"
+    },
+    {
+      "id": "rtx-5080",
+      "name": "GeForce RTX 5080 · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.96,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5080"
+    },
+    {
+      "id": "rtx-5070-ti",
+      "name": "GeForce RTX 5070 Ti · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.896,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5070 Ti"
+    },
+    {
+      "id": "rtx-5070",
+      "name": "GeForce RTX 5070 · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.672,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5070"
+    },
+    {
+      "id": "rtx-5060-ti",
+      "name": "GeForce RTX 5060 Ti · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5060 Ti"
+    },
+    {
+      "id": "rtx-5060-ti-8",
+      "name": "GeForce RTX 5060 Ti · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5060 Ti"
+    },
+    {
+      "id": "rtx-5060",
+      "name": "GeForce RTX 5060 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5060"
+    },
+    {
+      "id": "rtx-5050",
+      "name": "GeForce RTX 5050 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.32,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5050"
+    },
+    {
+      "id": "rtx-4080-super",
+      "name": "GeForce RTX 4080 SUPER · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.736,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4080 SUPER"
+    },
+    {
+      "id": "rtx-4080",
+      "name": "GeForce RTX 4080 · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.717,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4080"
+    },
+    {
+      "id": "rtx-4070-ti-super",
+      "name": "GeForce RTX 4070 Ti SUPER · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.672,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4070 Ti SUPER"
+    },
+    {
+      "id": "rtx-4070-super",
+      "name": "GeForce RTX 4070 SUPER · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.504,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4070 SUPER"
+    },
+    {
+      "id": "rtx-4070",
+      "name": "GeForce RTX 4070 · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.504,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4070"
+    },
+    {
+      "id": "rtx-4060-ti",
+      "name": "GeForce RTX 4060 Ti · 16 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.288,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4060 Ti"
+    },
+    {
+      "id": "rtx-4060",
+      "name": "GeForce RTX 4060 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.272,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4060"
+    },
+    {
+      "id": "rtx-3080",
+      "name": "GeForce RTX 3080 · 10 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 10.0,
+      "bandwidth_tbs": 0.76,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3080"
+    },
+    {
+      "id": "rtx-3080-12",
+      "name": "GeForce RTX 3080 · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.912,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3080"
+    },
+    {
+      "id": "rtx-3060",
+      "name": "GeForce RTX 3060 · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.36,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3060"
+    },
+    {
+      "id": "rtx-3060-8",
+      "name": "GeForce RTX 3060 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.24,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3060"
+    },
+    {
+      "id": "rtx-4070-ti",
+      "name": "GeForce RTX 4070 Ti · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.504,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4070 Ti"
+    },
+    {
+      "id": "rtx-3080-ti",
+      "name": "GeForce RTX 3080 Ti · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.912,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3080 Ti"
+    },
+    {
+      "id": "rtx-3070-ti",
+      "name": "GeForce RTX 3070 Ti · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.608,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3070 Ti"
+    },
+    {
+      "id": "rtx-3070",
+      "name": "GeForce RTX 3070 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3070"
+    },
+    {
+      "id": "rtx-3060-ti",
+      "name": "GeForce RTX 3060 Ti · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3060 Ti"
+    },
+    {
+      "id": "rtx-2080-ti",
+      "name": "GeForce RTX 2080 Ti · 11 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 11.0,
+      "bandwidth_tbs": 0.616,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2080 Ti"
+    },
+    {
+      "id": "rtx-2080-super",
+      "name": "GeForce RTX 2080 SUPER · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.496,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2080 SUPER"
+    },
+    {
+      "id": "rtx-2080",
+      "name": "GeForce RTX 2080 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2080"
+    },
+    {
+      "id": "rtx-2070-super",
+      "name": "GeForce RTX 2070 SUPER · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2070 SUPER"
+    },
+    {
+      "id": "rtx-2070",
+      "name": "GeForce RTX 2070 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2070"
+    },
+    {
+      "id": "rtx-4060-ti-8",
+      "name": "GeForce RTX 4060 Ti · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.288,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4060 Ti"
+    },
+    {
+      "id": "rtx-3050",
+      "name": "GeForce RTX 3050 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.224,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3050"
+    },
+    {
+      "id": "rtx-3050-6",
+      "name": "GeForce RTX 3050 · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.168,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3050"
+    },
+    {
+      "id": "rtx-2060-super",
+      "name": "GeForce RTX 2060 SUPER · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2060 SUPER"
+    },
+    {
+      "id": "rtx-2060",
+      "name": "GeForce RTX 2060 · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.336,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2060"
+    },
+    {
+      "id": "rtx-2060-12",
+      "name": "GeForce RTX 2060 · 12 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.336,
+      "unified_memory": false,
+      "alias": "GeForce RTX 2060"
+    },
+    {
+      "id": "gtx-1660-super",
+      "name": "GeForce GTX 1660 SUPER · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.336,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1660 SUPER"
+    },
+    {
+      "id": "gtx-1660-ti",
+      "name": "GeForce GTX 1660 Ti · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.288,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1660 Ti"
+    },
+    {
+      "id": "gtx-1660",
+      "name": "GeForce GTX 1660 · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.192,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1660"
+    },
+    {
+      "id": "gtx-1650",
+      "name": "GeForce GTX 1650 · 4 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 4.0,
+      "bandwidth_tbs": 0.128,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1650"
+    },
+    {
+      "id": "gtx-1080-ti",
+      "name": "GeForce GTX 1080 Ti · 11 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 11.0,
+      "bandwidth_tbs": 0.484,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1080 Ti"
+    },
+    {
+      "id": "gtx-1080",
+      "name": "GeForce GTX 1080 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.32,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1080"
+    },
+    {
+      "id": "gtx-1070",
+      "name": "GeForce GTX 1070 · 8 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.256,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1070"
+    },
+    {
+      "id": "gtx-1060",
+      "name": "GeForce GTX 1060 · 6 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.192,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1060"
+    },
+    {
+      "id": "gtx-1050-ti",
+      "name": "GeForce GTX 1050 Ti · 4 GB",
+      "family": "geforce",
+      "group": "Workstation & consumer",
+      "memory_gb": 4.0,
+      "bandwidth_tbs": 0.112,
+      "unified_memory": false,
+      "alias": "GeForce GTX 1050 Ti"
+    },
+    {
+      "id": "rtx-5090-laptop",
+      "name": "GeForce RTX 5090 Laptop · 24 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 24.0,
+      "bandwidth_tbs": 0.896,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5090 Laptop"
+    },
+    {
+      "id": "rtx-5080-laptop",
+      "name": "GeForce RTX 5080 Laptop · 16 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.896,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5080 Laptop"
+    },
+    {
+      "id": "rtx-5070-ti-laptop",
+      "name": "GeForce RTX 5070 Ti Laptop · 12 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.672,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5070 Ti Laptop"
+    },
+    {
+      "id": "rtx-5070-laptop",
+      "name": "GeForce RTX 5070 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.384,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5070 Laptop"
+    },
+    {
+      "id": "rtx-5070-laptop-12",
+      "name": "GeForce RTX 5070 Laptop · 12 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.384,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5070 Laptop"
+    },
+    {
+      "id": "rtx-5060-laptop",
+      "name": "GeForce RTX 5060 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.384,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5060 Laptop"
+    },
+    {
+      "id": "rtx-5050-laptop",
+      "name": "GeForce RTX 5050 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.384,
+      "unified_memory": false,
+      "alias": "GeForce RTX 5050 Laptop"
+    },
+    {
+      "id": "rtx-4090-laptop",
+      "name": "GeForce RTX 4090 Laptop · 16 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.576,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4090 Laptop"
+    },
+    {
+      "id": "rtx-4080-laptop",
+      "name": "GeForce RTX 4080 Laptop · 12 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 12.0,
+      "bandwidth_tbs": 0.432,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4080 Laptop"
+    },
+    {
+      "id": "rtx-4070-laptop",
+      "name": "GeForce RTX 4070 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.256,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4070 Laptop"
+    },
+    {
+      "id": "rtx-4060-laptop",
+      "name": "GeForce RTX 4060 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.256,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4060 Laptop"
+    },
+    {
+      "id": "rtx-4050-laptop",
+      "name": "GeForce RTX 4050 Laptop · 6 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.192,
+      "unified_memory": false,
+      "alias": "GeForce RTX 4050 Laptop"
+    },
+    {
+      "id": "rtx-3080-ti-laptop",
+      "name": "GeForce RTX 3080 Ti Laptop · 16 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.512,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3080 Ti Laptop"
+    },
+    {
+      "id": "rtx-3080-laptop",
+      "name": "GeForce RTX 3080 Laptop · 16 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 16.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3080 Laptop"
+    },
+    {
+      "id": "rtx-3070-ti-laptop",
+      "name": "GeForce RTX 3070 Ti Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3070 Ti Laptop"
+    },
+    {
+      "id": "rtx-3070-laptop",
+      "name": "GeForce RTX 3070 Laptop · 8 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 8.0,
+      "bandwidth_tbs": 0.448,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3070 Laptop"
+    },
+    {
+      "id": "rtx-3060-laptop",
+      "name": "GeForce RTX 3060 Laptop · 6 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.336,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3060 Laptop"
+    },
+    {
+      "id": "rtx-3050-ti-laptop",
+      "name": "GeForce RTX 3050 Ti Laptop · 4 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 4.0,
+      "bandwidth_tbs": 0.192,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3050 Ti Laptop"
+    },
+    {
+      "id": "rtx-3050-laptop-6",
+      "name": "GeForce RTX 3050 Laptop · 6 GB",
+      "family": "geforce_laptop",
+      "group": "Laptop GPUs",
+      "memory_gb": 6.0,
+      "bandwidth_tbs": 0.168,
+      "unified_memory": false,
+      "alias": "GeForce RTX 3050 Laptop"
+    },
+    {
+      "id": "mac-m5-ultra-512",
+      "name": "Mac Studio M5 Ultra 512 GB · ~464 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 464.0,
+      "bandwidth_tbs": 1.2,
+      "unified_memory": true,
+      "alias": "Mac Studio M5 Ultra 512 GB"
+    },
+    {
+      "id": "mac-m5-ultra-256",
+      "name": "Mac Studio M5 Ultra 256 GB · ~223 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 222.7,
+      "bandwidth_tbs": 1.2,
+      "unified_memory": true,
+      "alias": "Mac Studio M5 Ultra 256 GB"
+    },
+    {
+      "id": "mac-m5-ultra-96",
+      "name": "Mac Studio M5 Ultra 96 GB · ~78 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 77.8,
+      "bandwidth_tbs": 1.2,
+      "unified_memory": true,
+      "alias": "Mac Studio M5 Ultra 96 GB"
+    },
+    {
+      "id": "mac-m5-max-128",
+      "name": "Mac M5 Max 128 GB · ~108 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 107.5,
+      "bandwidth_tbs": 0.614,
+      "unified_memory": true,
+      "alias": "Mac M5 Max 128 GB"
+    },
+    {
+      "id": "mac-m5-max-64",
+      "name": "Mac M5 Max 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.614,
+      "unified_memory": true,
+      "alias": "Mac M5 Max 64 GB"
+    },
+    {
+      "id": "mac-m5-max-48",
+      "name": "Mac M5 Max 48 GB · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.614,
+      "unified_memory": true,
+      "alias": "Mac M5 Max 48 GB"
+    },
+    {
+      "id": "mac-m5-max-36",
+      "name": "Mac M5 Max 36 GB · ~28 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 28.1,
+      "bandwidth_tbs": 0.46,
+      "unified_memory": true,
+      "alias": "Mac M5 Max 36 GB"
+    },
+    {
+      "id": "mac-m5-pro-64",
+      "name": "Mac M5 Pro 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.307,
+      "unified_memory": true,
+      "alias": "Mac M5 Pro 64 GB"
+    },
+    {
+      "id": "mac-m5-pro-48",
+      "name": "Mac M5 Pro 48 GB · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.307,
+      "unified_memory": true,
+      "alias": "Mac M5 Pro 48 GB"
+    },
+    {
+      "id": "mac-m5-pro-48-16c",
+      "name": "Mac M5 Pro 48 GB, 16-core GPU · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.307,
+      "unified_memory": true,
+      "alias": "Mac M5 Pro 48 GB, 16-core GPU"
+    },
+    {
+      "id": "mac-m5-pro-24",
+      "name": "Mac M5 Pro 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.307,
+      "unified_memory": true,
+      "alias": "Mac M5 Pro 24 GB"
+    },
+    {
+      "id": "mac-m5-pro-24-20c",
+      "name": "Mac M5 Pro 24 GB, 20-core GPU · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.307,
+      "unified_memory": true,
+      "alias": "Mac M5 Pro 24 GB, 20-core GPU"
+    },
+    {
+      "id": "mac-m6-32",
+      "name": "Mac M6 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.17,
+      "unified_memory": true,
+      "alias": "Mac M6 32 GB"
+    },
+    {
+      "id": "mac-m6-24",
+      "name": "Mac M6 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.17,
+      "unified_memory": true,
+      "alias": "Mac M6 24 GB"
+    },
+    {
+      "id": "mac-m6-16",
+      "name": "Mac M6 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.153,
+      "unified_memory": true,
+      "alias": "Mac M6 16 GB"
+    },
+    {
+      "id": "mac-m5-32",
+      "name": "Mac M5 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.153,
+      "unified_memory": true,
+      "alias": "Mac M5 32 GB"
+    },
+    {
+      "id": "mac-m5-24",
+      "name": "Mac M5 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.153,
+      "unified_memory": true,
+      "alias": "Mac M5 24 GB"
+    },
+    {
+      "id": "mac-m5-16",
+      "name": "Mac M5 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.153,
+      "unified_memory": true,
+      "alias": "Mac M5 16 GB"
+    },
+    {
+      "id": "mac-m4-max-128",
+      "name": "Mac M4 Max 128 GB · ~108 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 107.5,
+      "bandwidth_tbs": 0.546,
+      "unified_memory": true,
+      "alias": "Mac M4 Max 128 GB"
+    },
+    {
+      "id": "mac-m4-max-64",
+      "name": "Mac M4 Max 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.546,
+      "unified_memory": true,
+      "alias": "Mac M4 Max 64 GB"
+    },
+    {
+      "id": "mac-m4-max-48",
+      "name": "Mac M4 Max 48 GB · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.546,
+      "unified_memory": true,
+      "alias": "Mac M4 Max 48 GB"
+    },
+    {
+      "id": "mac-m4-max-36",
+      "name": "Mac M4 Max 36 GB · ~28 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 28.1,
+      "bandwidth_tbs": 0.41,
+      "unified_memory": true,
+      "alias": "Mac M4 Max 36 GB"
+    },
+    {
+      "id": "mac-m4-pro-64",
+      "name": "Mac M4 Pro 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 64 GB"
+    },
+    {
+      "id": "mac-m4-pro-64-16c",
+      "name": "Mac M4 Pro 64 GB, 16-core GPU · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 64 GB, 16-core GPU"
+    },
+    {
+      "id": "mac-m4-pro-48",
+      "name": "Mac M4 Pro 48 GB · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 48 GB"
+    },
+    {
+      "id": "mac-m4-pro-48-16c",
+      "name": "Mac M4 Pro 48 GB, 16-core GPU · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 48 GB, 16-core GPU"
+    },
+    {
+      "id": "mac-m4-pro-24",
+      "name": "Mac M4 Pro 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 24 GB"
+    },
+    {
+      "id": "mac-m4-pro-24-20c",
+      "name": "Mac M4 Pro 24 GB, 20-core GPU · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.273,
+      "unified_memory": true,
+      "alias": "Mac M4 Pro 24 GB, 20-core GPU"
+    },
+    {
+      "id": "mac-m4-32",
+      "name": "Mac M4 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.12,
+      "unified_memory": true,
+      "alias": "Mac M4 32 GB"
+    },
+    {
+      "id": "mac-m4-24",
+      "name": "Mac M4 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.12,
+      "unified_memory": true,
+      "alias": "Mac M4 24 GB"
+    },
+    {
+      "id": "mac-m4-16",
+      "name": "Mac M4 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.12,
+      "unified_memory": true,
+      "alias": "Mac M4 16 GB"
+    },
+    {
+      "id": "mac-m3-ultra-512",
+      "name": "Mac Studio M3 Ultra 512 GB · ~464 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 464.0,
+      "bandwidth_tbs": 0.819,
+      "unified_memory": true,
+      "alias": "Mac Studio M3 Ultra 512 GB"
+    },
+    {
+      "id": "mac-m3-ultra-256",
+      "name": "Mac Studio M3 Ultra 256 GB · ~223 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 222.7,
+      "bandwidth_tbs": 0.819,
+      "unified_memory": true,
+      "alias": "Mac Studio M3 Ultra 256 GB"
+    },
+    {
+      "id": "mac-m3-ultra-256-60c",
+      "name": "Mac Studio M3 Ultra 256 GB, 60-core GPU · ~223 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 222.7,
+      "bandwidth_tbs": 0.819,
+      "unified_memory": true,
+      "alias": "Mac Studio M3 Ultra 256 GB, 60-core GPU"
+    },
+    {
+      "id": "mac-m3-ultra-96",
+      "name": "Mac Studio M3 Ultra 96 GB · ~78 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 77.8,
+      "bandwidth_tbs": 0.819,
+      "unified_memory": true,
+      "alias": "Mac Studio M3 Ultra 96 GB"
+    },
+    {
+      "id": "mac-m3-max-128",
+      "name": "Mac M3 Max 128 GB · ~108 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 107.5,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M3 Max 128 GB"
+    },
+    {
+      "id": "mac-m3-max-96",
+      "name": "Mac M3 Max 96 GB · ~78 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 77.8,
+      "bandwidth_tbs": 0.3,
+      "unified_memory": true,
+      "alias": "Mac M3 Max 96 GB"
+    },
+    {
+      "id": "mac-m3-max-64",
+      "name": "Mac M3 Max 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M3 Max 64 GB"
+    },
+    {
+      "id": "mac-m3-max-48",
+      "name": "Mac M3 Max 48 GB · ~37 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 37.4,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M3 Max 48 GB"
+    },
+    {
+      "id": "mac-m3-max-36",
+      "name": "Mac M3 Max 36 GB · ~28 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 28.1,
+      "bandwidth_tbs": 0.3,
+      "unified_memory": true,
+      "alias": "Mac M3 Max 36 GB"
+    },
+    {
+      "id": "mac-m3-pro-36",
+      "name": "Mac M3 Pro 36 GB · ~28 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 28.1,
+      "bandwidth_tbs": 0.15,
+      "unified_memory": true,
+      "alias": "Mac M3 Pro 36 GB"
+    },
+    {
+      "id": "mac-m3-pro-18",
+      "name": "Mac M3 Pro 18 GB · ~13 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 13.3,
+      "bandwidth_tbs": 0.15,
+      "unified_memory": true,
+      "alias": "Mac M3 Pro 18 GB"
+    },
+    {
+      "id": "mac-m3-24",
+      "name": "Mac M3 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M3 24 GB"
+    },
+    {
+      "id": "mac-m3-16",
+      "name": "Mac M3 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M3 16 GB"
+    },
+    {
+      "id": "mac-m3-8",
+      "name": "Mac M3 8 GB · ~5 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 5.3,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M3 8 GB"
+    },
+    {
+      "id": "mac-m2-ultra-192",
+      "name": "Mac Studio M2 Ultra 192 GB · ~161 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 161.3,
+      "bandwidth_tbs": 0.8,
+      "unified_memory": true,
+      "alias": "Mac Studio M2 Ultra 192 GB"
+    },
+    {
+      "id": "mac-m2-ultra-128",
+      "name": "Mac Studio M2 Ultra 128 GB · ~108 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 107.5,
+      "bandwidth_tbs": 0.8,
+      "unified_memory": true,
+      "alias": "Mac Studio M2 Ultra 128 GB"
+    },
+    {
+      "id": "mac-m2-ultra-64",
+      "name": "Mac Studio M2 Ultra 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.8,
+      "unified_memory": true,
+      "alias": "Mac Studio M2 Ultra 64 GB"
+    },
+    {
+      "id": "mac-m2-max-96",
+      "name": "Mac M2 Max 96 GB · ~78 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 77.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M2 Max 96 GB"
+    },
+    {
+      "id": "mac-m2-max-64",
+      "name": "Mac M2 Max 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M2 Max 64 GB"
+    },
+    {
+      "id": "mac-m2-max-64-30c",
+      "name": "Mac M2 Max 64 GB, 30-core GPU · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M2 Max 64 GB, 30-core GPU"
+    },
+    {
+      "id": "mac-m2-max-32",
+      "name": "Mac M2 Max 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M2 Max 32 GB"
+    },
+    {
+      "id": "mac-m2-max-32-38c",
+      "name": "Mac M2 Max 32 GB, 38-core GPU · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M2 Max 32 GB, 38-core GPU"
+    },
+    {
+      "id": "mac-m2-pro-32",
+      "name": "Mac M2 Pro 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.2,
+      "unified_memory": true,
+      "alias": "Mac M2 Pro 32 GB"
+    },
+    {
+      "id": "mac-m2-pro-16",
+      "name": "Mac M2 Pro 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.2,
+      "unified_memory": true,
+      "alias": "Mac M2 Pro 16 GB"
+    },
+    {
+      "id": "mac-m2-24",
+      "name": "Mac M2 24 GB · ~18 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 17.8,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M2 24 GB"
+    },
+    {
+      "id": "mac-m2-16",
+      "name": "Mac M2 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M2 16 GB"
+    },
+    {
+      "id": "mac-m2-8",
+      "name": "Mac M2 8 GB · ~5 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 5.3,
+      "bandwidth_tbs": 0.1,
+      "unified_memory": true,
+      "alias": "Mac M2 8 GB"
+    },
+    {
+      "id": "mac-m1-ultra-128",
+      "name": "Mac Studio M1 Ultra 128 GB · ~108 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 107.5,
+      "bandwidth_tbs": 0.8,
+      "unified_memory": true,
+      "alias": "Mac Studio M1 Ultra 128 GB"
+    },
+    {
+      "id": "mac-m1-ultra-64",
+      "name": "Mac Studio M1 Ultra 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.8,
+      "unified_memory": true,
+      "alias": "Mac Studio M1 Ultra 64 GB"
+    },
+    {
+      "id": "mac-m1-max-64",
+      "name": "Mac M1 Max 64 GB · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M1 Max 64 GB"
+    },
+    {
+      "id": "mac-m1-max-64-24c",
+      "name": "Mac M1 Max 64 GB, 24-core GPU · ~52 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 51.8,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M1 Max 64 GB, 24-core GPU"
+    },
+    {
+      "id": "mac-m1-max-32",
+      "name": "Mac M1 Max 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M1 Max 32 GB"
+    },
+    {
+      "id": "mac-m1-max-32-24c",
+      "name": "Mac M1 Max 32 GB, 24-core GPU · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.4,
+      "unified_memory": true,
+      "alias": "Mac M1 Max 32 GB, 24-core GPU"
+    },
+    {
+      "id": "mac-m1-pro-32",
+      "name": "Mac M1 Pro 32 GB · ~25 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 25.0,
+      "bandwidth_tbs": 0.2,
+      "unified_memory": true,
+      "alias": "Mac M1 Pro 32 GB"
+    },
+    {
+      "id": "mac-m1-pro-16",
+      "name": "Mac M1 Pro 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.2,
+      "unified_memory": true,
+      "alias": "Mac M1 Pro 16 GB"
+    },
+    {
+      "id": "mac-m1-16",
+      "name": "Mac M1 16 GB · ~12 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 11.8,
+      "bandwidth_tbs": 0.068,
+      "unified_memory": true,
+      "alias": "Mac M1 16 GB"
+    },
+    {
+      "id": "mac-m1-8",
+      "name": "Mac M1 8 GB · ~5 GB GPU",
+      "family": "mac",
+      "group": "Unified memory",
+      "memory_gb": 5.3,
+      "bandwidth_tbs": 0.068,
+      "unified_memory": true,
+      "alias": "Mac M1 8 GB"
+    }
+  ],
   "models": {
-    "tier1": {
-      "embedding_backend": "llama",
-      "llm": [{"name":"Qwen3-4B-Q4_K_M","filename":"Qwen3-4B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-4B-GGUF","size_bytes":2500000000,"quant":"Q4_K_M","ctx_default":8192}],
-      "embedding": [{"name":"Qwen3-Embedding-0.6B","filename":"Qwen3-Embedding-0.6B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-0.6B-GGUF","size_bytes":650000000,"quant":"Q8_0","cpu_only":true}],
-      "reranker": [{"name":"ms-marco-MiniLM-L6-v2","filename":"ms-marco-MiniLM-L6-v2.onnx","source_filename":"onnx/model.onnx","repo_id":"cross-encoder/ms-marco-MiniLM-L6-v2","size_bytes":91011230,"tokenizer_filename":"ms-marco-MiniLM-L6-v2-tokenizer.json","tokenizer_source_filename":"tokenizer.json","tokenizer_size_bytes":711396,"max_length":512,"refusal_threshold":0.02,"engine":"onnx","languages":["en"],"quant":"fp32","cpu_only":true}]
-    },
-    "tier2": {
-      "embedding_backend": "llama",
-      "llm": [
-        {"name":"Qwen3-8B-Q4_K_M","filename":"Qwen3-8B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-8B-GGUF","size_bytes":5200000000,"quant":"Q4_K_M","ctx_default":16384,"min_safe_vram_gb":8},
-        {"name":"Qwen3-14B-Q4_K_M","filename":"Qwen3-14B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-14B-GGUF","size_bytes":9001752960,"quant":"Q4_K_M","ctx_default":16384,"min_safe_vram_gb":12}
-      ],
-      "embedding": [{"name":"Qwen3-Embedding-0.6B","filename":"Qwen3-Embedding-0.6B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-0.6B-GGUF","size_bytes":650000000,"quant":"Q8_0","cpu_only":false}],
-      "reranker": [{"name":"Qwen3-Reranker-0.6B","filename":"qwen3-reranker-0.6b-q8_0.gguf","repo_id":"ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF","size_bytes":639153184,"max_length":4096,"refusal_threshold":0.1,"engine":"llama_rerank","score_transform":"identity","languages":[],"quant":"Q8_0","cpu_only":false}]
-    },
-    "tier3": {
-      "embedding_backend": "llama",
-      "llm": [
-        {"name":"Qwen3-30B-A3B-Q4_K_M","filename":"Qwen3-30B-A3B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-30B-A3B-GGUF","size_bytes":18000000000,"quant":"Q4_K_M","ctx_default":32768},
-        {"name":"Qwen3-32B-Q4_K_M","filename":"Qwen3-32B-Q4_K_M.gguf","repo_id":"Qwen/Qwen3-32B-GGUF","size_bytes":20000000000,"quant":"Q4_K_M","ctx_default":32768}
-      ],
-      "embedding": [{"name":"Qwen3-Embedding-4B","filename":"Qwen3-Embedding-4B-Q8_0.gguf","repo_id":"Qwen/Qwen3-Embedding-4B-GGUF","size_bytes":4200000000,"quant":"Q8_0","cpu_only":false}],
-      "reranker": [{"name":"Qwen3-Reranker-0.6B","filename":"qwen3-reranker-0.6b-q8_0.gguf","repo_id":"ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF","size_bytes":639153184,"max_length":4096,"refusal_threshold":0.1,"engine":"llama_rerank","score_transform":"identity","languages":[],"quant":"Q8_0","cpu_only":false}]
-    },
+    "chat": [
+      {
+        "id": "qwen4-35b-a3b",
+        "name": "Qwen4 35B-A3B",
+        "repo": "Qwen/Qwen4-35B-A3B",
+        "family": "qwen",
+        "parameters_b": 56.82,
+        "active_parameters_b": 3.0,
+        "max_context": 1048576,
+        "architecture": "40 layers · 10 full attention (2 KV × 256) · indexer keys per 4-token block · 30 linear attention",
+        "layers": 40,
+        "weights_gib": {
+          "bf16": 104.24,
+          "fp8": 55.18,
+          "q4_k_m": 34.75
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.161,
+            "fp8": 0.083
+          },
+          {
+            "context": 32768,
+            "bf16": 0.645,
+            "fp8": 0.332
+          },
+          {
+            "context": 131072,
+            "bf16": 2.578,
+            "fp8": 1.328
+          },
+          {
+            "context": 1048576,
+            "bf16": 20.625,
+            "fp8": 10.625
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.06,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen4-35b-a3b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen4-35b-a3b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": true,
+          "moe_layers": 40,
+          "expert_fraction": 0.78,
+          "runtime_weight_fraction": 0.6227,
+          "disk_table": true,
+          "mtp": true
+        },
+        "quantizations": [
+          {
+            "quant": "UD-Q8_K_XL",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+            "source_filename": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+            "size_bytes": 63411568928,
+            "size_gib": 59.06,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+                "source_filename": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+                "size_bytes": 41651081312
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf",
+                "source_filename": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf",
+                "size_bytes": 21760487616
+              }
+            ],
+            "site_size_gib": 59.06,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+            "size_bytes": 59997164000,
+            "size_gib": 55.88,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+                "size_bytes": 39776206560
+              },
+              {
+                "filename": "Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+                "size_bytes": 20220957440
+              }
+            ],
+            "site_size_gib": 55.88,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K_L",
+            "bits": 6,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q6_K_L-00001-of-00002.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q6_K_L/Qwen4-35B-A3B-Q6_K_L-00001-of-00002.gguf",
+            "size_bytes": 54899495392,
+            "size_gib": 51.13,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q6_K_L-00001-of-00002.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q6_K_L/Qwen4-35B-A3B-Q6_K_L-00001-of-00002.gguf",
+                "size_bytes": 39895740800
+              },
+              {
+                "filename": "Qwen4-35B-A3B-Q6_K_L-00002-of-00002.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q6_K_L/Qwen4-35B-A3B-Q6_K_L-00002-of-00002.gguf",
+                "size_bytes": 15003754592
+              }
+            ],
+            "site_size_gib": 51.13,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q6_K.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q6_K.gguf",
+            "size_bytes": 53339214112,
+            "size_gib": 49.68,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q6_K.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q6_K.gguf",
+                "size_bytes": 53339214112
+              }
+            ],
+            "site_size_gib": 49.68,
+            "quality_rank": 6
+          },
+          {
+            "quant": "UD-Q6_K_XL",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+            "source_filename": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+            "size_bytes": 52211487008,
+            "size_gib": 48.63,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+                "source_filename": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+                "size_bytes": 30450999392
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf",
+                "source_filename": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf",
+                "size_bytes": 21760487616
+              }
+            ],
+            "site_size_gib": 48.63,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q6_K_S",
+            "bits": 6,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q6_K_S.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q6_K_S.gguf",
+            "size_bytes": 51973968160,
+            "size_gib": 48.4,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q6_K_S.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q6_K_S.gguf",
+                "size_bytes": 51973968160
+              }
+            ],
+            "site_size_gib": 48.4,
+            "quality_rank": 6
+          },
+          {
+            "quant": "UD-Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+            "source_filename": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+            "size_bytes": 50947469600,
+            "size_gib": 47.45,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+                "source_filename": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+                "size_bytes": 29186981984
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf",
+                "source_filename": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf",
+                "size_bytes": 21760487616
+              }
+            ],
+            "site_size_gib": 47.45,
+            "quality_rank": 6
+          },
+          {
+            "quant": "UD-Q5_K_XL",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+            "source_filename": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+            "size_bytes": 43198980896,
+            "size_gib": 40.23,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+                "source_filename": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+                "size_bytes": 27838636640
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf",
+                "source_filename": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf",
+                "size_bytes": 15360344256
+              }
+            ],
+            "site_size_gib": 40.23,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q5_K_M.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q5_K_M.gguf",
+            "size_bytes": 43149517088,
+            "size_gib": 40.19,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q5_K_M.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q5_K_M.gguf",
+                "size_bytes": 43149517088
+              }
+            ],
+            "site_size_gib": 40.19,
+            "quality_rank": 5
+          },
+          {
+            "quant": "UD-Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+            "source_filename": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+            "size_bytes": 42378167072,
+            "size_gib": 39.47,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+                "source_filename": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+                "size_bytes": 27017822816
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf",
+                "source_filename": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf",
+                "size_bytes": 15360344256
+              }
+            ],
+            "site_size_gib": 39.47,
+            "quality_rank": 5
+          },
+          {
+            "quant": "UD-Q5_K_S",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf",
+            "source_filename": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf",
+            "size_bytes": 41258550048,
+            "size_gib": 38.43,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf",
+                "source_filename": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf",
+                "size_bytes": 25898205792
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q5_K_S-00002-of-00002.gguf",
+                "source_filename": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00002-of-00002.gguf",
+                "size_bytes": 15360344256
+              }
+            ],
+            "site_size_gib": 38.43,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q5_K_S",
+            "bits": 5,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q5_K_S.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q5_K_S.gguf",
+            "size_bytes": 41236914464,
+            "size_gib": 38.4,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q5_K_S.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q5_K_S.gguf",
+                "size_bytes": 41236914464
+              }
+            ],
+            "site_size_gib": 38.4,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_L",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q4_K_L.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q4_K_L.gguf",
+            "size_bytes": 39029944608,
+            "size_gib": 36.35,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q4_K_L.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q4_K_L.gguf",
+                "size_bytes": 39029944608
+              }
+            ],
+            "site_size_gib": 36.35,
+            "quality_rank": 4
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+            "size_bytes": 37308182816,
+            "size_gib": 34.75,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+                "size_bytes": 37308182816
+              }
+            ],
+            "site_size_gib": 34.75,
+            "quality_rank": 4
+          },
+          {
+            "quant": "UD-Q4_K_XL",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "source_filename": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "size_bytes": 36616810784,
+            "size_gib": 34.1,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+                "source_filename": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+                "size_bytes": 25096552544
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                "source_filename": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                "size_bytes": 11520258240
+              }
+            ],
+            "site_size_gib": 34.1,
+            "quality_rank": 4
+          },
+          {
+            "quant": "Q4_K_S",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q4_K_S.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q4_K_S.gguf",
+            "size_bytes": 35794039072,
+            "size_gib": 33.34,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q4_K_S.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q4_K_S.gguf",
+                "size_bytes": 35794039072
+              }
+            ],
+            "site_size_gib": 33.34,
+            "quality_rank": 4
+          },
+          {
+            "quant": "Q4_1",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q4_1.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q4_1.gguf",
+            "size_bytes": 35505545504,
+            "size_gib": 33.07,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q4_1.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q4_1.gguf",
+                "size_bytes": 35505545504
+              }
+            ],
+            "site_size_gib": 33.07,
+            "quality_rank": 4
+          },
+          {
+            "quant": "UD-Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+            "source_filename": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+            "size_bytes": 35184587040,
+            "size_gib": 32.77,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                "source_filename": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                "size_bytes": 23664328800
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+                "source_filename": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+                "size_bytes": 11520258240
+              }
+            ],
+            "site_size_gib": 32.77,
+            "quality_rank": 4
+          },
+          {
+            "quant": "IQ4_NL",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-IQ4_NL.gguf",
+            "source_filename": "Qwen4-35B-A3B-IQ4_NL.gguf",
+            "size_bytes": 34748125472,
+            "size_gib": 32.36,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-IQ4_NL.gguf",
+                "source_filename": "Qwen4-35B-A3B-IQ4_NL.gguf",
+                "size_bytes": 34748125472
+              }
+            ],
+            "site_size_gib": 32.36,
+            "quality_rank": 4
+          },
+          {
+            "quant": "UD-Q4_K_S",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+            "source_filename": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+            "size_bytes": 34175766816,
+            "size_gib": 31.83,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+                "source_filename": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+                "size_bytes": 22655508576
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
+                "source_filename": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
+                "size_bytes": 11520258240
+              }
+            ],
+            "site_size_gib": 31.83,
+            "quality_rank": 4
+          },
+          {
+            "quant": "UD-IQ4_NL",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+            "source_filename": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+            "size_bytes": 33102024992,
+            "size_gib": 30.83,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+                "source_filename": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+                "size_bytes": 21581766752
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-IQ4_NL-00002-of-00002.gguf",
+                "source_filename": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00002-of-00002.gguf",
+                "size_bytes": 11520258240
+              }
+            ],
+            "site_size_gib": 30.83,
+            "quality_rank": 4
+          },
+          {
+            "quant": "IQ4_XS",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-IQ4_XS.gguf",
+            "source_filename": "Qwen4-35B-A3B-IQ4_XS.gguf",
+            "size_bytes": 32227348768,
+            "size_gib": 30.01,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-IQ4_XS.gguf",
+                "source_filename": "Qwen4-35B-A3B-IQ4_XS.gguf",
+                "size_bytes": 32227348768
+              }
+            ],
+            "site_size_gib": 30.01,
+            "quality_rank": 4
+          },
+          {
+            "quant": "Q4_0",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-Q4_0.gguf",
+            "source_filename": "Qwen4-35B-A3B-Q4_0.gguf",
+            "size_bytes": 32171284768,
+            "size_gib": 29.96,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-Q4_0.gguf",
+                "source_filename": "Qwen4-35B-A3B-Q4_0.gguf",
+                "size_bytes": 32171284768
+              }
+            ],
+            "site_size_gib": 29.96,
+            "quality_rank": 4
+          },
+          {
+            "quant": "UD-IQ4_XS",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "filename": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "source_filename": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "size_bytes": 32036540704,
+            "size_gib": 29.84,
+            "files": [
+              {
+                "filename": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                "source_filename": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                "size_bytes": 20516282464
+              },
+              {
+                "filename": "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                "source_filename": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                "size_bytes": 11520258240
+              }
+            ],
+            "site_size_gib": 29.84,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.8-27b",
+        "name": "Qwen3.8 27B",
+        "repo": "Qwen/Qwen3.8-27B",
+        "family": "qwen",
+        "parameters_b": 27.78,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "KV on 16 of 64 layers (GQA, 4 KV heads × 256) · 48 Gated DeltaNet layers",
+        "layers": 64,
+        "weights_gib": {
+          "bf16": 50.95,
+          "fp8": 28.3,
+          "q4_k_m": 16.24
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.5,
+            "fp8": 0.25
+          },
+          {
+            "context": 32768,
+            "bf16": 2,
+            "fp8": 1
+          },
+          {
+            "context": 131072,
+            "bf16": 8,
+            "fp8": 4
+          },
+          {
+            "context": 262144,
+            "bf16": 16,
+            "fp8": 8
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.14,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-8-27b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.8-27b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "bartowski/Qwen3.8-27B-GGUF",
+            "filename": "Qwen3.8-27B-Q8_0.gguf",
+            "source_filename": "Qwen3.8-27B-Q8_0.gguf",
+            "size_bytes": 29116388960,
+            "size_gib": 27.12,
+            "files": [
+              {
+                "filename": "Qwen3.8-27B-Q8_0.gguf",
+                "source_filename": "Qwen3.8-27B-Q8_0.gguf",
+                "size_bytes": 29116388960
+              }
+            ],
+            "site_size_gib": 27.12,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "bartowski/Qwen3.8-27B-GGUF",
+            "filename": "Qwen3.8-27B-Q6_K.gguf",
+            "source_filename": "Qwen3.8-27B-Q6_K.gguf",
+            "size_bytes": 23860565728,
+            "size_gib": 22.22,
+            "files": [
+              {
+                "filename": "Qwen3.8-27B-Q6_K.gguf",
+                "source_filename": "Qwen3.8-27B-Q6_K.gguf",
+                "size_bytes": 23860565728
+              }
+            ],
+            "site_size_gib": 22.22,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "bartowski/Qwen3.8-27B-GGUF",
+            "filename": "Qwen3.8-27B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.8-27B-Q5_K_M.gguf",
+            "size_bytes": 20923877088,
+            "size_gib": 19.49,
+            "files": [
+              {
+                "filename": "Qwen3.8-27B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.8-27B-Q5_K_M.gguf",
+                "size_bytes": 20923877088
+              }
+            ],
+            "site_size_gib": 19.49,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen3.8-27B-GGUF",
+            "filename": "Qwen3.8-27B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.8-27B-Q4_K_M.gguf",
+            "size_bytes": 17442399968,
+            "size_gib": 16.24,
+            "files": [
+              {
+                "filename": "Qwen3.8-27B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.8-27B-Q4_K_M.gguf",
+                "size_bytes": 17442399968
+              }
+            ],
+            "site_size_gib": 16.24,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.6-27b",
+        "name": "Qwen3.6 27B",
+        "repo": "Qwen/Qwen3.6-27B",
+        "family": "qwen",
+        "parameters_b": 27.78,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "64 layers · 16 full attention (4 KV × 256) · 48 linear attention",
+        "layers": 64,
+        "weights_gib": {
+          "bf16": 50.96,
+          "fp8": 28.3,
+          "q4_k_m": 15.66
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.5,
+            "fp8": 0.25
+          },
+          {
+            "context": 32768,
+            "bf16": 2,
+            "fp8": 1
+          },
+          {
+            "context": 131072,
+            "bf16": 8,
+            "fp8": 4
+          },
+          {
+            "context": 262144,
+            "bf16": 16,
+            "fp8": 8
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.14,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-6-27b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.6-27b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.6-27B-GGUF",
+            "filename": "Qwen3.6-27B-Q8_0.gguf",
+            "source_filename": "Qwen3.6-27B-Q8_0.gguf",
+            "size_bytes": 28595763424,
+            "size_gib": 26.63,
+            "files": [
+              {
+                "filename": "Qwen3.6-27B-Q8_0.gguf",
+                "source_filename": "Qwen3.6-27B-Q8_0.gguf",
+                "size_bytes": 28595763424
+              }
+            ],
+            "site_size_gib": 26.63,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.6-27B-GGUF",
+            "filename": "Qwen3.6-27B-Q6_K.gguf",
+            "source_filename": "Qwen3.6-27B-Q6_K.gguf",
+            "size_bytes": 22523238624,
+            "size_gib": 20.98,
+            "files": [
+              {
+                "filename": "Qwen3.6-27B-Q6_K.gguf",
+                "source_filename": "Qwen3.6-27B-Q6_K.gguf",
+                "size_bytes": 22523238624
+              }
+            ],
+            "site_size_gib": 20.98,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.6-27B-GGUF",
+            "filename": "Qwen3.6-27B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.6-27B-Q5_K_M.gguf",
+            "size_bytes": 19509790944,
+            "size_gib": 18.17,
+            "files": [
+              {
+                "filename": "Qwen3.6-27B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.6-27B-Q5_K_M.gguf",
+                "size_bytes": 19509790944
+              }
+            ],
+            "site_size_gib": 18.17,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.6-27B-GGUF",
+            "filename": "Qwen3.6-27B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.6-27B-Q4_K_M.gguf",
+            "size_bytes": 16817244384,
+            "size_gib": 15.66,
+            "files": [
+              {
+                "filename": "Qwen3.6-27B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.6-27B-Q4_K_M.gguf",
+                "size_bytes": 16817244384
+              }
+            ],
+            "site_size_gib": 15.66,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-27b",
+        "name": "Qwen3.5 27B",
+        "repo": "Qwen/Qwen3.5-27B",
+        "family": "qwen",
+        "parameters_b": 27.78,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "64 layers · 16 full attention (4 KV × 256) · 48 linear attention",
+        "layers": 64,
+        "weights_gib": {
+          "bf16": 50.96,
+          "fp8": 28.3,
+          "q4_k_m": 15.59
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.5,
+            "fp8": 0.25
+          },
+          {
+            "context": 32768,
+            "bf16": 2,
+            "fp8": 1
+          },
+          {
+            "context": 131072,
+            "bf16": 8,
+            "fp8": 4
+          },
+          {
+            "context": 262144,
+            "bf16": 16,
+            "fp8": 8
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.14,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-27b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-27b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-27B-GGUF",
+            "filename": "Qwen3.5-27B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-27B-Q8_0.gguf",
+            "size_bytes": 28595763104,
+            "size_gib": 26.63,
+            "files": [
+              {
+                "filename": "Qwen3.5-27B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-27B-Q8_0.gguf",
+                "size_bytes": 28595763104
+              }
+            ],
+            "site_size_gib": 26.63,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-27B-GGUF",
+            "filename": "Qwen3.5-27B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-27B-Q6_K.gguf",
+            "size_bytes": 22453933984,
+            "size_gib": 20.91,
+            "files": [
+              {
+                "filename": "Qwen3.5-27B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-27B-Q6_K.gguf",
+                "size_bytes": 22453933984
+              }
+            ],
+            "site_size_gib": 20.91,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-27B-GGUF",
+            "filename": "Qwen3.5-27B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-27B-Q5_K_M.gguf",
+            "size_bytes": 19608995744,
+            "size_gib": 18.26,
+            "files": [
+              {
+                "filename": "Qwen3.5-27B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-27B-Q5_K_M.gguf",
+                "size_bytes": 19608995744
+              }
+            ],
+            "site_size_gib": 18.26,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-27B-GGUF",
+            "filename": "Qwen3.5-27B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-27B-Q4_K_M.gguf",
+            "size_bytes": 16740812704,
+            "size_gib": 15.59,
+            "files": [
+              {
+                "filename": "Qwen3.5-27B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-27B-Q4_K_M.gguf",
+                "size_bytes": 16740812704
+              }
+            ],
+            "site_size_gib": 15.59,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.6-35b-a3b",
+        "name": "Qwen3.6 35B-A3B",
+        "repo": "Qwen/Qwen3.6-35B-A3B",
+        "family": "qwen",
+        "parameters_b": 35.95,
+        "active_parameters_b": 3.0,
+        "max_context": 262144,
+        "architecture": "MoE 256 experts · KV on 10 of 40 layers (GQA, 2 KV heads × 256) · 30 Gated DeltaNet layers",
+        "layers": 40,
+        "weights_gib": {
+          "bf16": 65.39,
+          "fp8": 34.1,
+          "q4_k_m": 20.61
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.156,
+            "fp8": 0.078
+          },
+          {
+            "context": 32768,
+            "bf16": 0.625,
+            "fp8": 0.313
+          },
+          {
+            "context": 131072,
+            "bf16": 2.5,
+            "fp8": 1.25
+          },
+          {
+            "context": 262144,
+            "bf16": 5,
+            "fp8": 2.5
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.06,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-6-35b-a3b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.6-35b-a3b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": true,
+          "moe_layers": 40,
+          "expert_fraction": 0.75,
+          "runtime_weight_fraction": 1.0,
+          "disk_table": false,
+          "mtp": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.6-35B-A3B-GGUF",
+            "filename": "Qwen3.6-35B-A3B-Q8_0.gguf",
+            "source_filename": "Qwen3.6-35B-A3B-Q8_0.gguf",
+            "size_bytes": 36903140320,
+            "size_gib": 34.37,
+            "files": [
+              {
+                "filename": "Qwen3.6-35B-A3B-Q8_0.gguf",
+                "source_filename": "Qwen3.6-35B-A3B-Q8_0.gguf",
+                "size_bytes": 36903140320
+              }
+            ],
+            "site_size_gib": 34.37,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "bartowski/Qwen_Qwen3.6-35B-A3B-GGUF",
+            "filename": "Qwen_Qwen3.6-35B-A3B-Q6_K.gguf",
+            "source_filename": "Qwen_Qwen3.6-35B-A3B-Q6_K.gguf",
+            "size_bytes": 30947309184,
+            "size_gib": 28.82,
+            "files": [
+              {
+                "filename": "Qwen_Qwen3.6-35B-A3B-Q6_K.gguf",
+                "source_filename": "Qwen_Qwen3.6-35B-A3B-Q6_K.gguf",
+                "size_bytes": 30947309184
+              }
+            ],
+            "site_size_gib": 28.82,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "bartowski/Qwen_Qwen3.6-35B-A3B-GGUF",
+            "filename": "Qwen_Qwen3.6-35B-A3B-Q5_K_M.gguf",
+            "source_filename": "Qwen_Qwen3.6-35B-A3B-Q5_K_M.gguf",
+            "size_bytes": 25913185920,
+            "size_gib": 24.13,
+            "files": [
+              {
+                "filename": "Qwen_Qwen3.6-35B-A3B-Q5_K_M.gguf",
+                "source_filename": "Qwen_Qwen3.6-35B-A3B-Q5_K_M.gguf",
+                "size_bytes": 25913185920
+              }
+            ],
+            "site_size_gib": 24.13,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "bartowski/Qwen_Qwen3.6-35B-A3B-GGUF",
+            "filename": "Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf",
+            "source_filename": "Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf",
+            "size_bytes": 22285080192,
+            "size_gib": 20.75,
+            "files": [
+              {
+                "filename": "Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf",
+                "source_filename": "Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf",
+                "size_bytes": 22285080192
+              }
+            ],
+            "site_size_gib": 20.75,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-35b-a3b",
+        "name": "Qwen3.5 35B-A3B",
+        "repo": "Qwen/Qwen3.5-35B-A3B",
+        "family": "qwen",
+        "parameters_b": 35.95,
+        "active_parameters_b": 3.0,
+        "max_context": 262144,
+        "architecture": "40 layers · 10 full attention (2 KV × 256) · 30 linear attention",
+        "layers": 40,
+        "weights_gib": {
+          "bf16": 65.39,
+          "fp8": 34.1,
+          "q4_k_m": 20.5
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.156,
+            "fp8": 0.078
+          },
+          {
+            "context": 32768,
+            "bf16": 0.625,
+            "fp8": 0.313
+          },
+          {
+            "context": 131072,
+            "bf16": 2.5,
+            "fp8": 1.25
+          },
+          {
+            "context": 262144,
+            "bf16": 5,
+            "fp8": 2.5
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.06,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-35b-a3b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-35b-a3b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": true,
+          "moe_layers": 40,
+          "expert_fraction": 0.75,
+          "runtime_weight_fraction": 1.0,
+          "disk_table": false,
+          "mtp": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-35B-A3B-GGUF",
+            "filename": "Qwen3.5-35B-A3B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-35B-A3B-Q8_0.gguf",
+            "size_bytes": 36903139968,
+            "size_gib": 34.37,
+            "files": [
+              {
+                "filename": "Qwen3.5-35B-A3B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-35B-A3B-Q8_0.gguf",
+                "size_bytes": 36903139968
+              }
+            ],
+            "site_size_gib": 34.37,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-35B-A3B-GGUF",
+            "filename": "Qwen3.5-35B-A3B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-35B-A3B-Q6_K.gguf",
+            "size_bytes": 28852861568,
+            "size_gib": 26.87,
+            "files": [
+              {
+                "filename": "Qwen3.5-35B-A3B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-35B-A3B-Q6_K.gguf",
+                "size_bytes": 28852861568
+              }
+            ],
+            "site_size_gib": 26.87,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-35B-A3B-GGUF",
+            "filename": "Qwen3.5-35B-A3B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-35B-A3B-Q5_K_M.gguf",
+            "size_bytes": 26249607808,
+            "size_gib": 24.45,
+            "files": [
+              {
+                "filename": "Qwen3.5-35B-A3B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-35B-A3B-Q5_K_M.gguf",
+                "size_bytes": 26249607808
+              }
+            ],
+            "site_size_gib": 24.45,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-35B-A3B-GGUF",
+            "filename": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+            "size_bytes": 22016023168,
+            "size_gib": 20.5,
+            "files": [
+              {
+                "filename": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+                "size_bytes": 22016023168
+              }
+            ],
+            "site_size_gib": 20.5,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3-32b",
+        "name": "Qwen3 32B",
+        "repo": "Qwen/Qwen3-32B",
+        "family": "qwen",
+        "parameters_b": 32.76,
+        "active_parameters_b": null,
+        "max_context": 131072,
+        "architecture": "64 layers · GQA, 8 KV heads × 128 · 32K native, 128K with YaRN",
+        "layers": 64,
+        "weights_gib": {
+          "bf16": 61.02,
+          "fp8": 31.97,
+          "q4_k_m": 18.4
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 2,
+            "fp8": 1
+          },
+          {
+            "context": 32768,
+            "bf16": 8,
+            "fp8": 4
+          },
+          {
+            "context": 131072,
+            "bf16": 32,
+            "fp8": 16
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.0,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-32b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3-32b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "Qwen/Qwen3-32B-GGUF",
+            "filename": "Qwen3-32B-Q8_0.gguf",
+            "source_filename": "Qwen3-32B-Q8_0.gguf",
+            "size_bytes": 34817718912,
+            "size_gib": 32.43,
+            "files": [
+              {
+                "filename": "Qwen3-32B-Q8_0.gguf",
+                "source_filename": "Qwen3-32B-Q8_0.gguf",
+                "size_bytes": 34817718912
+              }
+            ],
+            "site_size_gib": 32.43,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "Qwen/Qwen3-32B-GGUF",
+            "filename": "Qwen3-32B-Q6_K.gguf",
+            "source_filename": "Qwen3-32B-Q6_K.gguf",
+            "size_bytes": 26883306112,
+            "size_gib": 25.04,
+            "files": [
+              {
+                "filename": "Qwen3-32B-Q6_K.gguf",
+                "source_filename": "Qwen3-32B-Q6_K.gguf",
+                "size_bytes": 26883306112
+              }
+            ],
+            "site_size_gib": 25.04,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "Qwen/Qwen3-32B-GGUF",
+            "filename": "Qwen3-32B-Q5_K_M.gguf",
+            "source_filename": "Qwen3-32B-Q5_K_M.gguf",
+            "size_bytes": 23214831232,
+            "size_gib": 21.62,
+            "files": [
+              {
+                "filename": "Qwen3-32B-Q5_K_M.gguf",
+                "source_filename": "Qwen3-32B-Q5_K_M.gguf",
+                "size_bytes": 23214831232
+              }
+            ],
+            "site_size_gib": 21.62,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "Qwen/Qwen3-32B-GGUF",
+            "filename": "Qwen3-32B-Q4_K_M.gguf",
+            "source_filename": "Qwen3-32B-Q4_K_M.gguf",
+            "size_bytes": 19762149024,
+            "size_gib": 18.4,
+            "files": [
+              {
+                "filename": "Qwen3-32B-Q4_K_M.gguf",
+                "source_filename": "Qwen3-32B-Q4_K_M.gguf",
+                "size_bytes": 19762149024
+              }
+            ],
+            "site_size_gib": 18.4,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3-30b-a3b",
+        "name": "Qwen3 30B-A3B",
+        "repo": "Qwen/Qwen3-30B-A3B",
+        "family": "qwen",
+        "parameters_b": 30.53,
+        "active_parameters_b": 3.0,
+        "max_context": 131072,
+        "architecture": "48 layers · 48 full attention (4 KV × 128) · 32K native, 128K with YaRN",
+        "layers": 48,
+        "weights_gib": {
+          "bf16": 56.87,
+          "fp8": 30.22,
+          "q4_k_m": 17.28
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.75,
+            "fp8": 0.375
+          },
+          {
+            "context": 32768,
+            "bf16": 3,
+            "fp8": 1.5
+          },
+          {
+            "context": 131072,
+            "bf16": 12,
+            "fp8": 6
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.0,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-30b-a3b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3-30b-a3b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": true,
+          "moe_layers": 48,
+          "expert_fraction": 0.75,
+          "runtime_weight_fraction": 1.0,
+          "disk_table": false,
+          "mtp": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "Qwen/Qwen3-30B-A3B-GGUF",
+            "filename": "Qwen3-30B-A3B-Q8_0.gguf",
+            "source_filename": "Qwen3-30B-A3B-Q8_0.gguf",
+            "size_bytes": 32483931648,
+            "size_gib": 30.25,
+            "files": [
+              {
+                "filename": "Qwen3-30B-A3B-Q8_0.gguf",
+                "source_filename": "Qwen3-30B-A3B-Q8_0.gguf",
+                "size_bytes": 32483931648
+              }
+            ],
+            "site_size_gib": 30.25,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "Qwen/Qwen3-30B-A3B-GGUF",
+            "filename": "Qwen3-30B-A3B-Q6_K.gguf",
+            "source_filename": "Qwen3-30B-A3B-Q6_K.gguf",
+            "size_bytes": 25092531712,
+            "size_gib": 23.37,
+            "files": [
+              {
+                "filename": "Qwen3-30B-A3B-Q6_K.gguf",
+                "source_filename": "Qwen3-30B-A3B-Q6_K.gguf",
+                "size_bytes": 25092531712
+              }
+            ],
+            "site_size_gib": 23.37,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "Qwen/Qwen3-30B-A3B-GGUF",
+            "filename": "Qwen3-30B-A3B-Q5_K_M.gguf",
+            "source_filename": "Qwen3-30B-A3B-Q5_K_M.gguf",
+            "size_bytes": 21725580800,
+            "size_gib": 20.23,
+            "files": [
+              {
+                "filename": "Qwen3-30B-A3B-Q5_K_M.gguf",
+                "source_filename": "Qwen3-30B-A3B-Q5_K_M.gguf",
+                "size_bytes": 21725580800
+              }
+            ],
+            "site_size_gib": 20.23,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "Qwen/Qwen3-30B-A3B-GGUF",
+            "filename": "Qwen3-30B-A3B-Q4_K_M.gguf",
+            "source_filename": "Qwen3-30B-A3B-Q4_K_M.gguf",
+            "size_bytes": 18556685824,
+            "size_gib": 17.28,
+            "files": [
+              {
+                "filename": "Qwen3-30B-A3B-Q4_K_M.gguf",
+                "source_filename": "Qwen3-30B-A3B-Q4_K_M.gguf",
+                "size_bytes": 18556685824
+              }
+            ],
+            "site_size_gib": 17.28,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3-14b",
+        "name": "Qwen3 14B",
+        "repo": "Qwen/Qwen3-14B",
+        "family": "qwen",
+        "parameters_b": 14.77,
+        "active_parameters_b": null,
+        "max_context": 131072,
+        "architecture": "40 layers · 40 full attention (8 KV × 128) · 32K native, 128K with YaRN",
+        "layers": 40,
+        "weights_gib": {
+          "bf16": 27.51,
+          "fp8": 15.21,
+          "q4_k_m": 8.38
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 1.25,
+            "fp8": 0.625
+          },
+          {
+            "context": 32768,
+            "bf16": 5,
+            "fp8": 2.5
+          },
+          {
+            "context": 131072,
+            "bf16": 20,
+            "fp8": 10
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.0,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-14b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3-14b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "Qwen/Qwen3-14B-GGUF",
+            "filename": "Qwen3-14B-Q8_0.gguf",
+            "source_filename": "Qwen3-14B-Q8_0.gguf",
+            "size_bytes": 15698533728,
+            "size_gib": 14.62,
+            "files": [
+              {
+                "filename": "Qwen3-14B-Q8_0.gguf",
+                "source_filename": "Qwen3-14B-Q8_0.gguf",
+                "size_bytes": 15698533728
+              }
+            ],
+            "site_size_gib": 14.62,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "Qwen/Qwen3-14B-GGUF",
+            "filename": "Qwen3-14B-Q6_K.gguf",
+            "source_filename": "Qwen3-14B-Q6_K.gguf",
+            "size_bytes": 12121937248,
+            "size_gib": 11.29,
+            "files": [
+              {
+                "filename": "Qwen3-14B-Q6_K.gguf",
+                "source_filename": "Qwen3-14B-Q6_K.gguf",
+                "size_bytes": 12121937248
+              }
+            ],
+            "site_size_gib": 11.29,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "Qwen/Qwen3-14B-GGUF",
+            "filename": "Qwen3-14B-Q5_K_M.gguf",
+            "source_filename": "Qwen3-14B-Q5_K_M.gguf",
+            "size_bytes": 10514569568,
+            "size_gib": 9.79,
+            "files": [
+              {
+                "filename": "Qwen3-14B-Q5_K_M.gguf",
+                "source_filename": "Qwen3-14B-Q5_K_M.gguf",
+                "size_bytes": 10514569568
+              }
+            ],
+            "site_size_gib": 9.79,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "Qwen/Qwen3-14B-GGUF",
+            "filename": "Qwen3-14B-Q4_K_M.gguf",
+            "source_filename": "Qwen3-14B-Q4_K_M.gguf",
+            "size_bytes": 9001752960,
+            "size_gib": 8.38,
+            "files": [
+              {
+                "filename": "Qwen3-14B-Q4_K_M.gguf",
+                "source_filename": "Qwen3-14B-Q4_K_M.gguf",
+                "size_bytes": 9001752960
+              }
+            ],
+            "site_size_gib": 8.38,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-9b",
+        "name": "Qwen3.5 9B",
+        "repo": "Qwen/Qwen3.5-9B",
+        "family": "qwen",
+        "parameters_b": 9.65,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "KV on 8 of 32 layers (GQA, 4 KV heads × 256) · 24 Gated DeltaNet layers",
+        "layers": 32,
+        "weights_gib": {
+          "bf16": 17.52,
+          "fp8": 12.59,
+          "q4_k_m": 5.29
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.25,
+            "fp8": 0.125
+          },
+          {
+            "context": 32768,
+            "bf16": 1,
+            "fp8": 0.5
+          },
+          {
+            "context": 131072,
+            "bf16": 4,
+            "fp8": 2
+          },
+          {
+            "context": 262144,
+            "bf16": 8,
+            "fp8": 4
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.05,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-9b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-9b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+            "filename": "Qwen3.5-9B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-9B-Q8_0.gguf",
+            "size_bytes": 9527502048,
+            "size_gib": 8.87,
+            "files": [
+              {
+                "filename": "Qwen3.5-9B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-9B-Q8_0.gguf",
+                "size_bytes": 9527502048
+              }
+            ],
+            "site_size_gib": 8.87,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+            "filename": "Qwen3.5-9B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-9B-Q6_K.gguf",
+            "size_bytes": 7458301152,
+            "size_gib": 6.95,
+            "files": [
+              {
+                "filename": "Qwen3.5-9B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-9B-Q6_K.gguf",
+                "size_bytes": 7458301152
+              }
+            ],
+            "site_size_gib": 6.95,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+            "filename": "Qwen3.5-9B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-9B-Q5_K_M.gguf",
+            "size_bytes": 6577841376,
+            "size_gib": 6.13,
+            "files": [
+              {
+                "filename": "Qwen3.5-9B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-9B-Q5_K_M.gguf",
+                "size_bytes": 6577841376
+              }
+            ],
+            "site_size_gib": 6.13,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+            "filename": "Qwen3.5-9B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-9B-Q4_K_M.gguf",
+            "size_bytes": 5680522464,
+            "size_gib": 5.29,
+            "files": [
+              {
+                "filename": "Qwen3.5-9B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-9B-Q4_K_M.gguf",
+                "size_bytes": 5680522464
+              }
+            ],
+            "site_size_gib": 5.29,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3-8b",
+        "name": "Qwen3 8B",
+        "repo": "Qwen/Qwen3-8B",
+        "family": "qwen",
+        "parameters_b": 8.19,
+        "active_parameters_b": null,
+        "max_context": 131072,
+        "architecture": "36 layers · 36 full attention (8 KV × 128) · 32K native, 128K with YaRN",
+        "layers": 36,
+        "weights_gib": {
+          "bf16": 15.26,
+          "fp8": 8.79,
+          "q4_k_m": 4.68
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 1.125,
+            "fp8": 0.563
+          },
+          {
+            "context": 32768,
+            "bf16": 4.5,
+            "fp8": 2.25
+          },
+          {
+            "context": 131072,
+            "bf16": 18,
+            "fp8": 9
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.0,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-8b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3-8b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "Qwen/Qwen3-8B-GGUF",
+            "filename": "Qwen3-8B-Q8_0.gguf",
+            "source_filename": "Qwen3-8B-Q8_0.gguf",
+            "size_bytes": 8709518112,
+            "size_gib": 8.11,
+            "files": [
+              {
+                "filename": "Qwen3-8B-Q8_0.gguf",
+                "source_filename": "Qwen3-8B-Q8_0.gguf",
+                "size_bytes": 8709518112
+              }
+            ],
+            "site_size_gib": 8.11,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "Qwen/Qwen3-8B-GGUF",
+            "filename": "Qwen3-8B-Q6_K.gguf",
+            "source_filename": "Qwen3-8B-Q6_K.gguf",
+            "size_bytes": 6725899040,
+            "size_gib": 6.26,
+            "files": [
+              {
+                "filename": "Qwen3-8B-Q6_K.gguf",
+                "source_filename": "Qwen3-8B-Q6_K.gguf",
+                "size_bytes": 6725899040
+              }
+            ],
+            "site_size_gib": 6.26,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "Qwen/Qwen3-8B-GGUF",
+            "filename": "Qwen3-8B-Q5_K_M.gguf",
+            "source_filename": "Qwen3-8B-Q5_K_M.gguf",
+            "size_bytes": 5851112224,
+            "size_gib": 5.45,
+            "files": [
+              {
+                "filename": "Qwen3-8B-Q5_K_M.gguf",
+                "source_filename": "Qwen3-8B-Q5_K_M.gguf",
+                "size_bytes": 5851112224
+              }
+            ],
+            "site_size_gib": 5.45,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "Qwen/Qwen3-8B-GGUF",
+            "filename": "Qwen3-8B-Q4_K_M.gguf",
+            "source_filename": "Qwen3-8B-Q4_K_M.gguf",
+            "size_bytes": 5027783488,
+            "size_gib": 4.68,
+            "files": [
+              {
+                "filename": "Qwen3-8B-Q4_K_M.gguf",
+                "source_filename": "Qwen3-8B-Q4_K_M.gguf",
+                "size_bytes": 5027783488
+              }
+            ],
+            "site_size_gib": 4.68,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-4b",
+        "name": "Qwen3.5 4B",
+        "repo": "Qwen/Qwen3.5-4B",
+        "family": "qwen",
+        "parameters_b": 4.66,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "KV on 8 of 32 layers (GQA, 4 KV heads × 256) · 24 Gated DeltaNet layers",
+        "layers": 32,
+        "weights_gib": {
+          "bf16": 8.45,
+          "fp8": 6.07,
+          "q4_k_m": 2.55
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.25,
+            "fp8": 0.125
+          },
+          {
+            "context": 32768,
+            "bf16": 1,
+            "fp8": 0.5
+          },
+          {
+            "context": 131072,
+            "bf16": 4,
+            "fp8": 2
+          },
+          {
+            "context": 262144,
+            "bf16": 8,
+            "fp8": 4
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.05,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-4b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-4b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+            "filename": "Qwen3.5-4B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-4B-Q8_0.gguf",
+            "size_bytes": 4482403488,
+            "size_gib": 4.17,
+            "files": [
+              {
+                "filename": "Qwen3.5-4B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-4B-Q8_0.gguf",
+                "size_bytes": 4482403488
+              }
+            ],
+            "site_size_gib": 4.17,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+            "filename": "Qwen3.5-4B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-4B-Q6_K.gguf",
+            "size_bytes": 3525956768,
+            "size_gib": 3.28,
+            "files": [
+              {
+                "filename": "Qwen3.5-4B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-4B-Q6_K.gguf",
+                "size_bytes": 3525956768
+              }
+            ],
+            "site_size_gib": 3.28,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+            "filename": "Qwen3.5-4B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-4B-Q5_K_M.gguf",
+            "size_bytes": 3143656608,
+            "size_gib": 2.93,
+            "files": [
+              {
+                "filename": "Qwen3.5-4B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-4B-Q5_K_M.gguf",
+                "size_bytes": 3143656608
+              }
+            ],
+            "site_size_gib": 2.93,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+            "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-4B-Q4_K_M.gguf",
+            "size_bytes": 2740937888,
+            "size_gib": 2.55,
+            "files": [
+              {
+                "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-4B-Q4_K_M.gguf",
+                "size_bytes": 2740937888
+              }
+            ],
+            "site_size_gib": 2.55,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3-4b",
+        "name": "Qwen3 4B",
+        "repo": "Qwen/Qwen3-4B",
+        "family": "qwen",
+        "parameters_b": 4.02,
+        "active_parameters_b": null,
+        "max_context": 131072,
+        "architecture": "36 layers · 36 full attention (8 KV × 128) · 32K native, 128K with YaRN",
+        "layers": 36,
+        "weights_gib": {
+          "bf16": 7.49,
+          "fp8": 4.11,
+          "q4_k_m": 2.33
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 1.125,
+            "fp8": 0.563
+          },
+          {
+            "context": 32768,
+            "bf16": 4.5,
+            "fp8": 2.25
+          },
+          {
+            "context": 131072,
+            "bf16": 18,
+            "fp8": 9
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.0,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-4b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3-4b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "Qwen/Qwen3-4B-GGUF",
+            "filename": "Qwen3-4B-Q8_0.gguf",
+            "source_filename": "Qwen3-4B-Q8_0.gguf",
+            "size_bytes": 4280404704,
+            "size_gib": 3.99,
+            "files": [
+              {
+                "filename": "Qwen3-4B-Q8_0.gguf",
+                "source_filename": "Qwen3-4B-Q8_0.gguf",
+                "size_bytes": 4280404704
+              }
+            ],
+            "site_size_gib": 3.99,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "Qwen/Qwen3-4B-GGUF",
+            "filename": "Qwen3-4B-Q6_K.gguf",
+            "source_filename": "Qwen3-4B-Q6_K.gguf",
+            "size_bytes": 3306260704,
+            "size_gib": 3.08,
+            "files": [
+              {
+                "filename": "Qwen3-4B-Q6_K.gguf",
+                "source_filename": "Qwen3-4B-Q6_K.gguf",
+                "size_bytes": 3306260704
+              }
+            ],
+            "site_size_gib": 3.08,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "Qwen/Qwen3-4B-GGUF",
+            "filename": "Qwen3-4B-Q5_K_M.gguf",
+            "source_filename": "Qwen3-4B-Q5_K_M.gguf",
+            "size_bytes": 2889513184,
+            "size_gib": 2.69,
+            "files": [
+              {
+                "filename": "Qwen3-4B-Q5_K_M.gguf",
+                "source_filename": "Qwen3-4B-Q5_K_M.gguf",
+                "size_bytes": 2889513184
+              }
+            ],
+            "site_size_gib": 2.69,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "Qwen/Qwen3-4B-GGUF",
+            "filename": "Qwen3-4B-Q4_K_M.gguf",
+            "source_filename": "Qwen3-4B-Q4_K_M.gguf",
+            "size_bytes": 2497280256,
+            "size_gib": 2.33,
+            "files": [
+              {
+                "filename": "Qwen3-4B-Q4_K_M.gguf",
+                "source_filename": "Qwen3-4B-Q4_K_M.gguf",
+                "size_bytes": 2497280256
+              }
+            ],
+            "site_size_gib": 2.33,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-2b",
+        "name": "Qwen3.5 2B",
+        "repo": "Qwen/Qwen3.5-2B",
+        "family": "qwen",
+        "parameters_b": 2.27,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "24 layers · 6 full attention (2 KV × 256) · 18 linear attention",
+        "layers": 24,
+        "weights_gib": {
+          "bf16": 4.12,
+          "fp8": 1.87,
+          "q4_k_m": 1.19
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.094,
+            "fp8": 0.047
+          },
+          {
+            "context": 32768,
+            "bf16": 0.375,
+            "fp8": 0.188
+          },
+          {
+            "context": 131072,
+            "bf16": 1.5,
+            "fp8": 0.75
+          },
+          {
+            "context": 262144,
+            "bf16": 3,
+            "fp8": 1.5
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.02,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-2b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-2b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-2B-GGUF",
+            "filename": "Qwen3.5-2B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-2B-Q8_0.gguf",
+            "size_bytes": 2012012800,
+            "size_gib": 1.87,
+            "files": [
+              {
+                "filename": "Qwen3.5-2B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-2B-Q8_0.gguf",
+                "size_bytes": 2012012800
+              }
+            ],
+            "site_size_gib": 1.87,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-2B-GGUF",
+            "filename": "Qwen3.5-2B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-2B-Q6_K.gguf",
+            "size_bytes": 1574961408,
+            "size_gib": 1.47,
+            "files": [
+              {
+                "filename": "Qwen3.5-2B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-2B-Q6_K.gguf",
+                "size_bytes": 1574961408
+              }
+            ],
+            "site_size_gib": 1.47,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-2B-GGUF",
+            "filename": "Qwen3.5-2B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-2B-Q5_K_M.gguf",
+            "size_bytes": 1435238656,
+            "size_gib": 1.34,
+            "files": [
+              {
+                "filename": "Qwen3.5-2B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-2B-Q5_K_M.gguf",
+                "size_bytes": 1435238656
+              }
+            ],
+            "site_size_gib": 1.34,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-2B-GGUF",
+            "filename": "Qwen3.5-2B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-2B-Q4_K_M.gguf",
+            "size_bytes": 1280835840,
+            "size_gib": 1.19,
+            "files": [
+              {
+                "filename": "Qwen3.5-2B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-2B-Q4_K_M.gguf",
+                "size_bytes": 1280835840
+              }
+            ],
+            "site_size_gib": 1.19,
+            "quality_rank": 4
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-0.8b",
+        "name": "Qwen3.5 0.8B",
+        "repo": "Qwen/Qwen3.5-0.8B",
+        "family": "qwen",
+        "parameters_b": 0.87,
+        "active_parameters_b": null,
+        "max_context": 262144,
+        "architecture": "24 layers · 6 full attention (2 KV × 256) · 18 linear attention",
+        "layers": 24,
+        "weights_gib": {
+          "bf16": 1.59,
+          "fp8": 0.76,
+          "q4_k_m": 0.5
+        },
+        "kv_cache_gib_per_request": [
+          {
+            "context": 8192,
+            "bf16": 0.094,
+            "fp8": 0.047
+          },
+          {
+            "context": 32768,
+            "bf16": 0.375,
+            "fp8": 0.188
+          },
+          {
+            "context": 131072,
+            "bf16": 1.5,
+            "fp8": 0.75
+          },
+          {
+            "context": 262144,
+            "bf16": 3,
+            "fp8": 1.5
+          }
+        ],
+        "recurrent_state_gib_per_request": 0.02,
+        "runs_with": [
+          "vLLM",
+          "SGLang",
+          "llama.cpp (Ollama, LM Studio)",
+          "MLX (Mac)"
+        ],
+        "provisional": false,
+        "page": "https://studiotvai.com/vram-requirements/qwen3-5-0-8b",
+        "calculator": "https://studiotvai.com/llm-vram-calculator?model=qwen3.5-0.8b",
+        "updated": "2026-12-31T01:07:06.984Z",
+        "moe": {
+          "enabled": false
+        },
+        "quantizations": [
+          {
+            "quant": "Q8_0",
+            "bits": 8,
+            "repo_id": "unsloth/Qwen3.5-0.8B-GGUF",
+            "filename": "Qwen3.5-0.8B-Q8_0.gguf",
+            "source_filename": "Qwen3.5-0.8B-Q8_0.gguf",
+            "size_bytes": 811843840,
+            "size_gib": 0.76,
+            "files": [
+              {
+                "filename": "Qwen3.5-0.8B-Q8_0.gguf",
+                "source_filename": "Qwen3.5-0.8B-Q8_0.gguf",
+                "size_bytes": 811843840
+              }
+            ],
+            "site_size_gib": 0.76,
+            "quality_rank": 8
+          },
+          {
+            "quant": "Q6_K",
+            "bits": 6,
+            "repo_id": "unsloth/Qwen3.5-0.8B-GGUF",
+            "filename": "Qwen3.5-0.8B-Q6_K.gguf",
+            "source_filename": "Qwen3.5-0.8B-Q6_K.gguf",
+            "size_bytes": 639029504,
+            "size_gib": 0.6,
+            "files": [
+              {
+                "filename": "Qwen3.5-0.8B-Q6_K.gguf",
+                "source_filename": "Qwen3.5-0.8B-Q6_K.gguf",
+                "size_bytes": 639029504
+              }
+            ],
+            "site_size_gib": 0.6,
+            "quality_rank": 6
+          },
+          {
+            "quant": "Q5_K_M",
+            "bits": 5,
+            "repo_id": "unsloth/Qwen3.5-0.8B-GGUF",
+            "filename": "Qwen3.5-0.8B-Q5_K_M.gguf",
+            "source_filename": "Qwen3.5-0.8B-Q5_K_M.gguf",
+            "size_bytes": 590057728,
+            "size_gib": 0.55,
+            "files": [
+              {
+                "filename": "Qwen3.5-0.8B-Q5_K_M.gguf",
+                "source_filename": "Qwen3.5-0.8B-Q5_K_M.gguf",
+                "size_bytes": 590057728
+              }
+            ],
+            "site_size_gib": 0.55,
+            "quality_rank": 5
+          },
+          {
+            "quant": "Q4_K_M",
+            "bits": 4,
+            "repo_id": "unsloth/Qwen3.5-0.8B-GGUF",
+            "filename": "Qwen3.5-0.8B-Q4_K_M.gguf",
+            "source_filename": "Qwen3.5-0.8B-Q4_K_M.gguf",
+            "size_bytes": 532517120,
+            "size_gib": 0.5,
+            "files": [
+              {
+                "filename": "Qwen3.5-0.8B-Q4_K_M.gguf",
+                "source_filename": "Qwen3.5-0.8B-Q4_K_M.gguf",
+                "size_bytes": 532517120
+              }
+            ],
+            "site_size_gib": 0.5,
+            "quality_rank": 4
+          }
+        ]
+      }
+    ],
+    "embedding": [
+      {
+        "name": "Qwen3-Embedding-0.6B",
+        "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "repo_id": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        "size_bytes": 650000000,
+        "quant": "Q8_0"
+      }
+    ],
+    "reranker": [
+      {
+        "name": "ms-marco-MiniLM-L6-v2",
+        "filename": "ms-marco-MiniLM-L6-v2.onnx",
+        "source_filename": "onnx/model.onnx",
+        "repo_id": "cross-encoder/ms-marco-MiniLM-L6-v2",
+        "size_bytes": 91011230,
+        "tokenizer_filename": "ms-marco-MiniLM-L6-v2-tokenizer.json",
+        "tokenizer_source_filename": "tokenizer.json",
+        "tokenizer_size_bytes": 711396,
+        "max_length": 512,
+        "refusal_threshold": 0.02,
+        "engine": "onnx",
+        "languages": [
+          "en"
+        ],
+        "quant": "fp32",
+        "cpu_only": true,
+        "vram_gb": 0.0,
+        "ram_gb": 0.25
+      },
+      {
+        "name": "Qwen3-Reranker-0.6B",
+        "filename": "qwen3-reranker-0.6b-q8_0.gguf",
+        "repo_id": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+        "size_bytes": 639153184,
+        "max_length": 4096,
+        "refusal_threshold": 0.1,
+        "engine": "llama_rerank",
+        "score_transform": "identity",
+        "languages": [],
+        "quant": "Q8_0",
+        "cpu_only": false,
+        "vram_gb": 0.8,
+        "ram_gb": 0.2
+      }
+    ],
     "vlm": [
-      {"name":"Qwen3-VL-2B","filename":"Qwen3VL-2B-Instruct-Q4_K_M.gguf","mmproj":"mmproj-Qwen3VL-2B-Instruct-F16.gguf","repo_id":"Qwen/Qwen3-VL-2B-Instruct-GGUF","size_bytes":1107409952,"required":true},
-      {"name":"Qwen3-VL-4B","filename":"Qwen3VL-4B-Instruct-Q4_K_M.gguf","mmproj":"mmproj-Qwen3VL-4B-Instruct-F16.gguf","repo_id":"Qwen/Qwen3-VL-4B-Instruct-GGUF","size_bytes":2497281664,"required":true}
+      {
+        "name": "Qwen3-VL-2B",
+        "filename": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+        "mmproj": "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+        "repo_id": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+        "size_bytes": 1107409952,
+        "required": true,
+        "vram_gb": 2.1,
+        "ram_gb": 0.5
+      },
+      {
+        "name": "Qwen3-VL-4B",
+        "filename": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+        "mmproj": "mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+        "repo_id": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+        "size_bytes": 2497281664,
+        "required": true,
+        "vram_gb": 3.8,
+        "ram_gb": 0.7
+      }
     ]
   }
 }

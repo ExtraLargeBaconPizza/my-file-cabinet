@@ -6,11 +6,11 @@ from backend.storage import sqlite_store
 
 
 def test_indexing_mode_persists_and_env_overrides(tmp_path: Path, monkeypatch):
-    from backend.hardware import probe as probe_module
+    from backend.hardware import planner as planner_module
     from backend.ingestion import modes
 
     monkeypatch.delenv("BRIEFCASE_INDEXING_MODE", raising=False)
-    monkeypatch.setattr(probe_module, "cached_model_selection", lambda: {"tier": "tier2", "embedding_backend": "llama"})
+    monkeypatch.setattr(planner_module, "cached_hardware_plan", lambda: {"embedding_backend": "llama"})
     db = tmp_path / "state.db"
     sqlite_store.init_sqlite(db)
     monkeypatch.setattr(modes, "get_connection", lambda: sqlite_store.get_connection(db))

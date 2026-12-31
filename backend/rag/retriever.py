@@ -275,9 +275,9 @@ class CrossEncoderReranker:
     @staticmethod
     def _catalog_entry() -> dict[str, Any]:
         try:
-            from backend.hardware.probe import cached_model_selection
+            from backend.hardware.planner import cached_hardware_plan
 
-            entry = (cached_model_selection() or {}).get("reranker")
+            entry = (cached_hardware_plan() or {}).get("reranker")
         except Exception:
             return {}
         return entry if isinstance(entry, dict) else {}
@@ -490,7 +490,7 @@ class HybridRetriever:
     def __init__(self, *, lancedb_dir: Path | None = None, sqlite_path: Path | None = None, embedder: LocalEmbedder | None = None, reranker: Any = None):
         self.lancedb_dir = lancedb_dir
         self.sqlite_path = sqlite_path
-        self.embedder = embedder or resolve_embedder()
+        self.embedder = embedder or resolve_embedder(role="query")
         self.reranker = reranker or default_reranker()
 
     def _entity_boost_ids(self, query: str) -> dict[str, float]:

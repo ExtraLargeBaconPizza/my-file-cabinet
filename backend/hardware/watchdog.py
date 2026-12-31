@@ -35,15 +35,15 @@ class SpilloverWatchdog:
         self._stop = asyncio.Event()
         self._baseline_toks = 6.0
         self._last_action_result: dict[str, Any] | None = None
-        self._tier_baselines = {
-            "tier1": 18.0, "low": 18.0, "low_end": 18.0, "tier_1_fast": 18.0,
-            "tier2": 10.0, "medium": 10.0, "mid": 10.0, "tier_2_balanced": 10.0,
-            "tier3": 6.0, "high": 6.0, "high_end": 6.0, "tier_3_quality": 6.0,
-        }
 
-    def _baseline_for_tier(self, tier: str) -> float:
-        normalized = str(tier or "").strip().lower()
-        return float(self._tier_baselines.get(normalized, self._baseline_toks))
+    def _baseline_for_plan(self, plan: dict[str, Any] | None) -> float:
+        if not isinstance(plan, dict):
+            return float(self._baseline_toks or 6.0)
+        try:
+            value = float(plan.get("estimated_baseline_tps") or (plan.get("llm") or {}).get("estimated_tps") or 0.0)
+        except Exception:
+            value = 0.0
+        return value if value > 0 else float(self._baseline_toks or 6.0)
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -116,14 +116,16 @@ class SpilloverWatchdog:
         inf = get_inference_manager()
         status = inf.status()
         server = status.get("server") if isinstance(status.get("server"), dict) else {}
-        tier = str(status.get("tier") or "")
-        self._baseline_toks = self._baseline_for_tier(tier)
+        plan = status.get("plan") if isinstance(status.get("plan"), dict) else None
+        self._baseline_toks = self._baseline_for_plan(plan)
         toks = getattr(inf.supervisor, "last_eval_tokens_per_second", None)
         if toks is None and isinstance(server, dict):
             toks = server.get("eval_tokens_per_second") or server.get("tokens_per_second")
         if not isinstance(toks, (int, float)):
             toks = None
         n_ctx = status.get("n_ctx") if isinstance(status.get("n_ctx"), int) else None
+        device_kind = ((plan or {}).get("device") or {}).get("kind") if isinstance(plan, dict) else None
+        policy = ((plan or {}).get("residency") or {}).get("policy") if isinstance(plan, dict) else None
 
         sample: dict[str, Any] = {
             "ts": time.time(),
@@ -131,7 +133,8 @@ class SpilloverWatchdog:
             "ram_available_gb": round(vm.available / (1024**3), 2),
             "eval_tokens_per_second": toks,
             "baseline_toks_per_second": self._baseline_toks,
-            "tier": tier,
+            "device_kind": device_kind,
+            "residency_policy": policy,
             "n_ctx": n_ctx,
         }
         if gpus:
@@ -198,7 +201,15 @@ class SpilloverWatchdog:
                 from pathlib import Path
                 from backend.inference.llama_server import ServerLaunchConfig
                 inf.supervisor.stop()
-                cfg = ServerLaunchConfig(model_path=Path(model_path), n_ctx=lower, n_gpu_layers=int(target.get("n_gpu_layers", 999)))
+                cfg = ServerLaunchConfig(
+                    model_path=Path(model_path),
+                    n_ctx=lower,
+                    n_gpu_layers=int(target.get("n_gpu_layers", 999)),
+                    cache_type_k=str(target.get("cache_type_k") or "q8_0"),
+                    cache_type_v=str(target.get("cache_type_v") or "q8_0"),
+                    n_cpu_moe=target.get("n_cpu_moe") if target.get("target") == "hybrid" else None,
+                    moe_cache_mib=target.get("moe_cache_mib") if target.get("target") == "hybrid" else None,
+                )
                 res = inf.supervisor.start(cfg)
                 inf._state["n_ctx"] = lower  # noqa: SLF001
                 result["actions"].append({"action": "restarted_llama_server", "n_ctx": lower, "start": res})

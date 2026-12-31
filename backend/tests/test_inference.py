@@ -42,6 +42,24 @@ def test_choose_context_size_fits_safe_vram():
     assert chosen['fits'] is True
 
 
+def test_build_llama_server_command_moe_offload_flags():
+    cfg = ServerLaunchConfig(
+        model_path=Path('C:/models/qwen4.gguf'),
+        n_ctx=32768,
+        n_gpu_layers=999,
+        n_cpu_moe=19,
+        moe_cache_mib=256,
+        cache_type_k='q8_0',
+        cache_type_v='q8_0',
+    )
+    cmd = build_llama_server_command(Path('C:/bin/llama-server.exe'), cfg)
+    joined = ' '.join(cmd)
+    assert '-ngl 999' in joined
+    assert '--n-cpu-moe 19' in joined
+    assert '--moe-cache-mib 256' in joined
+    assert '-c 32768' in joined
+
+
 def test_parse_offload_status():
     ok = parse_offload_status('llama_init_from_model: offloaded 41/41 layers to GPU')
     assert ok == {'verified': True, 'offloaded': 41, 'total': 41}

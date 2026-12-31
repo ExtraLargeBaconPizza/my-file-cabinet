@@ -23,9 +23,17 @@ class FakeSupervisor:
 class FakeInferenceManager:
     def __init__(self):
         self.supervisor = FakeSupervisor()
-        self._state = {"tier": "TIER_3_QUALITY", "n_ctx": 32768, "llm_target": {"resolved_path": "C:/models/model.gguf", "n_gpu_layers": 999}}
+        self._state = {
+            "n_ctx": 32768,
+            "plan": {
+                "device": {"kind": "gpu"},
+                "residency": {"policy": "low_memory"},
+                "estimated_baseline_tps": 6.0,
+            },
+            "llm_target": {"resolved_path": "C:/models/model.gguf", "n_gpu_layers": 999, "target": "gpu"},
+        }
     def status(self):
-        return {"tier": self._state["tier"], "n_ctx": self._state["n_ctx"], "llm_target": self._state["llm_target"], "server": {"running": True}}
+        return {"plan": self._state["plan"], "n_ctx": self._state["n_ctx"], "llm_target": self._state["llm_target"], "server": {"running": True}}
 
 
 def test_watchdog_emits_spillover_alert_and_optimize(monkeypatch):
@@ -72,14 +80,18 @@ def test_watchdog_uses_actual_inference_and_gpu_shapes(monkeypatch):
         def __init__(self):
             self.supervisor = MinimalSupervisor()
             self._state = {
-                "tier": "tier2",
                 "n_ctx": 16384,
-                "llm_target": {"resolved_path": "C:/models/model.gguf", "n_gpu_layers": 999},
+                "plan": {
+                    "device": {"kind": "unified"},
+                    "residency": {"policy": "high_memory"},
+                    "estimated_baseline_tps": 12.5,
+                },
+                "llm_target": {"resolved_path": "C:/models/model.gguf", "n_gpu_layers": 999, "target": "gpu"},
             }
 
         def status(self):
             return {
-                "tier": self._state["tier"],
+                "plan": self._state["plan"],
                 "n_ctx": self._state["n_ctx"],
                 "llm_target": self._state["llm_target"],
                 "server": {"running": True},
@@ -100,7 +112,8 @@ def test_watchdog_uses_actual_inference_and_gpu_shapes(monkeypatch):
 
     monkeypatch.setattr(wdmod.psutil, "virtual_memory", lambda: VM())
     sample = asyncio.run(SpilloverWatchdog().check_once())
-    assert sample["tier"] == "tier2"
+    assert sample["device_kind"] == "unified"
+    assert sample["residency_policy"] == "high_memory"
     assert sample["vram_used_pct"] == 87.5
     assert sample["eval_tokens_per_second"] is None
-    assert sample["baseline_toks_per_second"] == 10.0
+    assert sample["baseline_toks_per_second"] == 12.5

@@ -12,13 +12,12 @@ from typing import Any
 import httpx
 
 from backend.config import MODELS_DIR
-from backend.hardware.probe import load_model_catalog, probe_hardware, select_model_tier
+from backend.hardware.planner import cached_hardware_plan
 from backend.inference.chat_priority import chat_priority_snapshot
 from backend.inference.downloader import ModelDownloader
 from backend.inference.llama_server import (
     LlamaServerSupervisor,
     ServerLaunchConfig,
-    choose_context_size,
     llama_server_supports_flag,
 )
 from backend.storage.sqlite_store import get_connection, get_setting, set_setting
@@ -58,7 +57,7 @@ class InferenceManager:
         self._state: dict[str, object] = {
             "loaded_model": self._active_model.get("filename") if self._active_model else None,
             "selected_gpu": None,
-            "tier": None,
+            "plan": None,
             "safe_vram_budget_gb": None,
             "n_ctx": None,
             "llm_target": None,
@@ -163,16 +162,55 @@ class InferenceManager:
             "verified": True,
         }
 
+    def _planned_model_record(self, plan: dict[str, Any]) -> dict[str, Any] | None:
+        llm = plan.get("llm") or {}
+        files = llm.get("files") or []
+        filenames = [str(item.get("filename") or "") for item in files if isinstance(item, dict) and item.get("filename")]
+        if not filenames:
+            filename = str(llm.get("filename") or "")
+            if filename:
+                filenames = [filename]
+        if not filenames:
+            return None
+        search_dirs = [MODELS_DIR]
+        local_path = llm.get("local_path")
+        if local_path:
+            parent = Path(str(local_path)).parent
+            if parent not in search_dirs:
+                search_dirs.insert(0, parent)
+        for directory in search_dirs:
+            if all((directory / name).exists() for name in filenames):
+                record = self._record_from_path(directory / filenames[0], source="planned")
+                record["name"] = str(llm.get("name") or record["name"])
+                record["model_id"] = str(llm.get("id") or llm.get("name") or record["name"])
+                record["files"] = filenames
+                return record
+        return None
+
     def _resolve_active_model(self) -> dict[str, Any] | None:
+        try:
+            plan = cached_hardware_plan()
+        except Exception:
+            plan = {}
+        planned = self._planned_model_record(plan)
+        if planned is not None:
+            if (self._active_model or {}).get("path") != planned["path"]:
+                self.register_active_model(planned)
+            return planned
+
         active = self._active_model
         if active and active.get("path") and Path(str(active["path"])).exists():
+            planned_names = {
+                str(item.get("filename") or "")
+                for item in ((plan.get("llm") or {}).get("files") or [])
+                if isinstance(item, dict)
+            }
+            planned_filename = str((plan.get("llm") or {}).get("filename") or "")
+            if planned_filename:
+                planned_names.add(planned_filename)
+            if planned_names and Path(str(active["path"])).name not in planned_names:
+                return None
             return active
-        if active and active.get("filename"):
-            candidate = MODELS_DIR / str(active["filename"])
-            if candidate.exists():
-                record = self._record_from_path(candidate, source=str(active.get("source") or "cache"))
-                self.register_active_model(record)
-                return record
 
         snap = self.downloader.snapshot()
         dest = snap.get("destination")
@@ -181,66 +219,44 @@ class InferenceManager:
             record["sha256"] = snap.get("sha256")
             self.register_active_model(record)
             return record
-
-        try:
-            report = probe_hardware()
-            catalog = load_model_catalog()
-            selection = select_model_tier(report, catalog)
-            llm = selection.get("llm") or {}
-            local_path = llm.get("local_path")
-            if local_path and Path(str(local_path)).exists():
-                record = self._record_from_path(Path(str(local_path)), source="cache")
-                self.register_active_model(record)
-                return record
-        except Exception:
-            pass
-
-        try:
-            ggufs = sorted(
-                p for p in MODELS_DIR.glob("*.gguf")
-                if "mmproj" not in p.name.lower() and "embedding" not in p.name.lower()
-            )
-            if ggufs:
-                record = self._record_from_path(ggufs[0], source="cache")
-                self.register_active_model(record)
-                return record
-        except Exception:
-            pass
         return None
 
     def _build_launch_config(self, model_record: dict[str, Any]) -> tuple[ServerLaunchConfig, dict[str, Any]]:
         model_path = Path(str(model_record["path"]))
-        report = probe_hardware()
-        catalog = load_model_catalog()
-        selection = select_model_tier(report, catalog)
-        safe_budget = float(selection.get("safe_vram_budget_gb") or 0.0)
-        ctx_info = choose_context_size(
-            safe_vram_gb=safe_budget,
-            model_file_size_bytes=int(model_record.get("size_bytes") or model_path.stat().st_size),
-        )
-        n_ctx = int(ctx_info.get("chosen_n_ctx") or 8192)
-        has_gpu = bool(report.selected_gpu is not None and report.selected_gpu.vram_total_gb > 0)
+        plan = cached_hardware_plan()
+        llm = plan.get("llm") or {}
+        n_ctx = int(llm.get("n_ctx") or 32768)
+        n_gpu_layers = int(llm.get("n_gpu_layers") or 0)
+        target = str(llm.get("target") or "gpu")
+        has_gpu = target in {"gpu", "hybrid"} and n_gpu_layers > 0
         exe = self.supervisor.exe_path
         load_mode = None
-        if has_gpu and llama_server_supports_flag(exe, "--load-mode"):
+        if has_gpu and target == "gpu" and llama_server_supports_flag(exe, "--load-mode"):
             # Avoid keeping the memory-mapped GGUF resident in host RAM when all
             # layers are offloaded to VRAM (newer llama.cpp builds only).
             load_mode = "none"
+        n_cpu_moe = int(llm.get("n_cpu_moe") or 0) if target == "hybrid" else None
+        moe_cache_mib = int(llm.get("moe_cache_mib") or 0) if target == "hybrid" else None
         cfg = ServerLaunchConfig(
             model_path=model_path,
             host=LLAMA_SERVER_HOST,
             port=LLAMA_SERVER_PORT,
             n_ctx=n_ctx,
-            n_gpu_layers=999 if has_gpu else 0,
+            n_gpu_layers=n_gpu_layers,
+            cache_type_k=str(llm.get("cache_type_k") or "q8_0"),
+            cache_type_v=str(llm.get("cache_type_v") or "q8_0"),
             fit_off=llama_server_supports_flag(exe, "--fit"),
             no_mmap=False,
             load_mode=load_mode,
+            n_cpu_moe=n_cpu_moe,
+            moe_cache_mib=moe_cache_mib,
         )
-        llm_target = dict(selection.get("llm") or {})
+        llm_target = dict(llm)
         llm_target["resolved_path"] = str(model_path)
         llm_target["n_gpu_layers"] = cfg.n_gpu_layers
+        llm_target["n_cpu_moe"] = cfg.n_cpu_moe
         meta = {
-            "selection": selection,
+            "plan": plan,
             "n_ctx": n_ctx,
             "llm_target": llm_target,
             "has_gpu": has_gpu,
@@ -301,9 +317,9 @@ class InferenceManager:
                     )
                 cfg, meta = self._build_launch_config(active)
                 self._state.update({
-                    "selected_gpu": meta["selection"].get("selected_gpu_name"),
-                    "tier": meta["selection"].get("tier"),
-                    "safe_vram_budget_gb": meta["selection"].get("safe_vram_budget_gb"),
+                    "selected_gpu": meta["plan"].get("selected_gpu_name"),
+                    "plan": meta["plan"],
+                    "safe_vram_budget_gb": meta["plan"].get("safe_budget_gb"),
                     "n_ctx": meta["n_ctx"],
                     "llm_target": meta["llm_target"],
                     "server_phase": "loading",
