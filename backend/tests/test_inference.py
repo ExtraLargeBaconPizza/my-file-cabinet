@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.inference.llama_server import ServerLaunchConfig, build_llama_server_command, choose_context_size, parse_offload_status
+from backend.inference.llama_server import (
+    ServerLaunchConfig,
+    build_llama_server_command,
+    choose_context_size,
+    parse_eval_tokens_per_second,
+    parse_offload_status,
+)
 
 
 def test_build_llama_server_command_flags():
@@ -67,6 +73,14 @@ def test_parse_offload_status():
     assert bad['verified'] is False
     none = parse_offload_status('no match')
     assert none['verified'] is False
+
+
+def test_parse_eval_tokens_per_second_ignores_prompt_timing():
+    gen = 'llama_perf_context_print:        eval time =     850.12 ms /    50 tokens (   17.00 ms per token,    58.81 tokens per second)'
+    prompt = 'llama_perf_context_print: prompt eval time =    120.00 ms /    20 tokens (    6.00 ms per token,   166.67 tokens per second)'
+    assert parse_eval_tokens_per_second(gen) == 58.81
+    assert parse_eval_tokens_per_second(prompt) is None
+    assert parse_eval_tokens_per_second('no timings') is None
 
 
 def test_inference_manager_suspends_server_for_ingestion():

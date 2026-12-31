@@ -198,6 +198,27 @@ def parse_offload_status(log_text: str) -> dict[str, Any]:
     return {"verified": total > 0 and offloaded == total, "offloaded": offloaded, "total": total}
 
 
+def parse_eval_tokens_per_second(line: str) -> float | None:
+    """Read generation speed from a llama.cpp timing log line."""
+    text = str(line or "")
+    lowered = text.lower()
+    if "eval time" not in lowered or "prompt eval time" in lowered:
+        return None
+    match = re.search(
+        r"eval\s+time\s*=\s*[0-9.]+\s*ms\s*/\s*(\d+)\s*tokens\s*\([^)]*?([0-9.]+)\s*tokens\s+per\s+second",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    try:
+        tokens = int(match.group(1))
+        speed = float(match.group(2))
+    except Exception:
+        return None
+    return speed if tokens > 0 and speed > 0 else None
+
+
 def terminate_process_tree(proc: subprocess.Popen, *, timeout: float = 5.0) -> None:
     if proc.poll() is not None:
         return
@@ -237,6 +258,7 @@ class LlamaServerSupervisor:
         self._reader_thread: threading.Thread | None = None
         self._stop_reader = threading.Event()
         self.last_config: dict[str, Any] | None = None
+        self.last_eval_tokens_per_second: float | None = None
         self.last_offload_status: dict[str, Any] = {"verified": False, "offloaded": None, "total": None}
 
     def _append_log(self, line: str) -> None:
@@ -245,6 +267,9 @@ class LlamaServerSupervisor:
             if len(self._log_lines) > 2000:
                 self._log_lines = self._log_lines[-2000:]
             self.last_offload_status = parse_offload_status("\n".join(self._log_lines[-200:]))
+            speed = parse_eval_tokens_per_second(line)
+            if speed is not None:
+                self.last_eval_tokens_per_second = speed
 
     def logs(self, tail: int = 200) -> list[str]:
         with self._log_lock:
@@ -274,6 +299,8 @@ class LlamaServerSupervisor:
 
         cmd = build_llama_server_command(self.exe_path, cfg)
         self._log_lines = []
+        self.last_eval_tokens_per_second = None
+        self.last_offload_status = {"verified": False, "offloaded": None, "total": None}
         self._stop_reader.clear()
         self.last_config = {"command": cmd, "cwd": str(self.exe_path.parent), "n_ctx": cfg.n_ctx, "model_path": str(cfg.model_path)}
 
@@ -326,5 +353,6 @@ class LlamaServerSupervisor:
             "exe_path": str(self.exe_path),
             "last_config": self.last_config,
             "offload_status": self.last_offload_status,
+            "eval_tokens_per_second": self.last_eval_tokens_per_second,
             "log_tail": self.logs(40),
         }

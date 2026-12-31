@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
 import re
 import threading
@@ -221,11 +222,15 @@ class InferenceManager:
             return record
         return None
 
-    def _build_launch_config(self, model_record: dict[str, Any]) -> tuple[ServerLaunchConfig, dict[str, Any]]:
+    def _build_launch_config(self, model_record: dict[str, Any], *, n_ctx_override: int | None = None) -> tuple[ServerLaunchConfig, dict[str, Any]]:
         model_path = Path(str(model_record["path"]))
-        plan = cached_hardware_plan()
+        plan = copy.deepcopy(cached_hardware_plan())
         llm = plan.get("llm") or {}
-        n_ctx = int(llm.get("n_ctx") or 32768)
+        n_ctx = int(n_ctx_override or llm.get("n_ctx") or 32768)
+        if n_ctx_override is not None:
+            llm["n_ctx"] = n_ctx
+            llm["context_override"] = True
+            plan["llm"] = llm
         n_gpu_layers = int(llm.get("n_gpu_layers") or 0)
         target = str(llm.get("target") or "gpu")
         has_gpu = target in {"gpu", "hybrid"} and n_gpu_layers > 0
@@ -282,6 +287,29 @@ class InferenceManager:
             time.sleep(0.5)
         tail = " | ".join(self.supervisor.logs(8))
         raise RuntimeError(f"Timed out waiting for llama-server to become ready. {tail}".strip())
+
+    def restart_with_context(self, n_ctx: int, *, wait_timeout: float = 180.0) -> dict[str, Any]:
+        """Restart the planned model server at a lower context while preserving launch flags."""
+        with self._start_lock:
+            active = self._resolve_active_model()
+            if not active:
+                raise RuntimeError("No local GGUF model is available. Download or import a model first.")
+            cfg, meta = self._build_launch_config(active, n_ctx_override=int(n_ctx))
+            if self.supervisor.is_running():
+                self.supervisor.stop()
+            started = self.supervisor.start(cfg)
+            self._wait_until_ready(timeout=wait_timeout)
+            self._state.update({
+                "selected_gpu": meta["plan"].get("selected_gpu_name"),
+                "plan": meta["plan"],
+                "safe_vram_budget_gb": meta["plan"].get("safe_budget_gb"),
+                "n_ctx": int(meta["n_ctx"]),
+                "llm_target": meta["llm_target"],
+                "server_phase": "running",
+                "server_error": None,
+                "suspended_for_ingestion": False,
+            })
+            return {"ok": True, "n_ctx": int(meta["n_ctx"]), "pid": started.get("pid")}
 
     def suspend_for_ingestion(self) -> dict[str, Any]:
         """Unload the local chat model so heavy indexing gets the whole GPU."""
