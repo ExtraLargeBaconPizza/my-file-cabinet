@@ -12,12 +12,14 @@ from typing import Any, AsyncIterator, Callable
 from backend.rag.agent import AgenticMultihop
 from backend.rag.context_manager import ContextManager
 from backend.rag.entity_resolver import build_entity_hints
+from backend.rag.events import RagEvent
 from backend.rag.grounding import AnswerVerifier, compute_answer_confidence, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, get_domain_preset, grounded_refusal
 from backend.rag.retriever import HybridRetriever, reranker_backend
 from backend.rag.thinking import bump_thinking_level, level_enables_thinking, max_tokens_for_level
 from backend.rag.router import IntentRouter
+from backend.rag.sse import coerce_event
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
     DuckDBSQLTool,
@@ -35,10 +37,6 @@ from backend.storage.sqlite_store import (
     list_chat_messages,
     update_chat_session_title,
 )
-
-
-def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
 _PERCENT_QUESTION_RE = re.compile(r"\b(?:percent\w*|percentage)\b", re.IGNORECASE)
@@ -1401,17 +1399,17 @@ class RAGService:
         citations: list[dict[str, Any]],
         best_rerank: float | None,
         rerank_threshold: float | None,
-    ) -> tuple[str, list[dict[str, Any]], list[str]]:
+    ) -> tuple[str, list[dict[str, Any]], list[RagEvent]]:
         original_citation_count = len(citations)
         outcome, final_answer, final_citations = await self._verify_document_answer(
             question=question, answer=answer, hits=hits, citations=citations
         )
-        events: list[str] = []
+        events: list[RagEvent] = []
         if self.verifier.mode != "off":
-            events.append(_sse("verification", outcome.telemetry()))
+            events.append(RagEvent("verification", outcome.telemetry()))
         if final_citations != citations:
-            events.append(_sse("citations", {"citations": final_citations}))
-        events.append(_sse("confidence", compute_answer_confidence(
+            events.append(RagEvent("citations", {"citations": final_citations}))
+        events.append(RagEvent("confidence", compute_answer_confidence(
             route="document",
             outcome=outcome,
             best_rerank_score=best_rerank,
@@ -1540,19 +1538,14 @@ class RAGService:
             conn.close()
 
     @staticmethod
-    def _tag_done_duration(chunk: str, started: float) -> str:
-        if not chunk.startswith("event: done"):
-            return chunk
-        _, _, payload = chunk.partition("data: ")
-        try:
-            data = json.loads(payload.strip())
-        except Exception:
-            return chunk
-        if isinstance(data, dict) and "duration_seconds" not in data:
-            data["duration_seconds"] = round(time.monotonic() - started, 2)
-        return _sse("done", data)
+    def _tag_done_duration(event: RagEvent, started: float) -> RagEvent:
+        if event.name != "done" or "duration_seconds" in event.data:
+            return event
+        data = dict(event.data)
+        data["duration_seconds"] = round(time.monotonic() - started, 2)
+        return RagEvent("done", data)
 
-    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
+    async def answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[RagEvent]:
         started = time.monotonic()
         async for event in self._answer_stream_events(
             message=message,
@@ -1561,9 +1554,19 @@ class RAGService:
             cancel_check=cancel_check,
             effort=effort,
         ):
-            yield self._tag_done_duration(event, started)
+            yield self._tag_done_duration(coerce_event(event), started)
 
-    async def _answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
+    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
+        async for event in self.answer_stream_events(
+            message=message,
+            session_id=session_id,
+            filters=filters,
+            cancel_check=cancel_check,
+            effort=effort,
+        ):
+            yield event.to_sse()
+
+    async def _answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[RagEvent]:
         cancelled = cancel_check or (lambda: False)
         effort_name = "deep" if str(effort or "").strip().lower() == "deep" else "standard"
         deep = effort_name == "deep"
@@ -1603,27 +1606,27 @@ class RAGService:
                         if route.reason
                         else f"indexed table metadata: {matched_names}"
                     )
-            yield _sse("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "thinking_level": route.thinking_level, "effort": effort_name, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind, "route_source": route.route_source})
+            yield RagEvent("route", {"intent": route.intent, "thinking_enabled": route.thinking_enabled, "thinking_level": route.thinking_level, "effort": effort_name, "domain_hint": preset.key, "filters": {k: v for k, v in route.filters.items() if not str(k).startswith("_session_")}, "reason": route.reason, "meta_kind": route.meta_kind, "route_source": route.route_source})
 
             if route.intent == "META":
                 async for ev in self._stream_meta(message, preset, session_id=session_id, cancel_check=cancelled, meta_kind=route.meta_kind):
-                    yield ev
+                    yield coerce_event(ev)
                 return
             if route.intent == "TABULAR_ANALYTICS":
                 async for ev in self._stream_tabular(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, effort=effort_name):
-                    yield ev
+                    yield coerce_event(ev)
                 return
             if route.intent == "MULTIHOP_REASONING":
                 async for ev in self._stream_multihop(message, preset, route.filters, route.subqueries, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
-                    yield ev
+                    yield coerce_event(ev)
                 return
             async for ev in self._stream_direct_lookup(message, preset, route.filters, session_id=session_id, cancel_check=cancelled, thinking_level=route.thinking_level, effort=effort_name):
-                yield ev
+                yield coerce_event(ev)
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield _sse("status", {"message": "The local backend hit a temporary error. You can retry."})
-            yield _sse("done", {"ok": False, "retryable": True, "error": str(e), "citations": [], "session_id": session_id})
+            yield RagEvent("status", {"message": "The local backend hit a temporary error. You can retry."})
+            yield RagEvent("done", {"ok": False, "retryable": True, "error": str(e), "citations": [], "session_id": session_id})
 
     async def _stream_meta(
         self,
@@ -1633,7 +1636,7 @@ class RAGService:
         session_id: int | None,
         meta_kind: str = "",
         cancel_check: Callable[[], bool] = lambda: False,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagEvent]:
         """Answer only social/app-state turns without invoking the LLM."""
         if hasattr(self.context_manager, "ensure_session"):
             sid = self.context_manager.ensure_session(session_id, domain_profile=preset.key)
@@ -1648,12 +1651,12 @@ class RAGService:
             )
             sid = ctx.session_id
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": sid, "meta": True})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": sid, "meta": True})
             return
         answer = self._meta_answer(meta_kind)
-        yield _sse("token", {"text": answer})
+        yield RagEvent("token", {"text": answer})
         self.context_manager.persist_turn(session_id=sid, user_message=message, assistant_message=answer, citations=[])
-        yield _sse("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
+        yield RagEvent("done", {"ok": True, "citations": [], "session_id": sid, "meta": True, "meta_kind": meta_kind})
 
     async def _rewrite_followup_query(self, message: str, session_id: int | None, cancel_check: Callable[[], bool]) -> str:
         """Resolve conversational follow-ups into a standalone retrieval query."""
@@ -1901,12 +1904,12 @@ class RAGService:
         best_rerank: float | None,
         rerank_threshold: float | None,
         done_extra: dict[str, Any] | None = None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagEvent]:
         answer = self._refusal_answer()
         checked_citations = trim_citations(answer, citations, hits, question=message)
-        yield _sse("token", {"text": answer})
-        yield _sse("citations", {"citations": checked_citations})
-        yield _sse("confidence", compute_answer_confidence(
+        yield RagEvent("token", {"text": answer})
+        yield RagEvent("citations", {"citations": checked_citations})
+        yield RagEvent("confidence", compute_answer_confidence(
             route="document",
             outcome=None,
             best_rerank_score=best_rerank,
@@ -1923,7 +1926,7 @@ class RAGService:
         done = {"ok": True, "refused": True, "citations": checked_citations, "session_id": ctx.session_id}
         if done_extra:
             done.update(done_extra)
-        yield _sse("done", done)
+        yield RagEvent("done", done)
 
     async def _stream_context_answer(
         self,
@@ -1947,16 +1950,16 @@ class RAGService:
         first_done_status: str | None = None,
         thinking_fallback_status: str | None = None,
         done_extra: dict[str, Any] | None = None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagEvent]:
         extra = dict(done_extra or {})
         if ctx.summary_updated:
-            yield _sse("status", {"message": "Updated running case brief to keep this conversation fast."})
+            yield RagEvent("status", {"message": "Updated running case brief to keep this conversation fast."})
         if ctx.overflow_reduced:
-            yield _sse("status", {"message": "Large evidence was compacted to fit the active context window."})
+            yield RagEvent("status", {"message": "Large evidence was compacted to fit the active context window."})
         if not self.llm.enabled:
             answer = disabled_answer
-            yield _sse("token", {"text": answer})
-            yield _sse("confidence", compute_answer_confidence(
+            yield RagEvent("token", {"text": answer})
+            yield RagEvent("confidence", compute_answer_confidence(
                 route="document",
                 outcome=None,
                 best_rerank_score=best_rerank,
@@ -1967,7 +1970,7 @@ class RAGService:
                 question=message,
             ))
             self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-            yield _sse("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
             return
         temperature = 0.0 if deep else preset.temperature
         answer_parts: list[str] = []
@@ -1986,25 +1989,25 @@ class RAGService:
                     raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
                 if ev["type"] == "token":
                     answer_parts.append(ev["text"])
-                    yield _sse("token", {"text": ev["text"]})
+                    yield RagEvent("token", {"text": ev["text"]})
                 elif ev["type"] == "thinking":
-                    yield _sse("thinking", {"text": ev["text"]})
+                    yield RagEvent("thinking", {"text": ev["text"]})
                 elif ev["type"] == "done":
                     if first_done_status:
-                        yield _sse("status", {"message": first_done_status})
+                        yield RagEvent("status", {"message": first_done_status})
                     elif thinking_fallback_status and ev.get("meta", {}).get("thinking_fallback"):
-                        yield _sse("status", {"message": thinking_fallback_status})
+                        yield RagEvent("status", {"message": thinking_fallback_status})
         except Exception as e:
-            yield _sse("status", {"message": failure_status})
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(e)})
+            yield RagEvent("status", {"message": failure_status})
+            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(e)})
             return
         if was_cancelled:
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
             return
         answer = "".join(answer_parts).strip()
         retry_error: Exception | None = None
         if not answer:
-            yield _sse("status", {"message": retry_status})
+            yield RagEvent("status", {"message": retry_status})
             try:
                 async for ev in self.llm.stream_chat(
                     messages=ctx.messages,
@@ -2019,18 +2022,18 @@ class RAGService:
                         raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
                     if ev["type"] == "token":
                         answer_parts.append(ev["text"])
-                        yield _sse("token", {"text": ev["text"]})
+                        yield RagEvent("token", {"text": ev["text"]})
                     elif ev["type"] == "thinking":
-                        yield _sse("thinking", {"text": ev["text"]})
+                        yield RagEvent("thinking", {"text": ev["text"]})
             except Exception as e:
                 retry_error = e
-                yield _sse("status", {"message": f"Retry failed: {type(e).__name__}"})
+                yield RagEvent("status", {"message": f"Retry failed: {type(e).__name__}"})
             if was_cancelled:
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+                yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
                 return
             answer = "".join(answer_parts).strip()
         if not answer and retry_error is not None:
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(retry_error)})
+            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(retry_error)})
             return
         if not answer:
             answer = grounded_refusal()
@@ -2043,29 +2046,29 @@ class RAGService:
             rerank_threshold=rerank_threshold,
         )
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
             return
         for event in final_events:
-            yield event
+            yield coerce_event(event)
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        yield _sse("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
+        yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
 
-    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[str]:
+    async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:
         from backend.rag.answer_policy import detect_question_shape, is_summarization_question
 
         deep = str(effort or "").strip().lower() == "deep"
         summarizing = is_summarization_question(message) or detect_question_shape(message) == "summarization"
-        yield _sse("status", {"message": "Searching local documents..."})
+        yield RagEvent("status", {"message": "Searching local documents..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
         if deep:
-            yield _sse("status", {"message": "Searching more broadly with alternative queries..."})
+            yield RagEvent("status", {"message": "Searching more broadly with alternative queries..."})
             result = await self._deep_document_retrieval(message, retrieval_query, filters, preset, cancel_check)
         elif summarizing:
             result = await self._summarization_retrieval(message, retrieval_query, filters, preset, deep=False)
         else:
             result = await asyncio.to_thread(self.retriever.retrieve, retrieval_query, filters=filters, preset=preset, top_k=8, candidate_k=45, neighbor_limit=2)
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         hits = result.get("chunks", [])
         named_paths = _named_document_paths(retrieval_query, hits) | _named_document_paths(message, hits)
@@ -2096,7 +2099,7 @@ class RAGService:
         )
         enable_thinking = level_enables_thinking(effective_level)
         answer_limit = max_tokens_for_level(effective_level, standard=1024)
-        yield _sse("retrieval", self._retrieval_payload(
+        yield RagEvent("retrieval", self._retrieval_payload(
             retrieval_query,
             hits,
             refused=bool(result.get("refused") or not hits),
@@ -2116,14 +2119,14 @@ class RAGService:
                 best_rerank=best_rerank,
                 rerank_threshold=rerank_threshold,
             ):
-                yield event
+                yield coerce_event(event)
             return
-        yield _sse("citations", {"citations": citations})
+        yield RagEvent("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message)
         used_hits = hits[:16 if (deep or summarizing) else 12]
         ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=used_hits)
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
         async for event in self._stream_context_answer(
             message=message,
@@ -2144,18 +2147,18 @@ class RAGService:
             retry_status="The first pass produced no answer; retrying...",
             thinking_fallback_status="Thinking control fallback used for model compatibility.",
         ):
-            yield event
+            yield coerce_event(event)
 
-    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[str]:
+    async def _stream_multihop(self, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[RagEvent]:
         deep = str(effort or "").strip().lower() == "deep"
         effective_level = "full" if deep or thinking_level not in {"brief", "full"} else thinking_level
-        yield _sse("status", {"message": "Decomposing query and running multihop retrieval..."})
+        yield RagEvent("status", {"message": "Decomposing query and running multihop retrieval..."})
         if subqueries:
-            yield _sse("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
+            yield RagEvent("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
         retrieval_query = await self._rewrite_followup_query(message, session_id, cancel_check)
         result = await self.agent.run(query=retrieval_query, filters=filters, preset=preset, seed_subqueries=subqueries, deep=deep)
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         hits = result.get("chunks", [])
         citations = self._citations_from_hits(hits, 12)
@@ -2167,7 +2170,7 @@ class RAGService:
             else getattr(preset, "refusal_threshold", 0.18)
         )
         refused = (not hits) or best_rerank < rerank_threshold
-        yield _sse("retrieval", self._retrieval_payload(
+        yield RagEvent("retrieval", self._retrieval_payload(
             retrieval_query,
             hits,
             refused=refused,
@@ -2189,15 +2192,15 @@ class RAGService:
                 rerank_threshold=rerank_threshold,
                 done_extra=done_extra,
             ):
-                yield event
+                yield coerce_event(event)
             return
-        yield _sse("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
-        yield _sse("citations", {"citations": citations})
+        yield RagEvent("status", {"message": f"Retrieved {len(citations)} evidence chunks; synthesizing with thinking enabled..."})
+        yield RagEvent("citations", {"citations": citations})
         sys = build_system_prompt(preset, question=message) + "\nFor multihop questions: resolve intermediate entities step by step across the evidence, reason across documents, flag contradictions, and cite every claim."
         used_hits = hits[:12]
         ctx = await self.context_manager.build_prompt_messages(system_prompt=sys, user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=used_hits)
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, "session_id": ctx.session_id})
             return
         async for event in self._stream_context_answer(
             message=message,
@@ -2219,7 +2222,7 @@ class RAGService:
             first_done_status="Synthesis complete.",
             done_extra=done_extra,
         ):
-            yield event
+            yield coerce_event(event)
 
     @staticmethod
     def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
@@ -2575,7 +2578,7 @@ class RAGService:
         *,
         session_id: int | None,
         reason: str = "sql_unavailable",
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagEvent]:
         if reason == "ambiguous_dataset":
             answer = (
                 "I could not determine which dataset this question refers to because multiple "
@@ -2586,9 +2589,9 @@ class RAGService:
                 "I could not compute that from the connected tabular data, so I cannot provide "
                 "a reliable answer. Try naming the file, sheet, or column to narrow the query."
             )
-        yield _sse("token", {"text": answer})
-        yield _sse("citations", {"citations": []})
-        yield _sse("confidence", compute_answer_confidence(
+        yield RagEvent("token", {"text": answer})
+        yield RagEvent("citations", {"citations": []})
+        yield RagEvent("confidence", compute_answer_confidence(
             route="sql",
             outcome=None,
             supporting_citations=0,
@@ -2612,7 +2615,7 @@ class RAGService:
             assistant_message=answer,
             citations=[],
         )
-        yield _sse("done", {
+        yield RagEvent("done", {
             "ok": True,
             "refused": True,
             "fallback_blocked": True,
@@ -2621,9 +2624,9 @@ class RAGService:
             "session_id": ctx.session_id,
         })
 
-    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, effort: str = "standard") -> AsyncIterator[str]:
+    async def _stream_tabular(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, effort: str = "standard") -> AsyncIterator[RagEvent]:
         deep = str(effort or "").strip().lower() == "deep"
-        yield _sse("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
+        yield RagEvent("status", {"message": "Selecting relevant tables and generating read-only SQL..."})
         scope = await self._resolve_tabular_scope(message, preset, filters)
         schema_cards = scope.get("cards") or []
         dataset_root = scope.get("dataset_root")
@@ -2631,9 +2634,9 @@ class RAGService:
         if dataset_root:
             fallback_filters["dataset_root"] = dataset_root
         if not schema_cards:
-            yield _sse("status", {"message": "No tabular schemas matched; searching local documents instead..."})
+            yield RagEvent("status", {"message": "No tabular schemas matched; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield ev
+                yield coerce_event(ev)
             return
         selected_dataset_id = str(schema_cards[0].get("dataset_id") or "")
         selected_dataset_root = str(schema_cards[0].get("dataset_root") or dataset_root or "")
@@ -2650,7 +2653,7 @@ class RAGService:
             )
         except Exception:
             entity_hints = ""
-        yield _sse("scope", {
+        yield RagEvent("scope", {
             "dataset_id": selected_dataset_id,
             "dataset_root": selected_dataset_root,
             "dataset_label": selected_dataset_label,
@@ -2686,24 +2689,24 @@ class RAGService:
             except Exception:
                 if _is_analytical_question(message):
                     async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="sql_generation_failed"):
-                        yield ev
+                        yield coerce_event(ev)
                 else:
-                    yield _sse("status", {"message": "The table query could not be generated; searching local documents instead..."})
+                    yield RagEvent("status", {"message": "The table query could not be generated; searching local documents instead..."})
                     async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                        yield ev
+                        yield coerce_event(ev)
                 return
             if cancel_check():
-                yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
             raw_sql = (resp.content or "").strip()
             if _is_no_match_response(raw_sql):
                 if _is_analytical_question(message):
                     async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                        yield ev
+                        yield coerce_event(ev)
                     return
-                yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield ev
+                    yield coerce_event(ev)
                 return
             sql_text = _extract_sql_from_text(resp.content)
         else:
@@ -2713,7 +2716,7 @@ class RAGService:
         semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
         if (not validation.ok or semantic_issue) and self.llm.enabled:
             repair_reason = validation.reason if not validation.ok else semantic_issue
-            yield _sse("sql_attempt", {
+            yield RagEvent("sql_attempt", {
                 "attempt": 0,
                 "stage": "preflight",
                 "sql": sql_text,
@@ -2730,25 +2733,25 @@ class RAGService:
             try:
                 resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
             except Exception:
-                yield _sse("status", {"message": "The table query could not be repaired; using the previous attempt."})
+                yield RagEvent("status", {"message": "The table query could not be repaired; using the previous attempt."})
             if resp2 is not None:
                 if cancel_check():
-                    yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                    yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                     return
                 if _is_no_match_response(str(resp2.content or "")):
                     if _is_analytical_question(message):
                         async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                            yield ev
+                            yield coerce_event(ev)
                         return
-                    yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                    yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
                     async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                        yield ev
+                        yield coerce_event(ev)
                     return
                 repaired_sql_text = _extract_sql_from_text(resp2.content)
                 validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
                 semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
                 if not validation.ok or semantic_issue:
-                    yield _sse("sql_attempt", {
+                    yield RagEvent("sql_attempt", {
                         "attempt": 0,
                         "stage": "preflight_repair",
                         "sql": repaired_sql_text,
@@ -2760,15 +2763,15 @@ class RAGService:
         if not validation.ok or semantic_issue:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="invalid_sql"):
-                    yield ev
+                    yield coerce_event(ev)
                 return
-            yield _sse("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
+            yield RagEvent("status", {"message": "Could not generate a safe tabular query; searching documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield ev
+                yield coerce_event(ev)
             return
         sql = validation.normalized_sql
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
         tool = DuckDBSQLTool(self.duckdb_path)
         result: dict[str, Any] | None = None
@@ -2780,7 +2783,7 @@ class RAGService:
         problem = "" if result is None else classify_result_problem(result, message)
         if result is None:
             problem = "execution_error"
-        yield _sse("sql_attempt", {
+        yield RagEvent("sql_attempt", {
             "attempt": 1,
             "sql": sql,
             "problem": problem,
@@ -2801,7 +2804,7 @@ class RAGService:
             except Exception:
                 diagnostics = ""
             if diagnostics:
-                yield _sse("sql_diagnostics", {"attempt": 1, "diagnostics": diagnostics})
+                yield RagEvent("sql_diagnostics", {"attempt": 1, "diagnostics": diagnostics})
             if problem == "execution_error":
                 problem_detail = f"execution error: {exec_error}"
             elif problem == "empty_result":
@@ -2826,27 +2829,27 @@ class RAGService:
             try:
                 resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
             except Exception:
-                yield _sse("status", {"message": "The table query repair failed; using the previous result."})
+                yield RagEvent("status", {"message": "The table query repair failed; using the previous result."})
             if resp3 is not None:
                 if cancel_check():
-                    yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                    yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                     return
                 raw_fixed = (resp3.content or "").strip()
                 if _is_no_match_response(raw_fixed):
                     if _is_analytical_question(message):
                         async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                            yield ev
+                            yield coerce_event(ev)
                         return
-                    yield _sse("status", {"message": "No relevant table matched; searching local documents instead..."})
+                    yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
                     async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                        yield ev
+                        yield coerce_event(ev)
                     return
                 fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
                 if fixed_validation.ok:
                     try:
                         fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
                         fixed_problem = classify_result_problem(fixed_result, message)
-                        yield _sse("sql_attempt", {
+                        yield RagEvent("sql_attempt", {
                             "attempt": 2,
                             "sql": fixed_validation.normalized_sql,
                             "problem": fixed_problem,
@@ -2858,7 +2861,7 @@ class RAGService:
                             result = fixed_result
                             sql = fixed_validation.normalized_sql
                     except Exception as exc:
-                        yield _sse("sql_attempt", {
+                        yield RagEvent("sql_attempt", {
                             "attempt": 2,
                             "sql": fixed_validation.normalized_sql,
                             "problem": "execution_error",
@@ -2869,17 +2872,17 @@ class RAGService:
         if result is None:
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):
-                    yield ev
+                    yield coerce_event(ev)
                 return
-            yield _sse("status", {"message": "The tabular query failed; searching local documents instead..."})
+            yield RagEvent("status", {"message": "The tabular query failed; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield ev
+                yield coerce_event(ev)
             return
         post_problem = classify_result_problem(result, message)
         if post_problem and post_problem != "zero_result" and _is_analytical_question(message):
             reason = "execution_failed" if post_problem == "execution_error" else post_problem
             async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason=reason):
-                yield ev
+                yield coerce_event(ev)
             return
         result_sql = str(result.get("sql") or sql)
         columns = list(result.get("columns") or [])
@@ -2894,26 +2897,26 @@ class RAGService:
             except Exception:
                 strong_matches = []
             if not strong_matches:
-                yield _sse("status", {"message": "No rows matched the selected table; searching local documents instead..."})
+                yield RagEvent("status", {"message": "No rows matched the selected table; searching local documents instead..."})
                 async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                    yield ev
+                    yield coerce_event(ev)
                 return
         if rows and len(rows) == 1 and columns and all(str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns):
             if _is_analytical_question(message):
                 async for ev in self._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
-                    yield ev
+                    yield coerce_event(ev)
                 return
-            yield _sse("status", {"message": "No matching table row found; searching local documents instead..."})
+            yield RagEvent("status", {"message": "No matching table row found; searching local documents instead..."})
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
-                yield ev
+                yield coerce_event(ev)
             return
         row_count = len(rows) if rows else int(result.get("row_count") or 0)
-        yield _sse("sql", {"sql": result_sql})
+        yield RagEvent("sql", {"sql": result_sql})
         payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}
         if cancel_check():
-            yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
             return
-        yield _sse("sql_result", payload)
+        yield RagEvent("sql_result", payload)
         referenced_cards = [
             c for c in schema_cards
             if c.get("table_name")
@@ -2937,11 +2940,11 @@ class RAGService:
             }
             for c in referenced_cards[:3]
         ]
-        yield _sse("citations", {"citations": citations})
+        yield RagEvent("citations", {"citations": citations})
         answer = self._format_sql_answer(message, columns, rows, citations)
-        yield _sse("token", {"text": answer})
+        yield RagEvent("token", {"text": answer})
         if self.verifier.mode != "off":
-            yield _sse("verification", {
+            yield RagEvent("verification", {
                 "mode": self.verifier.mode,
                 "stage": "skipped",
                 "verdict": "deterministic_sql",
@@ -2950,7 +2953,7 @@ class RAGService:
                 "llm_verdict": "",
                 "supporting_chunk_ids": [],
             })
-        yield _sse("confidence", compute_answer_confidence(
+        yield RagEvent("confidence", compute_answer_confidence(
             route="sql",
             outcome=None,
             supporting_citations=len(citations),
@@ -2962,7 +2965,7 @@ class RAGService:
         # Persist only Q/A citation IDs (no raw rows/chunks in history)
         ctx = await self.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=message, session_id=session_id, domain_profile=preset.key, n_ctx=self._n_ctx(), evidence_hits=[])
         self.context_manager.persist_turn(session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-        yield _sse("done", {
+        yield RagEvent("done", {
             "ok": True,
             "citations": citations,
             "sql": result_sql,

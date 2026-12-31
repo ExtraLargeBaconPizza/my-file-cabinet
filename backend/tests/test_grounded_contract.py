@@ -12,6 +12,8 @@ from backend.storage.sqlite_store import add_watched_folder, get_connection, ini
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
     events: list[tuple[str, dict]] = []
     for chunk in chunks:
+        if hasattr(chunk, "to_sse"):
+            chunk = chunk.to_sse()
         event = "message"
         data = ""
         for line in chunk.strip().splitlines():

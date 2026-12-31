@@ -20,6 +20,8 @@ from backend.storage.tabular_catalog import (
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
     events = []
     for chunk in chunks:
+        if hasattr(chunk, "to_sse"):
+            chunk = chunk.to_sse()
         event = "message"
         data = ""
         for line in chunk.strip().splitlines():

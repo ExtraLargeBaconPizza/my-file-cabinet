@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.inference.chat_priority import chat_priority
 from backend.inference.manager import get_inference_manager
+from backend.rag.events import RagEvent
 from backend.rag.service import RAGService
 from backend.runtime import get_cancel_registry
 from backend.storage.sqlite_store import (
@@ -36,10 +37,6 @@ class ChatRequest(BaseModel):
 
 class CancelChatRequest(BaseModel):
     request_id: str = Field(min_length=1)
-
-
-def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 @router.post("/chat/cancel")
@@ -101,37 +98,6 @@ def remove_chat_session(session_id: int):
         conn.close()
 
 
-async def _enrich_done(chunk: str, service: RAGService, message: str) -> str:
-    if not chunk.startswith("event: done"):
-        return chunk
-    _, _, payload = chunk.partition("data: ")
-    try:
-        data = json.loads(payload.strip())
-    except Exception:
-        return chunk
-    session_id = data.get("session_id")
-    if session_id is not None and not data.get("cancelled") and data.get("ok"):
-        try:
-            title = await service.ensure_chat_title(int(session_id), message)
-            if title:
-                data["title"] = title
-        except Exception:
-            pass
-    return _sse("done", data)
-
-
-def _extract_sse(chunk: str) -> tuple[str, dict[str, Any]] | None:
-    if not chunk.startswith("event: "):
-        return None
-    head, _, payload = chunk.partition("\ndata: ")
-    event = head.split("event: ", 1)[1].strip()
-    try:
-        data = json.loads(payload.strip())
-    except Exception:
-        return None
-    return event, data if isinstance(data, dict) else {}
-
-
 def _persist_stream_metadata(session_id: int, metadata: dict[str, Any]) -> None:
     conn = get_connection()
     try:
@@ -140,21 +106,25 @@ def _persist_stream_metadata(session_id: int, metadata: dict[str, Any]) -> None:
         conn.close()
 
 
-def _collect_metadata(chunk: str, metadata: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    extracted = _extract_sse(chunk)
-    if extracted is None:
-        return None, metadata
-    event, data = extracted
-    if event == "route":
-        metadata["route"] = data
-    elif event == "verification":
-        metadata["verification"] = data
-    elif event == "confidence":
-        metadata["confidence"] = data
-    elif event == "done":
+def _collect_metadata(event: RagEvent | str, metadata: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    if isinstance(event, str):
+        from backend.rag.sse import parse_sse_frame
+
+        parsed = parse_sse_frame(event)
+        if parsed is None:
+            return None, metadata
+        event = parsed
+    data = event.data
+    if event.name == "route":
+        metadata["route"] = dict(data)
+    elif event.name == "verification":
+        metadata["verification"] = dict(data)
+    elif event.name == "confidence":
+        metadata["confidence"] = dict(data)
+    elif event.name == "done":
         if isinstance(data.get("duration_seconds"), (int, float)):
             metadata["duration_seconds"] = float(data["duration_seconds"])
-        return data, metadata
+        return dict(data), metadata
     return None, metadata
 
 
@@ -182,9 +152,9 @@ async def chat(req: ChatRequest):
         message = "Your computer is using its graphics memory to finish indexing. Please wait for indexing to finish before asking a question."
 
         async def busy_stream():
-            yield _sse("status", {"message": "Indexing is using the GPU..."})
-            yield _sse("token", {"text": message})
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "error": message})
+            yield RagEvent("status", {"message": "Indexing is using the GPU..."}).to_sse()
+            yield RagEvent("token", {"text": message}).to_sse()
+            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], "error": message}).to_sse()
 
         return StreamingResponse(busy_stream(), media_type="text/event-stream")
     try:
@@ -193,9 +163,9 @@ async def chat(req: ChatRequest):
         message = f"The local model could not be started: {e}"
 
         async def error_stream():
-            yield _sse("status", {"message": "Starting local model..."})
-            yield _sse("token", {"text": message})
-            yield _sse("done", {"ok": False, "retryable": True, "citations": [], "error": str(e)})
+            yield RagEvent("status", {"message": "Starting local model..."}).to_sse()
+            yield RagEvent("token", {"text": message}).to_sse()
+            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], "error": str(e)}).to_sse()
 
         return StreamingResponse(error_stream(), media_type="text/event-stream")
     service = RAGService()
@@ -209,14 +179,14 @@ async def chat(req: ChatRequest):
         stream_metadata: dict[str, Any] = {}
         try:
             with chat_priority():
-                async for chunk in service.answer_stream(
+                async for event in service.answer_stream_events(
                     message=req.message,
                     session_id=req.session_id,
                     filters=req.filters,
                     cancel_check=cancel_check,
                     effort=req.effort,
                 ):
-                    done_data, stream_metadata = _collect_metadata(chunk, stream_metadata)
+                    done_data, stream_metadata = _collect_metadata(event, stream_metadata)
                     if done_data is not None and done_data.get("session_id") is not None and not done_data.get("cancelled") and done_data.get("ok"):
                         persisted = {
                             key: value
@@ -228,12 +198,23 @@ async def chat(req: ChatRequest):
                             await asyncio.to_thread(_persist_stream_metadata, int(done_data["session_id"]), persisted)
                         except Exception:
                             pass
-                    yield await _enrich_done(chunk, service, req.message)
+                    if event.name == "done":
+                        data = event.to_payload()
+                        session_id = data.get("session_id")
+                        if session_id is not None and not data.get("cancelled") and data.get("ok"):
+                            try:
+                                title = await service.ensure_chat_title(int(session_id), req.message)
+                                if title:
+                                    data["title"] = title
+                            except Exception:
+                                pass
+                        event = RagEvent("done", data)
+                    yield event.to_sse()
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield _sse("status", {"message": "The local backend hit a temporary error. You can retry."})
-            yield _sse("done", {"ok": False, "retryable": True, "error": str(e), "citations": []})
+            yield RagEvent("status", {"message": "The local backend hit a temporary error. You can retry."}).to_sse()
+            yield RagEvent("done", {"ok": False, "retryable": True, "error": str(e), "citations": []}).to_sse()
         finally:
             cancel_registry.discard(request_id)
 

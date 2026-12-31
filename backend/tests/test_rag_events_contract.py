@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from backend.rag import service as service_module
+from backend.rag.events import RagEvent
 from backend.rag.grounding import AnswerVerifier
 from backend.rag.prompts import get_domain_preset
 from backend.rag.router import RouteDecision
@@ -17,6 +18,8 @@ from backend.storage.sqlite_store import add_watched_folder, get_connection, ini
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
     events: list[tuple[str, dict]] = []
     for chunk in chunks:
+        if hasattr(chunk, "to_sse"):
+            chunk = chunk.to_sse()
         event = "message"
         data = ""
         for line in chunk.strip().splitlines():
@@ -340,3 +343,33 @@ def test_retryable_failure_event_contract(tmp_path: Path):
     done = _done(events)
     assert done["ok"] is False and done["retryable"] is True
     assert not any(name == "token" for name in _names(events))
+
+
+def test_answer_stream_events_yields_typed_events(tmp_path: Path):
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    svc = RAGService(llm=_ExplodingLLM(), sqlite_path=db)
+
+    async def collect_events():
+        return [event async for event in svc.answer_stream_events(message="hello")]
+
+    events = asyncio.run(collect_events())
+    assert all(isinstance(event, RagEvent) for event in events)
+    assert [event.name for event in events] == ["route", "token", "done"]
+    assert events[0].data["intent"] == "META"
+    assert isinstance(events[-1].data["duration_seconds"], (int, float))
+
+
+def test_chat_collect_metadata_accepts_typed_events():
+    from backend.api.chat import _collect_metadata
+
+    metadata: dict = {}
+    done, metadata = _collect_metadata(RagEvent("route", {"intent": "DIRECT_LOOKUP"}), metadata)
+    assert done is None and metadata["route"]["intent"] == "DIRECT_LOOKUP"
+    done, metadata = _collect_metadata(RagEvent("verification", {"verdict": "pass"}), metadata)
+    done, metadata = _collect_metadata(RagEvent("confidence", {"level": "high"}), metadata)
+    done, metadata = _collect_metadata(RagEvent("done", {"ok": True, "duration_seconds": 12.5}), metadata)
+    assert done["duration_seconds"] == 12.5
+    assert metadata["duration_seconds"] == 12.5
+    assert metadata["verification"]["verdict"] == "pass"
+    assert metadata["confidence"]["level"] == "high"

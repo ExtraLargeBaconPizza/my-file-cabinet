@@ -197,7 +197,7 @@ def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monke
             events.append(ev)
         return events
 
-    events = asyncio.run(run())
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     joined = "\n".join(events)
     assert "event: sql" in joined
     assert "event: sql_result" in joined
@@ -207,6 +207,8 @@ def test_rag_service_tabular_stream_executes_validated_sql(tmp_path: Path, monke
 
 
 def _parse_sse_event(chunk: str) -> tuple[str, dict]:
+    if hasattr(chunk, "to_sse"):
+        chunk = chunk.to_sse()
     event = "message"
     data = ""
     for line in chunk.strip().splitlines():
@@ -431,7 +433,7 @@ def test_rag_service_tabular_stream_falls_back_when_empty_result_has_no_strong_m
             )
         ]
 
-    events = asyncio.run(run())
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     assert called["fallback"] is True
     assert all("event: sql_result" not in ev for ev in events)
     assert any("searching local documents instead" in ev for ev in events)
@@ -515,7 +517,7 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
             )
         ]
 
-    events = asyncio.run(run())
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     joined = "\n".join(events)
     assert llm.calls == 2
     assert "Diagnostics:" in llm.prompts[1]
@@ -635,7 +637,7 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
             )
         ]
 
-    events = asyncio.run(run())
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     assert called["fallback"] is False
     assert all("event: sql_result" not in ev for ev in events)
     assert any("could not compute" in ev for ev in events)
@@ -774,7 +776,7 @@ def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tm
             )
         ]
 
-    events = asyncio.run(run())
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     assert any("could not compute" in ev for ev in events)
     assert "fallback_blocked" in events[-1]
     assert "sql_generation_failed" in events[-1]

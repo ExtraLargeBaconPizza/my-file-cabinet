@@ -58,6 +58,8 @@ def _citation(chunk_id: str, text: str, *, file_id: int = 1, page: int = 1, path
 def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
     events = []
     for chunk in chunks:
+        if hasattr(chunk, "to_sse"):
+            chunk = chunk.to_sse()
         event = "message"
         data = ""
         for line in chunk.strip().splitlines():
