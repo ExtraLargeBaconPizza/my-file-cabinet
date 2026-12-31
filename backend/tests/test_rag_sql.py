@@ -640,3 +640,25 @@ def test_rag_service_tabular_stream_refuses_analytical_sql_failure_without_retri
     assert all("event: sql_result" not in ev for ev in events)
     assert any("could not compute" in ev for ev in events)
     assert "fallback_blocked" in events[-1]
+
+
+def test_sql_helpers_handle_non_finite_duplicate_and_derived_cases():
+    from backend.rag.service import _format_sql_value
+    from backend.rag.sql_tool import (
+        calculation_guidance,
+        classify_result_problem,
+        dedupe_result_rows,
+        sql_semantic_issue,
+    )
+
+    assert classify_result_problem({"columns": ["x"], "rows": [{"x": float("inf")}]}, "what is x") == "non_finite_result"
+    rows = [{"n": -1266}, {"n": -1266}]
+    assert dedupe_result_rows(rows) == [{"n": -1266}]
+    q = "How much did net financing costs increase by between 2018 and 2019?"
+    assert _format_sql_value(-1266, "n", q) == "1,266"
+    assert _format_sql_value(24.69, "pct", "what percentage of total comes from canada?") == "24.69%"
+    per_q = "what is the average payment volume per transaction for american express?"
+    issue = sql_semantic_issue("SELECT AVG(payments) AS average_payment_volume_per_transaction FROM t", per_q)
+    assert "divide" in issue
+    assert "denominator" in calculation_guidance("what percentage of revenue comes from widgets?")
+    assert "average per" in calculation_guidance(per_q).lower() or "per unit" in calculation_guidance(per_q).lower()

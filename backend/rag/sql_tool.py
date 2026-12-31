@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import threading
 from dataclasses import dataclass
@@ -413,6 +414,58 @@ def _strip_select_alias(item: str) -> tuple[str, str]:
     return text, ""
 
 
+def calculation_guidance(question: str) -> str:
+    q = str(question or "")
+    ql = q.lower()
+    guidance: list[str] = []
+    if re.search(r"\b(?:percent\w*|percentage|ratio|proportion|fraction)\b", ql):
+        guidance.append(
+            "For a percentage/ratio, compute an explicit numerator divided by the exact denominator named in the question; multiply by 100 for percent."
+        )
+    if re.search(r"\baverage\b.{0,70}\bper\b|\bper\s+(?:transaction|share|unit|item|day|month|year|customer|patient)\b", ql):
+        guidance.append(
+            "For an average per unit/transaction, divide the total numerator by the matching denominator column or count; do not just average the numerator column."
+        )
+    if re.search(r"\b(?:increase|decrease|change|growth|decline)\b", ql) and re.search(r"\b(?:19|20)\d{2}\b|\bbetween\b|\bfrom\b", ql):
+        guidance.append(
+            "Select the rows/columns for the exact two periods and compute the year-over-year change; when the question asks how much an increase/decrease was, report the positive magnitude of that change."
+        )
+    if re.search(r"\b(?:total|sum|combined|aggregate)\b", ql):
+        guidance.append(
+            "For a total, sum the matching rows once; avoid duplicate matches by filtering exact row labels and aggregating in a single query."
+        )
+    if guidance:
+        return "\n".join(f"- {item}" for item in guidance)
+    return ""
+
+
+def dedupe_result_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows or []:
+        try:
+            key = repr(sorted((str(k), str(v)) for k, v in row.items()))
+        except Exception:
+            key = repr(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
+
+
+def _has_non_finite_result(result: dict[str, Any] | None) -> bool:
+    for row in (result or {}).get("rows") or []:
+        for value in row.values():
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, float) and not math.isfinite(value):
+                return True
+            if isinstance(value, str) and value.strip().lower() in {"inf", "-inf", "nan", "+inf", "infinity", "-infinity"}:
+                return True
+    return False
+
+
 def sql_semantic_issue(sql: str, question: str) -> str:
     """Return a short issue description for common semantic SQL generation errors."""
     q = str(question or "").lower()
@@ -445,6 +498,12 @@ def sql_semantic_issue(sql: str, question: str) -> str:
             return (
                 "the compared result columns use identical expressions; compute each "
                 "compared group with its own distinct filter/aggregation"
+            )
+    if re.search(r"\baverage\b.{0,70}\bper\b", q) and re.search(r"\bavg\s*\(", sql, re.IGNORECASE):
+        if "/" not in sql:
+            return (
+                "the question asks for an average per unit/transaction; divide the relevant total "
+                "numerator by the matching denominator rather than averaging only the numerator column"
             )
     if re.search(r"\b(most recent|latest|earliest)\b", q) and re.search(
         r"\b(observation|observations|reading|readings|measurement|measurements|value|values)\b", q
@@ -496,6 +555,8 @@ def classify_result_problem(result: dict[str, Any] | None, question: str = "") -
         return "empty_result"
     if columns and all(all(row.get(col) is None for row in rows) for col in columns):
         return "all_null_result"
+    if _has_non_finite_result(result):
+        return "non_finite_result"
     if columns and all(
         all(_is_zeroish_result_value(row.get(col)) for col in columns)
         for row in rows

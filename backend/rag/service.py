@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
 from datetime import date
@@ -20,7 +21,9 @@ from backend.rag.router import IntentRouter
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
     DuckDBSQLTool,
+    calculation_guidance,
     classify_result_problem,
+    dedupe_result_rows,
     relationships_prompt,
     sql_semantic_issue,
     validate_read_only_sql,
@@ -36,6 +39,42 @@ from backend.storage.sqlite_store import (
 
 def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+_PERCENT_QUESTION_RE = re.compile(r"\b(?:percent\w*|percentage)\b", re.IGNORECASE)
+_MAGNITUDE_QUESTION_RE = re.compile(
+    r"\b(?:increase|decrease|decline|grow|growth)\b.{0,80}\bby\b"
+    r"|\bhow much\b.{0,120}\b(?:increase|decrease|grow|decline)\b",
+    re.IGNORECASE,
+)
+
+
+def _format_sql_value(value: Any, column: str, question: str) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if not math.isfinite(number):
+            return str(value)
+        if number < 0 and _MAGNITUDE_QUESTION_RE.search(str(question or "")):
+            number = abs(number)
+        if number.is_integer():
+            text = f"{int(number):,}"
+        else:
+            rounded = round(number, 6)
+            text = f"{rounded:,.6f}".rstrip("0").rstrip(".")
+        percent_column = bool(re.search(r"percent|pct|ratio|rate|share|proportion", str(column or ""), re.IGNORECASE))
+        if _PERCENT_QUESTION_RE.search(str(question or "")) and (
+            percent_column or str(column or "").strip().lower() in {"value", "result"}
+        ):
+            text += "%"
+        return text
+    text = str(value)
+    if text.strip().lower() in {"inf", "-inf", "nan", "+inf", "infinity", "-infinity"}:
+        return text
+    return text
 
 
 def _table_name_for(file_id: Any, sheet_name: Any) -> str:
@@ -2410,17 +2449,20 @@ class RAGService:
         allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
         schema_text = "\n\n".join(c["text"] for c in schema_cards)
         rel_text = relationships_prompt(schema_cards)
+        guidance = calculation_guidance(message)
         sys = SQL_SYSTEM_PROMPT
+        sql_max_tokens = 1800 if deep else 1200
         user = (
             f"Question:\n{message}\n\nSelected dataset: {selected_dataset_root or 'unknown'}\n\n"
             f"Available table schemas:\n{schema_text}"
             + (f"\n\nLikely joins (only use joins implied by the question):\n{rel_text}" if rel_text else "")
             + (f"\n\nResolved entity matches (authoritative; use these exact stored values):\n{entity_hints}" if entity_hints else "")
+            + (f"\n\nCalculation guidance:\n{guidance}" if guidance else "")
             + "\n\nSQL:"
         )
         sql_text = ""
         if self.llm.enabled:
-            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
+            resp = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -2456,7 +2498,7 @@ class RAGService:
                 + f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
                 "Return corrected SQL only, or NO_MATCH if no table fits."
             )
-            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
+            resp2 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -2548,7 +2590,7 @@ class RAGService:
                 "when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately. "
                 "Return all requested facts in one row when possible."
             )
-            resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=1200, enable_thinking=False)
+            resp3 = await self.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": fix_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
             if cancel_check():
                 yield _sse("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -2604,7 +2646,7 @@ class RAGService:
             return
         result_sql = str(result.get("sql") or sql)
         columns = list(result.get("columns") or [])
-        rows = list(result.get("rows") or [])
+        rows = dedupe_result_rows(list(result.get("rows") or []))
         if not rows:
             try:
                 strong_matches = await asyncio.to_thread(
@@ -2628,7 +2670,7 @@ class RAGService:
             async for ev in self._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="brief", effort=effort):
                 yield ev
             return
-        row_count = int(result.get("row_count") or len(rows))
+        row_count = len(rows) if rows else int(result.get("row_count") or 0)
         yield _sse("sql", {"sql": result_sql})
         payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}
         if cancel_check():
@@ -2699,10 +2741,18 @@ class RAGService:
             cite = f" [[cite:{c['file_id']}:{c['page_number']}:{c['chunk_id']}]]"
         if not rows:
             return f"No matching rows were found for that query.{cite}"
-        preview = rows[:10]
+        preview = dedupe_result_rows(rows)[:10]
         lines = [f"SQL result for: {question}{cite}", "Columns: " + ", ".join(columns)]
         for r in preview:
-            lines.append("- " + ", ".join(f"{k}={r.get(k)}" for k in columns))
+            lines.append(
+                "- "
+                + ", ".join(
+                    f"{k}={_format_sql_value(r.get(k), str(k), question)}"
+                    for k in columns
+                )
+            )
+        if len(preview) == 1 and len(columns) == 1:
+            lines.append("Result: " + _format_sql_value(preview[0].get(columns[0]), str(columns[0]), question))
         if len(rows) > len(preview):
             lines.append(f"(Showing {len(preview)} of {len(rows)} rows)")
         return "\n".join(lines)
