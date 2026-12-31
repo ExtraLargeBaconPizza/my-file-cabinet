@@ -60,6 +60,7 @@ def ensure_duckdb_schema(conn) -> None:
         ("table_index", "table_index INTEGER"),
         ("bbox_json", "bbox_json TEXT"),
         ("context_text", "context_text TEXT"),
+        ("row_labels_json", "row_labels_json TEXT"),
     ]:
         try:
             conn.execute(f"ALTER TABLE tabular_files ADD COLUMN IF NOT EXISTS {ddl}")

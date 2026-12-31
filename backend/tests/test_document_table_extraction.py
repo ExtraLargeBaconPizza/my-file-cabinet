@@ -501,3 +501,41 @@ def test_rows_to_table_rejects_pdf_noise_without_two_numeric_columns():
     table = rows_to_table(financial, "statement", min_data_rows=2, min_numeric_columns=2)
     assert table is not None
     assert table["rows"][0]["c_2024"] == 100
+
+
+def _pipe_table_with_context(raw: str):
+    from backend.ingestion.parsers.table_extract import extract_pipe_tables
+
+    return extract_pipe_tables(raw, name_prefix="ctx")
+
+
+def test_pipe_tables_include_preceding_context_and_row_labels():
+    raw = (
+        "total purchase commitments are as follows: .\n\n"
+        "Table:\n"
+        " | ( in thousands )\n"
+        "2010 | $ 6951\n"
+        "2011 | 5942\n"
+        "thereafter | 25048\n"
+    )
+    tables = _pipe_table_with_context(raw)
+    assert tables
+    table = tables[0]
+    assert "purchase commitments" in table["context_text"]
+    assert "2010" in table["row_labels"]
+    assert "thereafter" in table["row_labels"]
+
+
+def test_rows_to_table_combines_stacked_header_rows():
+    from backend.ingestion.parsers.table_extract import rows_to_table
+
+    rows = [
+        ["", "Derivatives", ""],
+        ["Item", "Notional", "Fair value"],
+        ["Contract A", "1,000", "200"],
+        ["Contract B", "2,000", "350"],
+    ]
+    table = rows_to_table(rows, "stacked")
+    assert table is not None
+    assert table["columns"] == ["item", "derivatives_notional", "fair_value"]
+    assert table["rows"][0]["derivatives_notional"] == 1000

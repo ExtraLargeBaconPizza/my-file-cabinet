@@ -133,6 +133,90 @@ def _is_value_header_row(row: list[str]) -> bool:
     return len(row) == 2 and not row[0] and bool(row[1]) and bool(_UNIT_NOTE_RE.search(row[1]))
 
 
+def _looks_like_units_row(row: list[str]) -> bool:
+    values = [cell for cell in row if cell]
+    if len(values) < 2:
+        return False
+    if not all(re.fullmatch(r"[\s$€£¥()%A-Za-z]{1,16}", value) for value in values):
+        return False
+    return any(re.search(r"[$€£¥%]", value) for value in values)
+
+
+def _row_looks_numeric_data(row: list[str]) -> bool:
+    for cell in row:
+        coerced = _coerce_cell(cell)
+        if not isinstance(coerced, (int, float)):
+            continue
+        if isinstance(coerced, int) and 1900 <= coerced <= 2100:
+            continue
+        return True
+    return False
+
+
+def _is_leading_title_row(row: list[str]) -> bool:
+    nonempty = [index for index, cell in enumerate(row) if cell]
+    return len(nonempty) == 1 and nonempty[0] == 0
+
+
+def _combine_header_rows(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
+    if len(rows) < 3 or _is_value_header_row(rows[0]):
+        return rows[0], rows[1:]
+    first = rows[0]
+    second = rows[1]
+    if _row_looks_numeric_data(second) or _looks_like_units_row(second):
+        return first, rows[1:]
+    first_filled = sum(1 for cell in first if cell)
+    second_filled = sum(1 for cell in second if cell)
+    if not any(not cell for cell in first) or second_filled <= first_filled:
+        return first, rows[1:]
+    merged: list[str] = []
+    for left, right in zip(first, second):
+        left_text = _cell_text(left)
+        right_text = _cell_text(right)
+        if left_text and right_text and left_text.lower() != right_text.lower():
+            merged.append(f"{left_text} {right_text}")
+        elif left_text:
+            merged.append(left_text)
+        else:
+            merged.append(right_text)
+    return merged, rows[2:]
+
+
+def _extract_row_labels(data_rows: list[list[Any]]) -> list[str]:
+    labels: list[str] = []
+    seen: set[str] = set()
+    for row in data_rows:
+        if not row:
+            continue
+        text = _cell_text(row[0])
+        if not text or text in seen:
+            continue
+        if re.fullmatch(r"\d+", text) and not re.fullmatch(r"(?:19|20)\d{2}", text):
+            continue
+        seen.add(text)
+        labels.append(text[:120])
+        if len(labels) >= 120:
+            break
+    return labels
+
+
+def _context_before_table(lines: list[str], start: int) -> str:
+    index = start - 1
+    while index >= 0:
+        line = _cell_text(lines[index])
+        if not line or line.lower().startswith("table:"):
+            index -= 1
+            continue
+        if "|" in lines[index]:
+            index -= 1
+            continue
+        if len(line) < 8:
+            index -= 1
+            continue
+        return line[:300]
+    return ""
+
+
 def _quality_ok(rows: list[list[str]], *, min_data_rows: int = 1, require_numeric: bool = False) -> bool:
     if len(rows) < min_data_rows + 1:
         return False
@@ -187,20 +271,21 @@ def rows_to_table(
     if not normalized or len(normalized[0]) < 2:
         return None
     if trim_sparse:
-        while len(normalized) > 2 and _is_sparse_row(normalized[0]) and not _is_value_header_row(normalized[0]):
+        while len(normalized) > 2 and _is_leading_title_row(normalized[0]):
             normalized.pop(0)
         while len(normalized) > 2 and _is_sparse_row(normalized[-1]) and not _is_value_header_row(normalized[-1]):
             normalized.pop()
-    if not _quality_ok(normalized, min_data_rows=min_data_rows, require_numeric=require_numeric):
+    raw_header, data_source = _combine_header_rows(normalized)
+    working = [raw_header] + data_source
+    if not _quality_ok(working, min_data_rows=min_data_rows, require_numeric=require_numeric):
         return None
-    raw_header = normalized[0]
     if _UNIT_NOTE_RE.search(raw_header[0] or "") and any(_YEAR_HEADER_RE.match(cell) for cell in raw_header[1:]):
         context_text = f"{raw_header[0]} {context_text}".strip()
     elif len(raw_header) == 2 and _UNIT_NOTE_RE.search(raw_header[1] or ""):
         context_text = f"{raw_header[1]} {context_text}".strip()
     header = _header_names(raw_header)
     data_rows: list[list[Any]] = []
-    for row in normalized[1:]:
+    for row in data_source:
         data_rows.append([_coerce_cell(cell) for cell in row])
     if not data_rows:
         return None
@@ -222,6 +307,7 @@ def rows_to_table(
     table["table_index"] = int(table_index or 0)
     table["context_text"] = _cell_text(context_text)[:1000]
     table["bbox_json"] = bbox_json if isinstance(bbox_json, str) else "[]"
+    table["row_labels"] = _extract_row_labels(data_source)
     return table
 
 
@@ -280,6 +366,7 @@ def extract_pipe_tables(text: str, *, name_prefix: str = "table") -> list[dict[s
                     normalized,
                     f"{name_prefix}_table_{table_no}",
                     extraction_method="text_pipe",
+                    context_text=_context_before_table(lines, idx),
                     table_index=table_no,
                 )
                 if table:

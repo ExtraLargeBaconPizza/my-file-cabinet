@@ -400,8 +400,8 @@ def _store_tabular_in_duckdb(
                             table_name, dataset_id, dataset_root, folder_id, content_hash,
                             extractor_version, columns_json, profiles_json, catalog_version,
                             source_kind, extraction_method, page_number, page_end, table_index,
-                            bbox_json, context_text
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            bbox_json, context_text, row_labels_json
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             int(file_id),
@@ -425,6 +425,7 @@ def _store_tabular_in_duckdb(
                             table_index,
                             bbox_json,
                             str(table.get("context_text") or ""),
+                            json_dumps(table.get("row_labels") or []),
                         ),
                     )
                     if rows:

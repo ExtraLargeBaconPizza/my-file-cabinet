@@ -94,7 +94,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                                table_name, dataset_id, dataset_root, folder_id,
                                content_hash, columns_json, profiles_json,
                                source_kind, extraction_method, page_number, page_end,
-                               table_index, bbox_json, context_text
+                               table_index, bbox_json, context_text, row_labels_json
                         FROM tabular_files
                         WHERE dataset_id = ?
                         ORDER BY file_path, sheet_name
@@ -110,7 +110,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                                    table_name, dataset_id, dataset_root, folder_id,
                                    content_hash, columns_json, profiles_json,
                                    source_kind, extraction_method, page_number, page_end,
-                                   table_index, bbox_json, context_text
+                                   table_index, bbox_json, context_text, row_labels_json
                             FROM tabular_files
                             ORDER BY file_path, sheet_name
                             LIMIT ?
@@ -124,7 +124,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                                table_name, dataset_id, dataset_root, folder_id,
                                content_hash, columns_json, profiles_json,
                                source_kind, extraction_method, page_number, page_end,
-                               table_index, bbox_json, context_text
+                               table_index, bbox_json, context_text, row_labels_json
                         FROM tabular_files
                         ORDER BY file_path, sheet_name
                         LIMIT ?
@@ -152,7 +152,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                         """,
                         (max(1, int(limit)),),
                     ).fetchall()
-                rows = [tuple(r) + (None,) * 14 for r in legacy_rows]
+                rows = [tuple(r) + (None,) * 15 for r in legacy_rows]
             all_relationships: list[dict[str, Any]] = []
             try:
                 rel_rows = conn.execute(
@@ -177,7 +177,8 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                  stored_table_name, stored_dataset_id, stored_dataset_root, folder_id,
                  content_hash, columns_json, profiles_json,
                  stored_source_kind, stored_extraction_method, stored_page_number,
-                 stored_page_end, stored_table_index, stored_bbox_json, stored_context_text) in rows:
+                 stored_page_end, stored_table_index, stored_bbox_json, stored_context_text,
+                 stored_row_labels_json) in rows:
                 if file_id is None:
                     continue
                 table_name = str(stored_table_name or legacy_table_name(file_id, sheet_name))
@@ -190,6 +191,11 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                 table_index = int(stored_table_index or 0)
                 bbox_json = str(stored_bbox_json or "[]")
                 context_text = str(stored_context_text or "")
+                try:
+                    parsed_row_labels = json.loads(stored_row_labels_json or "[]") or []
+                except Exception:
+                    parsed_row_labels = []
+                row_labels = [str(label) for label in parsed_row_labels if str(label).strip()][:120]
                 try:
                     header_map = json.loads(headers_json or "{}") or {}
                 except Exception:
@@ -266,6 +272,9 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     text += f"\nPage: {page_number}" + (f"-{page_end}" if page_end and page_end != page_number else "")
                 if context_text:
                     text += f"\nContext: {context_text[:500]}"
+                if row_labels:
+                    label_text = "; ".join(row_labels[:30])
+                    text += f"\nRow labels: {label_text[:800]}"
                 if display_cols:
                     text += "\nColumns:\n- " + "\n- ".join(display_cols)
                 if prompt_sample_lines:
@@ -295,6 +304,7 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     "table_index": table_index,
                     "bbox_json": bbox_json,
                     "context_text": context_text,
+                    "row_labels": row_labels,
                 })
     except Exception:
         pass
@@ -461,6 +471,9 @@ def _table_sample_tokens(card: dict[str, Any]) -> set[str]:
             parts.append(" ".join(f"{k} {v}" for k, v in row.items()))
         else:
             parts.append(str(row))
+    row_labels = [str(label) for label in (card.get("row_labels") or []) if str(label).strip()]
+    if row_labels:
+        parts.append(" ".join(row_labels[:120]))
     if not parts:
         text = str(card.get("text") or "")
         if "Sample rows:" in text:
@@ -631,6 +644,7 @@ def _card_record_details(query: str, card: dict[str, Any]) -> dict[str, Any]:
     columns = " ".join(
         [str(x) for x in (card.get("column_names") or [])]
         + [str(x) for x in (card.get("column_headers") or [])]
+        + [str(x) for x in (card.get("row_labels") or [])]
     )
     meta_words = _record_tokens(identity)
     col_words = _record_tokens(columns)
