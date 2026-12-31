@@ -271,6 +271,7 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 _DECISIVE_HEURISTIC_REASONS = frozenset({
     "heuristic: tabular analytics",
     "heuristic: non-question request (grounded lookup)",
+    "heuristic: definitional question",
 })
 
 

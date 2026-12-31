@@ -1719,9 +1719,8 @@ class RAGService:
         topics = extract_requested_topics(message)
         queries = [retrieval_query or message]
         for topic in topics:
-            candidate = f"{topic} {retrieval_query}".strip() if retrieval_query else topic
-            if candidate not in queries:
-                queries.append(candidate)
+            if topic not in queries:
+                queries.append(topic)
         merged: dict[str, Any] = {}
         results: list[dict[str, Any]] = []
         top_k = 16 if not deep else 20

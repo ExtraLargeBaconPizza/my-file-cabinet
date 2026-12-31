@@ -114,6 +114,16 @@ def split_transcript_blocks(
     header, turns = _transcript_turns(text)
     if len(turns) < 4:
         return []
+    speaker_counts: dict[str, int] = {}
+    for turn in turns:
+        match = _TRANSCRIPT_SPEAKER_RE.match(turn)
+        if not match:
+            continue
+        label = match.group(1).strip().lower()
+        speaker_counts[label] = speaker_counts.get(label, 0) + 1
+    has_transcript_header = any("transcript" in line.lower() or "topics:" in line.lower() for line in header)
+    if not has_transcript_header and max(speaker_counts.values(), default=0) < 2:
+        return []
     header_text = "\n".join(header[:4])
     units: list[str] = []
     for turn in turns:

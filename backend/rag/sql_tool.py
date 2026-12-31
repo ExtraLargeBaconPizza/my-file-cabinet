@@ -27,6 +27,8 @@ _TABLE_LIKE_RE = re.compile(r"\b(?:tbl_\d+_[A-Za-z0-9_]+|tabular_files|tabular_r
 
 def _json_safe_value(value: Any) -> Any:
     if value is None or isinstance(value, (str, bool, int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
         return value
     if isinstance(value, Decimal):
         if not value.is_finite():

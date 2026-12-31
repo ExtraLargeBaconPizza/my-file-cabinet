@@ -770,12 +770,11 @@ class DocumentParser(BaseParser):
                         ).strip()
                     else:
                         cell_text = " ".join("".join(cell.itertext()).split())
-                    for _ in range(min(repeat_cols, max(1, col_limit - len(cells)))):
-                        cells.append(cell_text)
-                        if len(cells) >= col_limit:
-                            break
-                    if len(cells) >= col_limit:
+                    remaining = col_limit - len(cells)
+                    if remaining <= 0:
                         break
+                    for _ in range(min(repeat_cols, remaining)):
+                        cells.append(cell_text)
                 if any(str(value).strip() for value in cells):
                     for _ in range(repeat_rows):
                         rows.append(list(cells))

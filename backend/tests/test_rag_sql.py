@@ -662,3 +662,11 @@ def test_sql_helpers_handle_non_finite_duplicate_and_derived_cases():
     assert "divide" in issue
     assert "denominator" in calculation_guidance("what percentage of revenue comes from widgets?")
     assert "average per" in calculation_guidance(per_q).lower() or "per unit" in calculation_guidance(per_q).lower()
+
+
+def test_json_safe_value_converts_non_finite_floats_to_strings():
+    from backend.rag.sql_tool import _json_safe_value
+
+    assert _json_safe_value(float("inf")) == "inf"
+    assert _json_safe_value(float("nan")) == "nan"
+    assert _json_safe_value(1.5) == 1.5

@@ -331,3 +331,10 @@ def test_transcript_chunking_preserves_turns_and_topic_header():
     assert all("Topics: Efficacy of the law" in chunk for chunk in chunks)
     assert any("Barry Hughes:" in chunk for chunk in chunks)
     assert any("Sian Gwenllian AM:" in chunk for chunk in chunks)
+
+
+def test_transcript_chunking_ignores_plain_field_forms():
+    from backend.ingestion.indexer import split_transcript_blocks
+
+    text = "Name: Jane Doe\nDate: 2024-01-02\nAddress: 1 Main St\nPhone: 555-0100\n"
+    assert split_transcript_blocks(text) == []
