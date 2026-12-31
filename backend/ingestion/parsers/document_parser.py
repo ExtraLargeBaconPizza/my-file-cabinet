@@ -497,6 +497,8 @@ class DocumentParser(BaseParser):
                 name_prefix=name_prefix,
                 extraction_method="pdf",
                 merge_continuations=True,
+                min_data_rows=2,
+                min_numeric_columns=2,
             )
             tables.extend(pdf_tables)
             blocks.extend(schema_blocks)

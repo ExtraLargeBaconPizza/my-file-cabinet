@@ -180,6 +180,7 @@ def rows_to_table(
     table_index: int = 0,
     min_data_rows: int = 1,
     require_numeric: bool = False,
+    min_numeric_columns: int = 0,
     trim_sparse: bool = True,
 ) -> dict[str, Any] | None:
     normalized = _clean_matrix(rows)
@@ -207,6 +208,13 @@ def rows_to_table(
     from backend.ingestion.parsers.tabular_parser import TabularParser
 
     table = TabularParser()._df_to_table(frame, sheet_name)
+    if min_numeric_columns:
+        numeric_columns = sum(
+            1 for value in (table.get("duckdb_types") or {}).values()
+            if str(value).upper() in {"BIGINT", "DOUBLE", "FLOAT", "INTEGER", "DECIMAL"}
+        )
+        if numeric_columns < min_numeric_columns:
+            return None
     table["source_kind"] = source_kind
     table["extraction_method"] = extraction_method or source_kind
     table["page_number"] = int(page_number or 0)
@@ -352,6 +360,8 @@ def tables_from_row_groups(
     extraction_method: str = "",
     source_kind: str = "document_extracted",
     merge_continuations: bool = False,
+    min_data_rows: int = 1,
+    min_numeric_columns: int = 0,
 ) -> tuple[list[dict[str, Any]], list[Any]]:
     groups: list[dict[str, Any]] = []
     for entry in row_groups:
@@ -423,6 +433,8 @@ def tables_from_row_groups(
             context_text=str(group.get("context_text") or ""),
             bbox_json=group.get("bbox_json") or "[]",
             table_index=len(tables) + 1,
+            min_data_rows=min_data_rows,
+            min_numeric_columns=min_numeric_columns,
         )
         if not table:
             continue
@@ -600,6 +612,8 @@ def extract_ocr_tables(
             context_text=context_text,
             table_index=table_no,
             require_numeric=True,
+            min_data_rows=2,
+            min_numeric_columns=2,
         )
         if not table:
             continue

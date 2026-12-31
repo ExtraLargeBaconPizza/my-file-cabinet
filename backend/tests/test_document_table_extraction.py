@@ -481,3 +481,23 @@ def test_pipe_table_recognizes_value_columns_and_unit_notes():
     year_tables = extract_pipe_tables(years, name_prefix="stmt")
     assert year_tables[0]["columns"] == ["item", "c_2019", "c_2018"]
     assert year_tables[0]["rows"][0]["item"] == "Operating income"
+
+
+def test_rows_to_table_rejects_pdf_noise_without_two_numeric_columns():
+    from backend.ingestion.parsers.table_extract import rows_to_table
+
+    rows = [
+        ["Inspection item", "Status", "Note"],
+        ["Roof", "OK", "x"],
+        ["Plumbing", "OK", "x"],
+    ]
+    assert rows_to_table(rows, "noise", min_data_rows=2, min_numeric_columns=2) is None
+
+    financial = [
+        ["Item", "2024", "2023"],
+        ["Revenue", "100", "90"],
+        ["Cost", "40", "35"],
+    ]
+    table = rows_to_table(financial, "statement", min_data_rows=2, min_numeric_columns=2)
+    assert table is not None
+    assert table["rows"][0]["c_2024"] == 100
