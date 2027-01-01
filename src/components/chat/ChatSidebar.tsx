@@ -38,7 +38,7 @@ export function ChatSidebar({
     <aside
       className={cx(
         "flex shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-[width] duration-200 ease-out",
-        collapsed ? "w-[52px]" : "w-60"
+        collapsed ? "w-[3.25rem]" : "w-60"
       )}
     >
       <div className="flex h-12 shrink-0 items-center justify-end border-b border-line px-2">
@@ -63,7 +63,7 @@ export function ChatSidebar({
           aria-label="New chat"
           title="New chat"
           className={cx(
-            "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand pl-[9px] pr-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+            "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand pl-[calc(0.625rem-1px)] pr-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
             collapsed ? "w-9" : "w-full"
           )}
         >

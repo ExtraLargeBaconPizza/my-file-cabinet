@@ -3,8 +3,10 @@ import { getHardware, getSettings, type HardwareResponse, type Settings } from "
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
+export type FontSizePreference = "small" | "medium" | "large";
 
 const THEME_STORAGE_KEY = "myfilecabinet_theme";
+const FONT_SIZE_STORAGE_KEY = "myfilecabinet_font_size";
 
 function resolveTheme(preference: ThemePreference): ResolvedTheme {
   if (preference === "light" || preference === "dark") return preference;
@@ -22,13 +24,25 @@ function readThemePreference(): ThemePreference {
   return "system";
 }
 
+function readFontSizePreference(): FontSizePreference {
+  try {
+    const stored = window.localStorage.getItem(FONT_SIZE_STORAGE_KEY);
+    if (stored === "small" || stored === "medium" || stored === "large") return stored;
+  } catch {
+    /* storage unavailable */
+  }
+  return "medium";
+}
+
 type AppState = {
   settings: Settings | null;
   hardware: HardwareResponse | null;
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
+  fontSize: FontSizePreference;
   startupError: string | null;
   setTheme: (theme: ThemePreference) => void;
+  setFontSize: (size: FontSizePreference) => void;
   refreshSettings: () => Promise<void>;
   refreshHardware: () => Promise<void>;
   retryStartup: () => Promise<void>;
@@ -51,11 +65,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hardware, setHardware] = useState<HardwareResponse | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>(() => readThemePreference());
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(readThemePreference()));
+  const [fontSize, setFontSizeState] = useState<FontSizePreference>(() => readFontSizePreference());
 
   const setTheme = (next: ThemePreference) => {
     setThemeState(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
+  const setFontSize = (next: FontSizePreference) => {
+    setFontSizeState(next);
+    try {
+      window.localStorage.setItem(FONT_SIZE_STORAGE_KEY, next);
     } catch {
       /* storage unavailable */
     }
@@ -72,6 +96,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
   }, [resolvedTheme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.fontSize = fontSize;
+  }, [fontSize]);
 
   const refreshSettings = async () => {
     setStartupError(null);
@@ -130,8 +158,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ settings, hardware, theme, resolvedTheme, startupError, setTheme, refreshSettings, refreshHardware, retryStartup, setSettingsLocal: setSettings }),
-    [settings, hardware, theme, resolvedTheme, startupError],
+    () => ({ settings, hardware, theme, resolvedTheme, fontSize, startupError, setTheme, setFontSize, refreshSettings, refreshHardware, retryStartup, setSettingsLocal: setSettings }),
+    [settings, hardware, theme, resolvedTheme, fontSize, startupError],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

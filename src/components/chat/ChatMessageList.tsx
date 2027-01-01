@@ -28,7 +28,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
         {messages.map((message) => (
           <div key={message.id} className={cx("flex", message.role === "user" ? "justify-end" : "justify-start")}>
             {message.role === "user" ? (
-              <div className="max-w-2xl rounded-2xl bg-raised px-4 py-2.5 text-[15px] leading-7 text-ink">
+              <div className="max-w-2xl rounded-2xl bg-raised px-4 py-2.5 text-[0.9375rem] leading-7 text-ink">
                 <div className="whitespace-pre-wrap">{message.text}</div>
               </div>
             ) : (

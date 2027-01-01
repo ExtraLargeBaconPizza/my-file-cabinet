@@ -27,7 +27,7 @@ export function CitationText({ text, citations, onOpen }: Props) {
   }, [text, citations]);
 
   return (
-    <div className="whitespace-pre-wrap text-[15px] leading-7 text-ink">
+    <div className="whitespace-pre-wrap text-[0.9375rem] leading-7 text-ink">
       {parts.map((part, index) => part.kind === "text" ? <span key={index}>{part.value}</span> : (
         <button
           key={index}

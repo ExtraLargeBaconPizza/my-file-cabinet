@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { clearCache } from "../../lib/api";
-import { useApp, type ThemePreference } from "../../store";
+import { useApp, type FontSizePreference, type ThemePreference } from "../../store";
 import {
   Button, ConfirmDialog, IconButton, LoaderIcon, MonitorIcon, MoonIcon,
   SunIcon, TrashIcon, XIcon, cx,
@@ -19,6 +19,12 @@ const THEME_OPTIONS: Array<{ key: ThemePreference; label: string; icon: ReactNod
   { key: "dark", label: "Dark", icon: <MoonIcon className="h-3.5 w-3.5" /> },
 ];
 
+const FONT_SIZE_OPTIONS: Array<{ key: FontSizePreference; label: string }> = [
+  { key: "small", label: "Small" },
+  { key: "medium", label: "Medium" },
+  { key: "large", label: "Large" },
+];
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
@@ -29,7 +35,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function SettingsDrawer({ open, onClose, onChanged, onClearChat }: Props) {
-  const { theme, setTheme } = useApp();
+  const { theme, setTheme, fontSize, setFontSize } = useApp();
   const [clearing, setClearing] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
@@ -82,6 +88,29 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat }: Props)
                     )}
                   >
                     {option.icon}
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+
+          <Section title="Text size">
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1" role="radiogroup" aria-label="Text size">
+              {FONT_SIZE_OPTIONS.map((option) => {
+                const selected = fontSize === option.key;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setFontSize(option.key)}
+                    className={cx(
+                      "inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-xs transition-colors",
+                      selected ? "bg-raised text-ink" : "text-muted hover:text-ink"
+                    )}
+                  >
                     {option.label}
                   </button>
                 );
