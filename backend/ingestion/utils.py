@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 
 def normalize_windows_path(path: str | Path) -> str:
@@ -22,11 +23,26 @@ def normalize_windows_path(path: str | Path) -> str:
     return s
 
 
-def sha256_file(path: str | Path, chunk_size: int = 1024 * 1024) -> str:
+def sha256_file(
+    path: str | Path,
+    chunk_size: int = 1024 * 1024,
+    progress_cb: Callable[[int, int], None] | None = None,
+) -> str:
     h = hashlib.sha256()
+    try:
+        total = int(Path(path).stat().st_size)
+    except Exception:
+        total = 0
+    done = 0
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(chunk_size), b""):
             h.update(chunk)
+            done += len(chunk)
+            if progress_cb is not None:
+                try:
+                    progress_cb(done, total)
+                except Exception:
+                    pass
     return h.hexdigest()
 
 

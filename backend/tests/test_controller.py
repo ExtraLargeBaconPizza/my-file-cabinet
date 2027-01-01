@@ -277,3 +277,33 @@ def test_controller_worker_pool_processes_batch_concurrently():
     assert controller.status()["status"] == "idle"
     assert sorted(calls) == sorted(files)
     assert active["max"] >= 2
+
+
+def test_active_file_progress_moves_percent_without_completing_file():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def processor(path: str, progress_cb=None) -> dict:
+        progress_cb(0.5, "Embedding 5 of 10")
+        entered.set()
+        release.wait(timeout=3.0)
+        progress_cb(1.0, "Done")
+        return {"status": "indexed"}
+
+    controller = IngestionController(processor=processor)
+    controller.start_batch(["large.pdf"])
+    assert entered.wait(timeout=2.0)
+    snap = controller.status()
+    assert snap["processed_files"] == 0
+    assert snap["total_files"] == 1
+    assert snap["percent"] == 50.0
+    assert snap["active_files"][0]["path"] == "large.pdf"
+    assert snap["active_files"][0]["progress"] == 0.5
+    assert snap["active_files"][0]["stage"] == "Embedding 5 of 10"
+
+    release.set()
+    assert controller.wait(timeout=3.0)
+    final = controller.status()
+    assert final["percent"] == 100.0
+    assert final["processed_files"] == 1
+    assert final["active_files"] == []

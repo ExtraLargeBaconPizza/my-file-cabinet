@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 import threading
@@ -230,20 +231,26 @@ class LocalEmbedder:
     def version(self) -> str:
         return "hash:v3"
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], *, progress_cb=None) -> list[list[float]]:
         vecs: list[list[float]] = []
-        for text in texts:
+        total = len(texts)
+        for index, text in enumerate(texts, start=1):
             v = [0.0] * self.dim
             tokens = re.findall(r"[A-Za-z0-9]+", text.lower())
             if not tokens:
                 vecs.append(v)
-                continue
-            for tok in tokens[:2000]:
-                digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=4).digest()
-                idx = int.from_bytes(digest, "big") % self.dim
-                v[idx] += 1.0
-            norm = sum(x*x for x in v) ** 0.5 or 1.0
-            vecs.append([x / norm for x in v])
+            else:
+                for tok in tokens[:2000]:
+                    digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=4).digest()
+                    idx = int.from_bytes(digest, "big") % self.dim
+                    v[idx] += 1.0
+                norm = sum(x*x for x in v) ** 0.5 or 1.0
+                vecs.append([x / norm for x in v])
+            if progress_cb is not None:
+                try:
+                    progress_cb(index, total)
+                except Exception:
+                    pass
         return vecs
 
 
@@ -259,7 +266,27 @@ def _embedding_text_for_draft(draft: ChunkDraft) -> str:
     return chunk_embedding_text(file_path=draft.file_path, section_header=draft.section_header, text=draft.text)
 
 
-def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_type: str, blocks: list[Any], embedder: LocalEmbedder | None = None, embed: bool = True, effective_date: str = "") -> tuple[list[ChunkDraft], list[dict[str, Any]]]:
+def _embed_with_progress(embedder: Any, texts: list[str], progress_cb) -> list[list[float]]:
+    if progress_cb is None:
+        return embedder.embed_texts(texts)
+    try:
+        params = inspect.signature(embedder.embed_texts).parameters
+        accepts_progress = "progress_cb" in params or any(
+            item.kind == inspect.Parameter.VAR_KEYWORD for item in params.values()
+        )
+    except Exception:
+        accepts_progress = False
+    if accepts_progress:
+        return embedder.embed_texts(texts, progress_cb=progress_cb)
+    vectors = embedder.embed_texts(texts)
+    try:
+        progress_cb(len(texts), len(texts))
+    except Exception:
+        pass
+    return vectors
+
+
+def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_type: str, blocks: list[Any], embedder: LocalEmbedder | None = None, embed: bool = True, effective_date: str = "", embedding_progress_cb=None) -> tuple[list[ChunkDraft], list[dict[str, Any]]]:
     embedder = embedder or LocalEmbedder()
     drafts: list[ChunkDraft] = []
     entities: list[dict[str, Any]] = []
@@ -292,7 +319,16 @@ def chunk_parse_blocks(*, file_id: int, file_path: str, folder_tag: str, file_ty
                 )
             )
     if embed and drafts:
-        vectors = embedder.embed_texts([_embedding_text_for_draft(d) for d in drafts])
+        if embedding_progress_cb is not None:
+            try:
+                embedding_progress_cb(0, len(drafts))
+            except Exception:
+                pass
+        vectors = _embed_with_progress(
+            embedder,
+            [_embedding_text_for_draft(d) for d in drafts],
+            embedding_progress_cb,
+        )
         for d, v in zip(drafts, vectors):
             d.vector = v
     return drafts, entities

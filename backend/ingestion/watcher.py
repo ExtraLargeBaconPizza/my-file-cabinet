@@ -410,9 +410,9 @@ class FolderWatcherService:
         if chunk:
             self._job_call(self.jobs.mark_done_items, chunk)
 
-    def _handle_controller_item(self, path: str, action: str, *, chunk_batcher: ChunkWriteBatcher | None = None) -> dict[str, Any]:
+    def _handle_controller_item(self, path: str, action: str, *, chunk_batcher: ChunkWriteBatcher | None = None, progress_cb=None) -> dict[str, Any]:
         job_path = normalize_windows_path(path)
-        res = self._handle_event(path, action, chunk_batcher=chunk_batcher)
+        res = self._handle_event(path, action, chunk_batcher=chunk_batcher, progress_cb=progress_cb)
         status = res.get("status") if isinstance(res, dict) else None
         if status == "error":
             self._job_call(self.jobs.mark_error, job_path, str(res.get("error") or res.get("warning") or "ingestion error"))
@@ -422,13 +422,23 @@ class FolderWatcherService:
             self._record_job_done(job_path)
         return res if isinstance(res, dict) else {"status": "ok", "path": job_path}
 
-    def _handle_event(self, path: str, action: str, *, chunk_batcher: ChunkWriteBatcher | None = None) -> dict[str, Any]:
+    def _handle_event(self, path: str, action: str, *, chunk_batcher: ChunkWriteBatcher | None = None, progress_cb=None) -> dict[str, Any]:
         if not is_allowed_file(path):
             return {"status": "ignored", "path": str(path)}
         path = normalize_windows_path(path)
         self._set_current(path)
         if action == "delete":
+            if progress_cb is not None:
+                try:
+                    progress_cb(0.5, "Removing file")
+                except Exception:
+                    pass
             res = purge_file(path, sqlite_path=self.sqlite_path, lancedb_dir=self.lancedb_dir, duckdb_path=self.duckdb_path)
+            if progress_cb is not None:
+                try:
+                    progress_cb(1.0, "Done")
+                except Exception:
+                    pass
             with self._lock:
                 self._retry_counts.pop(path, None)
             self._inc_processed()
@@ -443,6 +453,7 @@ class FolderWatcherService:
                 watched_roots=self.watched_paths(),
                 chunk_batcher=chunk_batcher,
                 reason="rescan" if action == "reindex" else "",
+                progress_cb=progress_cb,
             )
         except Exception as e:
             res = {"status": "error", "path": path, "error": str(e)}
@@ -567,8 +578,8 @@ class FolderWatcherService:
         batcher.max_files = 48
         self.suspend_model_for_ingestion()
 
-        def processor(path: str, item_action: str) -> None:
-            self._handle_controller_item(path, item_action, chunk_batcher=batcher)
+        def processor(path: str, item_action: str, progress_cb=None) -> None:
+            self._handle_controller_item(path, item_action, chunk_batcher=batcher, progress_cb=progress_cb)
             if batcher.should_flush():
                 self._flush_chunk_batcher(batcher)
 
@@ -854,8 +865,8 @@ class FolderWatcherService:
                 self.suspend_model_for_ingestion()
                 self._job_call(self.jobs.enqueue_items, all_items, processing=True)
 
-                def processor(path: str, item_action: str, b=batcher) -> None:
-                    self._handle_controller_item(path, item_action, chunk_batcher=b)
+                def processor(path: str, item_action: str, b=batcher, progress_cb=None) -> None:
+                    self._handle_controller_item(path, item_action, chunk_batcher=b, progress_cb=progress_cb)
                     if b.should_flush():
                         self._flush_chunk_batcher(b)
 

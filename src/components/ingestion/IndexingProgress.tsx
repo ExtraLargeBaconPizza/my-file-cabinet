@@ -61,7 +61,7 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
         {indeterminate ? (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-brand" />
         ) : (
-          <div className={`h-full rounded-full bg-brand transition-[width] duration-300 ease-out${status === "indexing" ? " animate-pulse" : ""}`} style={{ width: `${percent}%` }} />
+          <div className="h-full rounded-full bg-brand transition-[width] duration-300 ease-out" style={{ width: `${percent}%` }} />
         )}
       </div>
 
@@ -71,7 +71,9 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
       </div>
 
       {info.activeFile && status === "indexing" ? (
-        <div className="mt-1 truncate text-[11px] text-muted" title={info.activeFile}>Working on {info.activeFile}</div>
+        <div className="mt-1 truncate text-[11px] text-muted" title={info.activeFile}>
+          Working on {info.activeFile}{info.activeStage ? ` — ${info.activeStage}` : ""}
+        </div>
       ) : null}
 
       {stale && active && status !== "error" ? (

@@ -116,9 +116,27 @@ class IngestionController:
             elapsed -= now - self._run_paused_at
         return max(0.0, elapsed)
 
+    def _active_progress_units_locked(self) -> float:
+        total = 0.0
+        for item in self._active_items.values():
+            try:
+                value = float(item.get("progress") or 0.0)
+            except Exception:
+                value = 0.0
+            total += max(0.0, min(1.0, value))
+        return total
+
     def _active_snapshot_locked(self) -> list[dict[str, Any]]:
         items = sorted(self._active_items.values(), key=lambda item: item["started_at"])
-        return [{"path": item["path"], "folder": item.get("folder") or ""} for item in items]
+        return [
+            {
+                "path": item["path"],
+                "folder": item.get("folder") or "",
+                "progress": round(max(0.0, min(1.0, float(item.get("progress") or 0.0))), 4),
+                "stage": str(item.get("stage") or ""),
+            }
+            for item in items
+        ]
 
     def _sync_current_from_active_locked(self) -> None:
         active = sorted(self._active_items.values(), key=lambda item: item["started_at"])
@@ -251,6 +269,7 @@ class IngestionController:
             if processing:
                 active_files = self._active_snapshot_locked()
                 processed = max(0, int(self._processed))
+                progress_units = float(processed) + self._active_progress_units_locked()
                 current_file = self._current_file
                 active_folder = (
                     active_files[0].get("folder")
@@ -260,15 +279,18 @@ class IngestionController:
             elif phase == "finalizing":
                 active_files = []
                 processed = max(0, int(self._run_processed))
+                progress_units = float(processed)
                 current_file = None
                 active_folder = self._run_active_folder
             else:
                 active_files = []
                 processed = max(0, int(self._run_processed))
+                progress_units = float(processed)
                 current_file = self._run_current_file
                 active_folder = self._run_active_folder
             if total > 0:
                 processed = min(processed, total)
+                progress_units = min(progress_units, float(total))
             elapsed = self._run_elapsed_locked() if status in (STATE_INDEXING, STATE_PAUSED, STATE_ERROR) else 0.0
             discovered = max(0, int(self._run_discovered))
             queued = len(self._queue)
@@ -279,16 +301,19 @@ class IngestionController:
             total = max(0, int(self._total))
             processed = max(0, int(self._processed))
             active_files = self._active_snapshot_locked()
+            progress_units = float(processed) + self._active_progress_units_locked()
             current_file = self._current_file
             active_folder = self._active_folder
             elapsed = self._elapsed_locked() if status in (STATE_INDEXING, STATE_PAUSED, STATE_ERROR) else 0.0
             discovered = 0
             queued = len(self._queue)
             started_wall = self._started_wall
-        percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
+        if total > 0:
+            progress_units = min(max(0.0, progress_units), float(total))
+        percent = round((progress_units / total) * 100.0, 2) if total > 0 else 0.0
         eta_seconds = 0
-        if status == STATE_INDEXING and processed > 0 and total > processed and elapsed > 0:
-            eta_seconds = int(round((elapsed / processed) * (total - processed)))
+        if status == STATE_INDEXING and progress_units > 0 and total > progress_units and elapsed > 0:
+            eta_seconds = int(round((elapsed / progress_units) * (total - progress_units)))
         return {
             "status": status,
             "phase": phase,
@@ -501,25 +526,32 @@ class IngestionController:
     ) -> dict[str, Any]:
         return self.start_batch(files, action=action, active_folder=active_folder, processor=processor)
 
-    def _invoke(self, processor: Callable[..., Any] | None, path: str, action: str) -> Any:
+    def _invoke(self, processor: Callable[..., Any] | None, path: str, action: str, progress_cb=None) -> Any:
         if processor is None:
             raise RuntimeError("No ingestion processor configured")
         try:
             sig = inspect.signature(processor)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is not None:
             positional = [
                 p
                 for p in sig.parameters.values()
                 if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                and p.name != "progress_cb"
             ]
             has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            accepts_progress = "progress_cb" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            kwargs = {"progress_cb": progress_cb} if accepts_progress and progress_cb is not None else {}
             if has_varargs or len(positional) >= 2:
-                return processor(path, action)
+                return processor(path, action, **kwargs)
+            return processor(path, **kwargs)
+        try:
+            return processor(path, action)
+        except TypeError:
             return processor(path)
-        except (TypeError, ValueError):
-            try:
-                return processor(path, action)
-            except TypeError:
-                return processor(path)
 
     def _spawn_workers_locked(
         self,
@@ -594,14 +626,42 @@ class IngestionController:
                         "path": path,
                         "folder": folder,
                         "started_at": time.time(),
+                        "progress": 0.0,
+                        "stage": "Preparing",
                     }
                     if folder:
                         self._active_folder = folder
                     self._sync_current_from_active_locked()
                     self._emit_locked("progress")
+                last_emit = {"at": 0.0}
+
+                def progress_cb(fraction, stage=None, token=token):
+                    try:
+                        value = max(0.0, min(1.0, float(fraction)))
+                    except Exception:
+                        return
+                    with self._cond:
+                        item = self._active_items.get(token)
+                        if item is None:
+                            return
+                        previous = float(item.get("progress") or 0.0)
+                        previous_stage = str(item.get("stage") or "")
+                        value = max(previous, value)
+                        new_stage = str(stage) if stage else previous_stage
+                        if value == previous and new_stage == previous_stage:
+                            return
+                        item["progress"] = value
+                        item["stage"] = new_stage
+                        now = time.monotonic()
+                        changed_enough = value - previous >= 0.002 or new_stage != previous_stage
+                        if not changed_enough or (now - last_emit["at"] < 0.1 and value < 1.0):
+                            return
+                        last_emit["at"] = now
+                        self._emit_locked("progress")
+
                 result = None
                 try:
-                    result = self._invoke(processor, path, action)
+                    result = self._invoke(processor, path, action, progress_cb=progress_cb)
                 except Exception as exc:
                     with self._cond:
                         self._active_items.pop(token, None)

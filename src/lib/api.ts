@@ -128,7 +128,7 @@ export type FileInventoryItem = {
   ocr_confidence?: number | null;
 };
 export type IngestionStatus = { total: number; processed: number; current_file: string | null; warnings: string[]; watched_folders: string[] | number; tracked_folders?: { folder_count: number; total_files: number; folders: { path: string; file_count: number }[] }; indexing_status?: string; indexing?: Partial<IngestionProgress> };
-export type IngestionActiveFile = { path: string; folder?: string };
+export type IngestionActiveFile = { path: string; folder?: string; progress?: number; stage?: string };
 export type IngestionProgress = {
   phase?: string;
   total_files: number;

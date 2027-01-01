@@ -491,14 +491,22 @@ def _parse_embedded_archives(parse_result, *, parent_virtual_path: str, registry
 
 def ingest_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir: Path | None = None, duckdb_path: Path | None = None,
                 watched_roots: list[str] | None = None, embedder=None, vlm_captioner=None, folder_id: int | None = None,
-                chunk_batcher: ChunkWriteBatcher | None = None, reason: str = "") -> dict[str, Any]:
-    return index_file(path, sqlite_path=sqlite_path, lancedb_dir=lancedb_dir, duckdb_path=duckdb_path, watched_roots=watched_roots, embedder=embedder, vlm_captioner=vlm_captioner, folder_id=folder_id, chunk_batcher=chunk_batcher, reason=reason)
+                chunk_batcher: ChunkWriteBatcher | None = None, reason: str = "", progress_cb=None) -> dict[str, Any]:
+    return index_file(path, sqlite_path=sqlite_path, lancedb_dir=lancedb_dir, duckdb_path=duckdb_path, watched_roots=watched_roots, embedder=embedder, vlm_captioner=vlm_captioner, folder_id=folder_id, chunk_batcher=chunk_batcher, reason=reason, progress_cb=progress_cb)
 
 
 def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir: Path | None = None, duckdb_path: Path | None = None,
                watched_roots: list[str] | None = None, embedder=None, vlm_captioner=None, folder_id: int | None = None,
                file_size_bytes: int | None = None, mtime_epoch: float | None = None, file_hash: str | None = None, reason: str = "",
-               chunk_batcher: ChunkWriteBatcher | None = None) -> dict[str, Any]:
+               chunk_batcher: ChunkWriteBatcher | None = None, progress_cb=None) -> dict[str, Any]:
+    def _report(progress: float, stage: str) -> None:
+        if progress_cb is None:
+            return
+        try:
+            progress_cb(max(0.0, min(1.0, float(progress))), stage)
+        except Exception:
+            pass
+
     path_str = normalize_windows_path(path)
     p = Path(path_str)
     if is_ignored_file(p):
@@ -508,7 +516,15 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
 
     wait_for_file_readable(p)
     stat = p.stat()
-    file_hash = file_hash or sha256_file(p)
+    _report(0.01, "Preparing file")
+    if file_hash:
+        _report(0.10, "Checking file")
+    else:
+        def _hash_progress(done: int, total: int) -> None:
+            fraction = (done / total) if total > 0 else 1.0
+            _report(0.02 + 0.08 * fraction, "Reading file")
+
+        file_hash = sha256_file(p, progress_cb=_hash_progress)
     file_type = _file_type_from_path(p.name)
     watched_roots = watched_roots or []
     folder_tag = _folder_tag_for(path_str, watched_roots)
@@ -529,6 +545,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
         same_extractor = bool(existing) and str(existing.get("extractor_version") or "") == EXTRACTOR_VERSION
         if existing and existing.get("sha256") == file_hash and existing.get("ingestion_status") == "indexed" and same_embedding and same_extractor and reason not in ("modified", "rescan"):
             update_file_scan_state(conn, int(existing["file_id"]), mtime_epoch=mtime_epoch, file_size_bytes=file_size_bytes, last_scanned_at=_utc_now(), status="synced")
+            _report(1.0, "Up to date")
             return {"status": "unchanged", "file_id": existing["file_id"], "path": path_str}
 
         file_id = upsert_file_inventory(
@@ -565,6 +582,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
         )
         registry = None
         if parse_result is None:
+            _report(0.12, "Reading document")
             registry = get_parser_registry(resolved_captioner)
             parse_result = registry.parse(str(p), virtual_path=p.name)
             parse_result.metadata = {**(parse_result.metadata or {}), "file_kind": classify_file(path_str)}
@@ -578,6 +596,9 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
                 sqlite_path=sqlite_path,
                 conn=conn,
             )
+        else:
+            _report(0.12, "Loading extracted text")
+        _report(0.38, "Building chunks")
         blocks = list(parse_result.blocks)
         tables = list(parse_result.tables)
         if tables and all(str(t.get("source_kind") or "") == "document_extracted" for t in tables):
@@ -593,6 +614,11 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
 
         # Derive all chunks/entities (including embeddings) before touching existing
         # derived stores so parse or embedding failures leave old data intact.
+        def _embedding_progress(done: int, total: int) -> None:
+            fraction = (done / total) if total > 0 else 1.0
+            stage = f"Embedding {done} of {total}" if total else "Embedding text"
+            _report(0.42 + 0.48 * fraction, stage)
+
         drafts, entities = chunk_parse_blocks(
             file_id=file_id,
             file_path=path_str,
@@ -602,10 +628,13 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             embedder=effective_embedder,
             embed=True,
             effective_date=modified_at[:10],
+            embedding_progress_cb=_embedding_progress,
         )
+        _report(0.90, "Saving results")
 
         # DuckDB replacement is staged and transactional inside _store_tabular_in_duckdb.
         if tables:
+            _report(0.92, "Saving table data")
             try:
                 _store_tabular_in_duckdb(
                     duckdb_path=duckdb_path,
@@ -625,12 +654,14 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             _delete_duckdb_rows_for_file(duckdb_path, file_id)
 
         # LanceDB: upsert new chunk rows first, then delete stale rows for this file.
+        _report(0.95, "Saving search index")
         if chunk_batcher is not None:
             if existing is not None and not drafts:
                 chunk_batcher.stage_delete(file_id)
             chunk_batcher.stage_drafts(drafts)
         else:
             replace_chunks_for_file(file_id, drafts, lancedb_dir)
+        _report(0.98, "Finishing up")
 
         warning_text = "; ".join([w for w in warnings if w]) or None
         status = "warning" if warning_text else "indexed"
@@ -660,6 +691,7 @@ def index_file(path: str | Path, *, sqlite_path: Path | None = None, lancedb_dir
             commit=False,
         )
         conn.commit()
+        _report(1.0, "Done")
         return {"status": status, "file_id": file_id, "path": path_str, "chunks": len(drafts), "tables": len(tables), "warning": warning_text, "action": reason or "indexed"}
     except Exception as e:
         try:

@@ -185,7 +185,7 @@ class GpuEmbeddingService:
             time.sleep(0.5)
         raise RuntimeError("Timed out waiting for local embedding server")
 
-    def embed_texts(self, texts: list[str], *, placement: str | None = None) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], *, placement: str | None = None, progress_cb=None) -> list[list[float]]:
         if not texts:
             return []
         if len(texts) > 1:
@@ -239,6 +239,11 @@ class GpuEmbeddingService:
                 for start in range(0, len(texts), self.batch_size):
                     batch = [str(t or "")[:max_chars] for t in texts[start:start + self.batch_size]]
                     vectors.extend(embed_batch(client, batch))
+                    if progress_cb is not None:
+                        try:
+                            progress_cb(min(len(texts), start + len(batch)), len(texts))
+                        except Exception:
+                            pass
             if len(vectors) != len(texts):
                 raise RuntimeError("Embedding server returned an incomplete batch")
             return vectors
@@ -273,8 +278,8 @@ class PlacementEmbedder:
         self.placement = placement
         self.version = service.version
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        return self.service.embed_texts(texts, placement=self.placement)
+    def embed_texts(self, texts: list[str], *, progress_cb=None) -> list[list[float]]:
+        return self.service.embed_texts(texts, placement=self.placement, progress_cb=progress_cb)
 
 
 def _embedding_placement(role: str) -> str:

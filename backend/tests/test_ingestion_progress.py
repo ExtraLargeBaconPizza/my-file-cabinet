@@ -192,7 +192,7 @@ def test_scan_pass_aggregates_progress_across_folders(monkeypatch, tmp_path: Pat
         monitor_thread.join(timeout=2)
         active = [snap for snap in snapshots if snap["status"] == "indexing"]
         assert active
-        scan_snaps = [snap for snap in active if snap["phase"] in ("discovering", "scanning")]
+        scan_snaps = [snap for snap in active if snap["phase"] == "scanning"]
         process_snaps = [snap for snap in active if snap["phase"] == "processing"]
         assert scan_snaps and process_snaps
         assert {snap["total_files"] for snap in scan_snaps} == {5}
@@ -349,3 +349,50 @@ def test_scan_to_processing_uses_separate_phase_totals_and_defers_live_events(mo
         release_ingest.set()
         done.set()
         service._debouncer.stop()
+
+
+def test_index_file_reports_stage_and_embedding_progress(tmp_path: Path):
+    from backend.ingestion.service import ingest_file
+    from backend.storage.duckdb_store import init_duckdb
+    from backend.storage.lancedb_store import init_lancedb
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    lance_dir = tmp_path / "lancedb"
+    sqlite_store.init_sqlite(sqlite_path)
+    init_duckdb(duck_path)
+    init_lancedb(lance_dir)
+    root = tmp_path / "docs"
+    root.mkdir()
+    path = root / "large.md"
+    path.write_text("\n\n".join("word " * 300 for _ in range(12)), encoding="utf-8")
+
+    class SlowEmbedder:
+        def version(self) -> str:
+            return "test:progress"
+
+        def embed_texts(self, texts, *, progress_cb=None):
+            vectors = []
+            for index, _ in enumerate(texts, start=1):
+                if progress_cb is not None:
+                    progress_cb(index, len(texts))
+                vectors.append([0.0] * 1024)
+            return vectors
+
+    events: list[tuple[float, str]] = []
+    result = ingest_file(
+        path,
+        sqlite_path=sqlite_path,
+        duckdb_path=duck_path,
+        lancedb_dir=lance_dir,
+        watched_roots=[str(root)],
+        embedder=SlowEmbedder(),
+        progress_cb=lambda value, stage: events.append((value, stage)),
+    )
+    assert result["status"] in {"indexed", "warning"}
+    assert events
+    values = [value for value, _ in events]
+    assert values == sorted(values)
+    assert values[-1] == 1.0 and events[-1][1] == "Done"
+    assert any(stage.startswith("Embedding ") and 0.42 < value < 0.90 for value, stage in events)
+    assert any(stage == "Saving search index" for _, stage in events)
