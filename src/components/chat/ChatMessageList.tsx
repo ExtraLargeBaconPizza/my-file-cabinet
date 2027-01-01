@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceLabel, confidenceTooltip, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
+import { confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
 import { CitationText } from "./CitationText";
 import { LoaderIcon, MyFileCabiNetMark, cx } from "../ui";
 
@@ -68,7 +68,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                       {message.confidence ? (
                         <div
                           className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
-                          title={confidenceTooltip(message.confidence)}
+                          title={devMode && message.devExpectedAnswer ? message.devExpectedAnswer : undefined}
                         >
                           {confidenceLabel(message.confidence)}
                         </div>

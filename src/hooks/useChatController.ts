@@ -31,6 +31,7 @@ export function useChatController(backendOk: boolean) {
   const chatAbortRef = useRef<AbortController | null>(null);
   const chatRequestIdRef = useRef<string | null>(null);
   const retryPromptsRef = useRef<Record<string, string>>({});
+  const devExpectedAnswersRef = useRef<Record<string, string | null>>({});
 
   const refreshSessions = async () => {
     try { setSessions((await getChatSessions()).sessions || []); } catch { /* backend starting */ }
@@ -52,13 +53,15 @@ export function useChatController(backendOk: boolean) {
     if (!cleanText || busy) return;
     const appendUser = options?.appendUser !== false;
     const effort = options?.effort || "standard";
+    const isDevQuestion = Object.prototype.hasOwnProperty.call(devExpectedAnswersRef.current, cleanText);
+    const devExpectedAnswer = isDevQuestion ? devExpectedAnswersRef.current[cleanText] : undefined;
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: cleanText };
     const assistantId = crypto.randomUUID();
     retryPromptsRef.current[assistantId] = cleanText;
     setMessages((current) => [
       ...current,
       ...(appendUser ? [userMsg] : []),
-      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true, question: cleanText },
+      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true, question: cleanText, devExpectedAnswer },
     ]);
     const controller = new AbortController();
     chatAbortRef.current = controller;
@@ -175,7 +178,8 @@ export function useChatController(backendOk: boolean) {
     await runChat(text);
   };
 
-  const handleTestCaseSelect = (question: string) => {
+  const handleTestCaseSelect = (question: string, expectedAnswer?: string | null) => {
+    devExpectedAnswersRef.current[question] = expectedAnswer ?? null;
     setInput(question);
     window.requestAnimationFrame(() => composerRef.current?.focus());
   };
@@ -214,12 +218,14 @@ export function useChatController(backendOk: boolean) {
       let lastQuestion = "";
       setMessages((detail.messages || []).map((message, index) => {
         if (message.role === "user") lastQuestion = message.content || "";
+        const hasDevExpected = message.role === "assistant" && Object.prototype.hasOwnProperty.call(devExpectedAnswersRef.current, lastQuestion);
         return {
           id: `history-${message.id ?? index}`,
           role: message.role === "assistant" ? "assistant" : "user",
           text: message.content || "",
           citations: message.citations || [],
           confidence: message.metadata?.confidence,
+          devExpectedAnswer: hasDevExpected ? devExpectedAnswersRef.current[lastQuestion] : undefined,
           route: message.metadata?.route,
           durationSeconds: typeof message.metadata?.duration_seconds === "number" ? message.metadata.duration_seconds : undefined,
           question: message.role === "assistant" ? lastQuestion : undefined,

@@ -4,7 +4,7 @@ import type { TestCaseDomain } from "../../lib/api";
 type Props = {
   domains: TestCaseDomain[];
   disabled?: boolean;
-  onSelect: (question: string) => void;
+  onSelect: (question: string, expectedAnswer?: string | null) => void;
 };
 
 function truncate(text: string, limit: number): string {
@@ -54,7 +54,7 @@ export function TestCasePicker({ domains, disabled = false, onSelect }: Props) {
           const nextId = event.target.value;
           setCaseId(nextId);
           const found = domain?.cases.find((item) => item.id === nextId);
-          if (found) onSelect(found.question);
+          if (found) onSelect(found.question, found.expected_answer);
         }}
         className={`${selectClass} flex-1`}
       >

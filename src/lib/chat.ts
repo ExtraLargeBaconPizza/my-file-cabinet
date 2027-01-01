@@ -37,6 +37,7 @@ export type ChatMessage = {
   thinking?: string;
   streaming?: boolean;
   confidence?: ConfidenceInfo;
+  devExpectedAnswer?: string | null;
   route?: RouteMeta;
   durationSeconds?: number;
   failed?: boolean;
@@ -60,34 +61,9 @@ export function needsDeeperSearch(confidence?: ConfidenceInfo): boolean {
 }
 
 export function confidenceLabel(confidence: ConfidenceInfo): string {
-  if (confidence.abstained) return "Insufficient evidence";
+  if (confidence.abstained) return "Insufficient Evidence";
   const level = String(confidence.level || "low").toLowerCase();
   return `${level.charAt(0).toUpperCase()}${level.slice(1)} confidence`;
-}
-
-export function confidenceTooltip(confidence: ConfidenceInfo): string {
-  const score = typeof confidence.score === "number" ? `${Math.round(confidence.score)}/100` : "n/a";
-  const level = confidence.abstained ? "insufficient evidence" : String(confidence.level || "low");
-  const lines = [`Confidence: ${score} (${level})`];
-  const signals = confidence.signals || {};
-  if (signals.route === "sql") {
-    if (typeof signals.sql_rows === "number") lines.push(`SQL rows: ${signals.sql_rows}`);
-  } else {
-    if (typeof signals.rerank_score === "number") {
-      const threshold = typeof signals.rerank_threshold === "number" ? ` (threshold ${signals.rerank_threshold})` : "";
-      lines.push(`Retrieval score: ${signals.rerank_score}${threshold}`);
-    }
-    if (typeof signals.supporting_citations === "number" || typeof signals.total_citations === "number") {
-      const citationLabel = confidence.abstained ? "Sources checked" : "Supporting citations";
-      lines.push(`${citationLabel}: ${signals.supporting_citations ?? 0} of ${signals.total_citations ?? 0}`);
-    }
-  }
-  if (signals.verification) {
-    const mode = signals.verification_mode ? ` (${signals.verification_mode})` : "";
-    lines.push(`Verification: ${signals.verification}${mode}`);
-  }
-  if (Array.isArray(signals.reasons) && signals.reasons.length) lines.push(`Reasons: ${signals.reasons.join("; ")}`);
-  return lines.join("\n");
 }
 
 export function friendlyStatus(message: string): string {
