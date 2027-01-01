@@ -1,5 +1,5 @@
 import type { Alert, ChatSession } from "../../lib/api";
-import { AlertIcon, Button, FolderIcon, IconButton, MyFileCabiNetMark, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
+import { AlertIcon, Button, FolderIcon, IconButton, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
 
 type Props = {
   sessions: ChatSession[];
@@ -27,10 +27,6 @@ export function ChatSidebar({
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel">
       <div className="px-3 py-4">
-        <div className="flex items-center gap-2.5 px-2 pb-4">
-          <MyFileCabiNetMark className="h-5 w-5" />
-          <span className="text-sm font-medium tracking-[-0.01em] text-ink">MyFileCabiNet</span>
-        </div>
         <Button className="w-full" onClick={onNewChat}>
           <PlusIcon />
           New chat
