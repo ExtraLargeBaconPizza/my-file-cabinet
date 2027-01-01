@@ -6,7 +6,7 @@ import re
 from typing import Any, AsyncIterator, Callable
 
 from backend.rag.events import RagEvent
-from backend.rag.grounding import compute_answer_confidence, trim_citations
+from backend.rag.grounding import compute_answer_confidence, dedupe_citations, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, grounded_refusal
 from backend.rag.retriever import reranker_backend
@@ -29,7 +29,7 @@ async def _verify_document_answer(
 
 
 def _citations_from_hits(hits: list[Any], limit: int) -> list[dict[str, Any]]:
-    return [
+    citations = [
         {
             "file_id": h.file_id,
             "file_path": h.file_path,
@@ -41,8 +41,67 @@ def _citations_from_hits(hits: list[Any], limit: int) -> list[dict[str, Any]]:
             "bbox_json": getattr(h, "bbox_json", "[]"),
             "score": h.rerank_score,
         }
-        for h in hits[:limit]
+        for h in hits
     ]
+    return dedupe_citations(citations)[:limit]
+
+
+_FILLER_OPENER_RE = re.compile(
+    r"^\s*(?:based on|according to|from)\s+(?:the\s+)?(?:provided\s+|available\s+|connected\s+)?"
+    r"(?:evidence|documents?|sources?|context)\s*(?:[,:;.\n]\s*|\s+)",
+    re.IGNORECASE,
+)
+_FILLER_OPENER_MAX = 96
+_FILLER_OPENER_PREFIXES = tuple(
+    f"{start} {article}{qualifier}{noun}"
+    for start in ("based on", "according to", "from")
+    for article in ("", "the ")
+    for qualifier in ("", "provided ", "available ", "connected ")
+    for noun in ("evidence", "document", "documents", "source", "sources", "context")
+)
+
+
+class _LeadingFillerFilter:
+    """Stream a response while dropping a leading evidence-framing opener."""
+
+    def __init__(self) -> None:
+        self._pending = ""
+        self._resolved = False
+
+    def feed(self, text: str) -> str:
+        if self._resolved:
+            return text
+        self._pending += text
+        return self._resolve(final=False)
+
+    def flush(self) -> str:
+        if self._resolved:
+            return ""
+        return self._resolve(final=True)
+
+    def _resolve(self, *, final: bool) -> str:
+        pending = self._pending
+        if not pending:
+            if final:
+                self._resolved = True
+            return ""
+        match = _FILLER_OPENER_RE.match(pending)
+        if match:
+            if final or match.end() < len(pending):
+                rest = pending[match.end():].lstrip()
+                self._pending = ""
+                self._resolved = True
+                if rest and rest[0].isalpha():
+                    rest = rest[0].upper() + rest[1:]
+                return rest
+            return ""
+        normalized = pending.lstrip().lower()
+        still_possible = any(prefix.startswith(normalized) for prefix in _FILLER_OPENER_PREFIXES)
+        if final or len(pending) > _FILLER_OPENER_MAX or not still_possible:
+            self._pending = ""
+            self._resolved = True
+            return pending
+        return ""
 
 
 async def _finalize_document_answer(
@@ -427,6 +486,7 @@ async def _stream_context_answer(
     thinking_chars = 0
     finish_reason = ""
     was_cancelled = False
+    filler = _LeadingFillerFilter()
     try:
         async for ev in svc.llm.stream_chat(
             messages=ctx.messages,
@@ -440,8 +500,10 @@ async def _stream_context_answer(
             if ev["type"] == "error":
                 raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
             if ev["type"] == "token":
-                answer_parts.append(ev["text"])
-                yield RagEvent("token", {"text": ev["text"]})
+                emit = filler.feed(ev["text"])
+                if emit:
+                    answer_parts.append(emit)
+                    yield RagEvent("token", {"text": emit})
             elif ev["type"] == "thinking":
                 thinking_chars += len(str(ev.get("text") or ""))
                 yield RagEvent("thinking", {"text": ev["text"]})
@@ -458,6 +520,10 @@ async def _stream_context_answer(
     if was_cancelled:
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
         return
+    tail = filler.flush()
+    if tail:
+        answer_parts.append(tail)
+        yield RagEvent("token", {"text": tail})
     answer = "".join(answer_parts).strip()
     empty_answer = not bool(answer)
     if empty_answer:

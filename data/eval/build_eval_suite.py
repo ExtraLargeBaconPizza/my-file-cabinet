@@ -268,8 +268,19 @@ def build_explicit_abstention() -> None:
         if len(answerable) >= 11 and len(unanswerable) >= 8:
             break
 
+    docs_by_context: dict[str, str] = {}
+
+    def squad_doc(r: dict) -> str:
+        ctx = str(r.get("context") or "")
+        existing = docs_by_context.get(ctx)
+        if existing:
+            return existing
+        rel = write_doc(d, f"docs/squad2_{r['id']}.txt", f"Title: {r.get('title','')}\n\n{ctx}\n")
+        docs_by_context[ctx] = rel
+        return rel
+
     for r, texts in answerable:
-        doc = write_doc(d, f"docs/squad2_{r['id']}.txt", f"Title: {r.get('title','')}\n\n{r['context']}\n")
+        doc = squad_doc(r)
         add_case(
             cases, domain, "SQuAD 2.0", r["question"], texts[0],
             answerable=True, scoring="contains", source_docs=[doc],
@@ -280,7 +291,7 @@ def build_explicit_abstention() -> None:
         )
 
     for r in unanswerable:
-        doc = write_doc(d, f"docs/squad2_{r['id']}.txt", f"Title: {r.get('title','')}\n\n{r['context']}\n")
+        doc = squad_doc(r)
         add_case(
             cases, domain, "SQuAD 2.0", r["question"], "I don't know",
             answerable=False, scoring="abstain", source_docs=[doc],

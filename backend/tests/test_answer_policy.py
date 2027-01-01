@@ -29,6 +29,15 @@ def test_common_policy_requires_relation_direction_and_exact_attributes():
     assert "near-miss attribute" in policy
 
 
+def test_common_policy_orders_answer_reasoning_and_conclusion():
+    policy = build_answer_policy("Who did King Charles III swear fealty to?")
+    assert "Answer format:" in policy
+    assert "one direct sentence" in policy
+    assert "brief supporting reasoning" in policy
+    assert "one-sentence conclusion" in policy
+    assert "Based on the provided evidence" in policy
+
+
 def test_answer_policy_composition_by_shape():
     polar = build_answer_policy("Is the policy optional for all staff?")
     assert "yes/no question" in polar.lower()

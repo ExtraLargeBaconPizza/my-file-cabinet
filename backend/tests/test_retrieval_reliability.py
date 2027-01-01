@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from backend.hardware import probe as probe_module
 from backend.ingestion.indexer import LocalEmbedder, chunk_parse_blocks
 from backend.rag.prompts import get_domain_preset
-from backend.rag.retriever import HybridRetriever, LocalReranker
+from backend.rag.retriever import HybridRetriever, LocalReranker, _dedupe_candidate_texts
+from backend.rag.document_answerer import _citations_from_hits
 from backend.rag.service import RAGService
 from backend.storage.lancedb_store import init_lancedb, open_chunks_table
 from backend.storage.sqlite_store import add_chat_message, get_connection, init_sqlite
@@ -318,6 +319,36 @@ def test_followup_query_rewrite_falls_back_when_llm_fails(tmp_path: Path):
     finally:
         conn.close()
     assert asyncio.run(svc._rewrite_followup_query("What about it?", sid, lambda: False)) == "What about it?"
+
+
+def test_duplicate_chunk_text_and_same_file_page_are_deduped():
+    candidates = [
+        {"chunk_id": "a", "text": "Same passage.\n", "score": 0.9},
+        {"chunk_id": "b", "text": " same   passage. ", "score": 0.8},
+        {"chunk_id": "c", "text": "Different passage.", "score": 0.7},
+    ]
+    assert [c["chunk_id"] for c in _dedupe_candidate_texts(candidates)] == ["a", "c"]
+
+    def hit(cid: str, fid: int, path: str, text: str, page: int = 1):
+        return SimpleNamespace(
+            chunk_id=cid,
+            file_id=fid,
+            file_path=path,
+            page_number=page,
+            section_header="",
+            text=text,
+            bbox_json="[]",
+            rerank_score=1.0,
+        )
+
+    hits = [
+        hit("1:0:a", 1, "C:/docs/a.txt", "Same passage."),
+        hit("2:0:b", 2, "C:/docs/b.txt", "Same passage."),
+        hit("1:0:c", 1, "C:/docs/a.txt", "Another chunk on page one.", page=1),
+        hit("1:0:d", 1, "C:/docs/a.txt", "Different page.", page=2),
+    ]
+    citations = _citations_from_hits(hits, 8)
+    assert [c["chunk_id"] for c in citations] == ["1:0:a", "1:0:d"]
 
 
 def test_embedding_status_reports_degraded_hash_fallback(tmp_path: Path, monkeypatch):

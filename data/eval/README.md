@@ -12,7 +12,7 @@ Each of the eight benchmark domains contains:
 
 | Domain | Datasets | Docs | Test cases |
 | :--- | :--- | ---: | ---: |
-| `explicit_abstention` | SQuAD 2.0, RGB, HaluEval | 28 | 25 |
+| `explicit_abstention` | SQuAD 2.0, RGB, HaluEval | 13 | 25 |
 | `multihop_reasoning` | MuSiQue, HotpotQA, 2WikiMultiHopQA | 244 | 25 |
 | `real_estate_trades` | NYC DOB Permits, Open Toronto Permits, SEC-EDGAR REIT Leases, InterNACHI Reports | 19 | 25 |
 | `healthcare` | PubMedQA, BioASQ (Task B), Synthea EHR | 27 | 25 |

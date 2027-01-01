@@ -308,6 +308,25 @@ def test_trim_citations_keeps_cited_supporting_and_refusal_sources():
     assert [c["chunk_id"] for c in refusal_trimmed] == ["c1", "c2"]
 
 
+def test_trim_citations_dedupes_identical_content_and_same_file_page():
+    text = "Rollo and the Normans agreed to swear fealty to King Charles III of West Francia."
+    chunks = [
+        _chunk("c1", text, file_id=1, path="C:/docs/squad2_a.txt"),
+        _chunk("c2", text, file_id=2, path="C:/docs/squad2_b.txt"),
+        _chunk("c3", "A different chunk on the same page.", file_id=1, path="C:/docs/squad2_a.txt"),
+        _chunk("c4", "Rollo swore fealty to King Charles III as recorded.", file_id=3, page=2, path="C:/docs/squad2_c.txt"),
+    ]
+    citations = [
+        _citation("c1", chunks[0].text, file_id=1, path="C:/docs/squad2_a.txt"),
+        _citation("c2", chunks[1].text, file_id=2, path="C:/docs/squad2_b.txt"),
+        _citation("c3", chunks[2].text, file_id=1, path="C:/docs/squad2_a.txt"),
+        _citation("c4", chunks[3].text, file_id=3, page=2, path="C:/docs/squad2_c.txt"),
+    ]
+    answer = "Rollo swore fealty to King Charles III. [[cite:1:1:c1]]"
+    trimmed = trim_citations(answer, citations, chunks)
+    assert [c["chunk_id"] for c in trimmed] == ["c1", "c4"]
+
+
 def test_confidence_scores_and_signals():
     passed = VerificationOutcome(
         answer="Revenue was $41.8 million.",

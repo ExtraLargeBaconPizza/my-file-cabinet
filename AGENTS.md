@@ -364,7 +364,13 @@ _ctx:
 - **Abstention detection and answer policy** (`backend/rag/grounding.py`, `data/eval/run_benchmark.py`, `backend/rag/answer_policy.py`): plural refusal patterns (`do/did not contain/mention/...`) are recognized in product and eval; common policy adds relation-direction and near-miss attribute rules.
 - **Tests**: 412 backend tests and `npm run build` pass; no benchmark run was performed.
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28/29/30/31/32)
+## Phase 33 Scope (implemented, answer-first layout and source de-duplication)
+- **Answer-first ordering** (`backend/rag/answer_policy.py`, `backend/rag/document_answerer.py`): common answer policy instructs one direct answer sentence, brief cited reasoning, then a one-sentence conclusion, and forbids filler openers such as "Based on the provided evidence"; a stream-safe leading-filler filter drops such openers from emitted tokens and persisted answers without buffering normal responses.
+- **Source de-duplication** (`backend/rag/grounding.py`, `backend/rag/retriever.py`, `backend/rag/document_answerer.py`, `src/components/chat/CitationText.tsx`): retriever candidates collapse identical normalized chunk text; citation assembly and trimming dedupe by normalized chunk text and `(file_path, page_number)` keeping the highest-ranked hit, with at most one extra supporting citation from a distinct file/page; inline citation buttons collapse repeated tags targeting the same file/page into one button.
+- **SQuAD eval doc fix** (`data/eval/build_eval_suite.py`, `data/eval/explicit_abstention/test_cases.json`, `data/eval/manifest.json`, `data/eval/README.md`): `build_explicit_abstention` writes one document per unique SQuAD context (shared across cases) instead of one file per row; `explicit_abstention` now has 4 SQuAD docs (13 total) instead of 19 duplicate files (28 total). Regenerated via `build_eval_suite.py explicit_abstention`.
+- **Tests**: `test_answer_policy.py`, `test_grounding.py`, `test_retrieval_reliability.py`, `test_answer_failure.py`; 418 backend tests and `npm run build` pass; no benchmark run.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28/29/30/31/32/33)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).

@@ -48,6 +48,19 @@ def _rrf(rank: int, k: int = 60) -> float:
     return 1.0 / (k + rank)
 
 
+def _dedupe_candidate_texts(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for candidate in candidates:
+        key = re.sub(r"\s+", " ", str(candidate.get("text") or "")).strip().casefold()
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        unique.append(candidate)
+    return unique
+
+
 def _tokenize(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -860,7 +873,7 @@ class HybridRetriever:
 
         candidates = list(fused.values())
         candidates.sort(key=lambda x: x.get("score", 0.0), reverse=True)
-        candidates = candidates[:candidate_k]
+        candidates = _dedupe_candidate_texts(candidates)[:candidate_k]
         if not candidates:
             return {"chunks": [], "refused": True, "reason": "no_candidates"}
 

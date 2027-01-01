@@ -885,6 +885,43 @@ def _citation_support_score(
     return score
 
 
+def _citation_text_key(citation: dict[str, Any]) -> str:
+    text = str(citation.get("chunk_text") or citation.get("snippet") or "")
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _citation_source_key(citation: dict[str, Any]) -> tuple[str, int]:
+    file_path = str(citation.get("file_path") or "").strip().casefold()
+    if not file_path:
+        file_id = citation.get("file_id")
+        if file_id is not None:
+            file_path = f"id:{file_id}"
+        else:
+            file_path = f"chunk:{citation.get('chunk_id') or ''}"
+    page = citation.get("page_number") or 0
+    try:
+        page_number = int(page)
+    except (TypeError, ValueError):
+        page_number = 0
+    return file_path, page_number
+
+
+def dedupe_citations(citations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen_text: set[str] = set()
+    seen_sources: set[tuple[str, int]] = set()
+    unique: list[dict[str, Any]] = []
+    for citation in citations:
+        text_key = _citation_text_key(citation)
+        source_key = _citation_source_key(citation)
+        if (text_key and text_key in seen_text) or source_key in seen_sources:
+            continue
+        if text_key:
+            seen_text.add(text_key)
+        seen_sources.add(source_key)
+        unique.append(citation)
+    return unique
+
+
 def trim_citations(
     answer: str,
     citations: list[dict[str, Any]],
@@ -893,6 +930,7 @@ def trim_citations(
 ) -> list[dict[str, Any]]:
     if not citations:
         return []
+    citations = dedupe_citations(citations)
     cited_ids = extract_citation_chunk_ids(answer)
     cited_set = set(cited_ids)
     kept = [c for c in citations if str(c.get("chunk_id") or "") in cited_set] if cited_ids else []
@@ -906,18 +944,22 @@ def trim_citations(
     if kept:
         selected = list(kept)
         selected_ids = {id(c) for c in selected}
+        selected_sources = {_citation_source_key(c) for c in selected}
         extras: list[tuple[int, int, dict[str, Any]]] = []
         for idx, citation in enumerate(citations):
             if id(citation) in selected_ids:
+                continue
+            if _citation_source_key(citation) in selected_sources:
                 continue
             score = _citation_support_score(citation, answer_tokens, answer_numbers)
             if score >= 2:
                 extras.append((score, -idx, citation))
         extras.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        for _, _, citation in extras[:2]:
-            if id(citation) not in selected_ids:
+        for _, _, citation in extras[:1]:
+            if id(citation) not in selected_ids and _citation_source_key(citation) not in selected_sources:
                 selected.append(citation)
                 selected_ids.add(id(citation))
+                selected_sources.add(_citation_source_key(citation))
         return selected[:4]
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for idx, citation in enumerate(citations):
