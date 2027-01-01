@@ -130,7 +130,7 @@ export function FolderManager({
         role="dialog"
         aria-modal="true"
         aria-label="Folders"
-        className="fade-in relative flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-panel text-ink shadow-2xl"
+        className="fade-in relative flex h-[min(720px,86vh)] max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-panel text-ink shadow-2xl"
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <div>
