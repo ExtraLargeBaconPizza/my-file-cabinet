@@ -40,6 +40,7 @@ export function FolderManager({
   const [folderBusy, setFolderBusy] = useState(false);
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"folders" | "files">("folders");
 
   const refreshFolders = async () => {
     try {
@@ -48,6 +49,10 @@ export function FolderManager({
       return;
     }
   };
+
+  useEffect(() => {
+    if (open) setActiveTab("folders");
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -130,39 +135,70 @@ export function FolderManager({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <div>
             <h1 className="text-sm font-medium">Folders</h1>
-            <p className="mt-0.5 text-xs text-muted">Add folders and manage the files this assistant can search.</p>
+            <p className="mt-0.5 text-xs text-muted">
+              {activeTab === "folders"
+                ? "Add folders and manage the files this assistant can search."
+                : "Search and open the files this assistant answers from."}
+            </p>
           </div>
           <IconButton size="sm" onClick={onClose} aria-label="Close folders" title="Close">
             <XIcon className="h-4 w-4" />
           </IconButton>
         </div>
 
-        <div className="scrollbar-thin flex-1 space-y-5 overflow-auto p-5">
-          <FolderList
-            folders={folders}
-            onAdd={handleAddFolders}
-            onRemove={handleRemoveFolder}
-            onRetry={handleRetryFolder}
-            onRetryFailed={handleRetryFailed}
-            busy={folderBusy}
-            retryingId={retryingId}
-            error={folderError}
-            activeFolder={indexingProgress?.active_folder || null}
-            indexingStatus={indexingProgress?.status || null}
-            progress={indexingProgress}
-            progressStale={progressStale}
-            onPause={onPauseIndexing}
-            onResume={onResumeIndexing}
-            onCancel={onCancelIndexing}
-          />
+        <div className="flex shrink-0 gap-1 border-b border-line px-4 pt-2" role="tablist" aria-label="Folder management">
+          {([
+            { key: "folders", label: "Folders" },
+            { key: "files", label: "Connected files" },
+          ] as const).map((tab) => {
+            const selected = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(tab.key)}
+                className={`rounded-t-lg border-b-2 px-3 py-2 text-xs transition-colors ${
+                  selected
+                    ? "border-brand text-ink"
+                    : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-          <SourceLibrary
-            embedded
-            open={open}
-            onClose={onClose}
-            onOpenFile={onOpenFile}
-            refreshKey={`${indexingProgress?.status || "idle"}:${indexingProgress?.run_id ?? 0}`}
-          />
+        <div className="scrollbar-thin flex-1 overflow-auto p-5">
+          {activeTab === "folders" ? (
+            <FolderList
+              folders={folders}
+              onAdd={handleAddFolders}
+              onRemove={handleRemoveFolder}
+              onRetry={handleRetryFolder}
+              onRetryFailed={handleRetryFailed}
+              busy={folderBusy}
+              retryingId={retryingId}
+              error={folderError}
+              activeFolder={indexingProgress?.active_folder || null}
+              indexingStatus={indexingProgress?.status || null}
+              progress={indexingProgress}
+              progressStale={progressStale}
+              onPause={onPauseIndexing}
+              onResume={onResumeIndexing}
+              onCancel={onCancelIndexing}
+            />
+          ) : (
+            <SourceLibrary
+              embedded
+              open={open}
+              onClose={onClose}
+              onOpenFile={onOpenFile}
+              refreshKey={`${indexingProgress?.status || "idle"}:${indexingProgress?.run_id ?? 0}`}
+            />
+          )}
         </div>
       </div>
     </div>

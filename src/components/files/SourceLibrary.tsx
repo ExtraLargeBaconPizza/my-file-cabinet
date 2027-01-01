@@ -161,13 +161,9 @@ export function SourceLibrary({ open, onClose, onOpenFile, embedded = false, ref
 
   if (embedded) {
     return (
-      <section aria-label="Connected files">
-        <div className="mb-3">
-          <h2 className="text-xs font-medium text-muted">Connected files</h2>
-          <p className="mt-1 text-xs text-muted">Search and open the files this assistant answers from.</p>
-        </div>
+      <section aria-label="Connected files" role="tabpanel">
         <div className="space-y-3">{controls}</div>
-        <div className="scrollbar-thin mt-3 max-h-[320px] space-y-1 overflow-auto pr-1">{list}</div>
+        <div className="scrollbar-thin mt-3 space-y-1">{list}</div>
       </section>
     );
   }
