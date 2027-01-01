@@ -1,11 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  addFoldersBatch, clearCache, getFolders, removeFolder,
-  rescanFolder, retryFailedFolder,
-  type Folder, type IngestionProgress,
-} from "../../lib/api";
+import { useState, type ReactNode } from "react";
+import { clearCache } from "../../lib/api";
 import { useApp, type ThemePreference } from "../../store";
-import { FolderList } from "../folders/FolderList";
 import {
   Button, ConfirmDialog, IconButton, LoaderIcon, MonitorIcon, MoonIcon,
   SunIcon, TrashIcon, XIcon, cx,
@@ -16,11 +11,6 @@ type Props = {
   onClose: () => void;
   onChanged: () => void | Promise<void>;
   onClearChat: () => void | Promise<void>;
-  indexingProgress?: IngestionProgress | null;
-  progressStale?: boolean;
-  onPauseIndexing?: () => void | Promise<void>;
-  onResumeIndexing?: () => void | Promise<void>;
-  onCancelIndexing?: () => void | Promise<void>;
 };
 
 const THEME_OPTIONS: Array<{ key: ThemePreference; label: string; icon: ReactNode }> = [
@@ -38,83 +28,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexingProgress = null, progressStale = false, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
+export function SettingsDrawer({ open, onClose, onChanged, onClearChat }: Props) {
   const { theme, setTheme } = useApp();
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [folderBusy, setFolderBusy] = useState(false);
-  const [retryingId, setRetryingId] = useState<number | null>(null);
-  const [folderError, setFolderError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-
-  const refreshFolders = async () => {
-    try { setFolders((await getFolders()).folders); } catch { return; }
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    setFolderError(null);
-    void refreshFolders();
-    const timer = window.setInterval(() => { void refreshFolders(); }, 2000);
-    return () => window.clearInterval(timer);
-  }, [open, indexingProgress?.status, indexingProgress?.active_folder]);
-
-  const handleAddFolders = async (paths: string[]) => {
-    if (!paths.length) return;
-    setFolderError(null);
-    setFolderBusy(true);
-    try {
-      await addFoldersBatch(paths);
-      await refreshFolders();
-      await onChanged();
-    } catch (e: any) {
-      setFolderError(String(e?.message || e));
-    } finally {
-      setFolderBusy(false);
-    }
-  };
-
-  const handleRemoveFolder = async (id: number) => {
-    setFolderError(null);
-    setFolderBusy(true);
-    try {
-      await removeFolder(id);
-      await refreshFolders();
-      await onChanged();
-    } catch (e: any) {
-      setFolderError(String(e?.message || e));
-    } finally {
-      setFolderBusy(false);
-    }
-  };
-
-  const handleRetryFolder = async (id: number) => {
-    setFolderError(null);
-    setRetryingId(id);
-    try {
-      await rescanFolder(id);
-      await refreshFolders();
-      await onChanged();
-    } catch (e: any) {
-      setFolderError(String(e?.message || e));
-    } finally {
-      setRetryingId(null);
-    }
-  };
-
-  const handleRetryFailed = async (id: number) => {
-    setFolderError(null);
-    setRetryingId(id);
-    try {
-      await retryFailedFolder(id);
-      await refreshFolders();
-      await onChanged();
-    } catch (e: any) {
-      setFolderError(String(e?.message || e));
-    } finally {
-      setRetryingId(null);
-    }
-  };
 
   const handleClearCache = async () => {
     setClearing(true);
@@ -170,26 +87,6 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexing
                 );
               })}
             </div>
-          </Section>
-
-          <Section title="Folders">
-            <FolderList
-              folders={folders}
-              onAdd={handleAddFolders}
-              onRemove={handleRemoveFolder}
-              onRetry={handleRetryFolder}
-              onRetryFailed={handleRetryFailed}
-              busy={folderBusy}
-              retryingId={retryingId}
-              error={folderError}
-              activeFolder={indexingProgress?.active_folder || null}
-              indexingStatus={indexingProgress?.status || null}
-              progress={indexingProgress}
-              progressStale={progressStale}
-              onPause={onPauseIndexing}
-              onResume={onResumeIndexing}
-              onCancel={onCancelIndexing}
-            />
           </Section>
 
           <Section title="Conversations">

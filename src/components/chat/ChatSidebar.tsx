@@ -1,12 +1,12 @@
 import type { Alert, ChatSession } from "../../lib/api";
-import { AlertIcon, Button, FileTextIcon, IconButton, MyFileCabiNetMark, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
+import { AlertIcon, Button, FolderIcon, IconButton, MyFileCabiNetMark, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
 
 type Props = {
   sessions: ChatSession[];
   activeSessionId: number | null;
   alerts: Alert[];
   onNewChat: () => void;
-  onOpenFiles: () => void;
+  onOpenFolders: () => void;
   onOpenSession: (id: number) => void | Promise<void>;
   onDeleteSession: (id: number) => void;
   onOpenSettings: () => void;
@@ -18,7 +18,7 @@ export function ChatSidebar({
   activeSessionId,
   alerts,
   onNewChat,
-  onOpenFiles,
+  onOpenFolders,
   onOpenSession,
   onDeleteSession,
   onOpenSettings,
@@ -35,9 +35,9 @@ export function ChatSidebar({
           <PlusIcon />
           New chat
         </Button>
-        <Button variant="secondary" className="mt-2 w-full" onClick={onOpenFiles}>
-          <FileTextIcon />
-          Connected files
+        <Button variant="secondary" className="mt-2 w-full" onClick={onOpenFolders}>
+          <FolderIcon />
+          Folders
         </Button>
       </div>
 

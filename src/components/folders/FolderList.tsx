@@ -34,6 +34,7 @@ function norm(path?: string | null): string {
 export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, busy = false, removingId = null, retryingId = null, error = null, activeFolder = null, indexingStatus = null, progress = null, progressStale = false, onPause, onResume, onCancel }: Props) {
   const [picking, setPicking] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
+  const [confirmRescanId, setConfirmRescanId] = useState<number | null>(null);
   const uniqueFolders = Array.from(new Map(folders.map((f) => [norm(f.path) || String(f.id), f])).values());
 
   const handleAdd = async () => {
@@ -54,6 +55,15 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
     setConfirmRemoveId(null);
   };
 
+  const handleConfirmRescan = async () => {
+    const id = confirmRescanId;
+    if (id == null || busy || retryingId === id) return;
+    const target = folders.find((folder) => folder.id === id);
+    setConfirmRescanId(null);
+    if (target?.status === "error" && onRetryFailed) await onRetryFailed(id);
+    else if (onRetry) await onRetry(id);
+  };
+
   const hasActiveIndexing = indexingStatus === "indexing" || indexingStatus === "paused";
   const showProgress = isProgressActive(progress);
   const hasScopedProgress = Boolean(progress && (progress.run_active !== undefined || progress.single_folder !== undefined));
@@ -62,6 +72,9 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
     ? uniqueFolders.find((folder) => norm(inlineFolderPath) === norm(folder.path)) || null
     : null;
   const showTopProgress = showProgress && !inlineFolder;
+  const rescanTarget = confirmRescanId !== null ? folders.find((folder) => folder.id === confirmRescanId) || null : null;
+  const rescanRetriesFailed = Boolean(rescanTarget?.status === "error" && onRetryFailed);
+  const rescanTargetLabel = rescanTarget ? folderLabel(rescanTarget.path).name || rescanTarget.path : "this folder";
 
   return (
     <div>
@@ -109,15 +122,15 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                {onRetry ? (
+                {onRetry && !inline ? (
                   <IconButton
                     size="sm"
                     aria-label={`${errored && onRetryFailed ? "Retry failed files in" : "Rescan"} ${folder.path}`}
                     title={errored && onRetryFailed ? "Retry failed files" : "Rescan Folder"}
-                    onClick={() => void (errored && onRetryFailed ? onRetryFailed(folder.id) : onRetry(folder.id))}
-                    disabled={busy || retryingId === folder.id || inline}
+                    onClick={() => setConfirmRescanId(folder.id)}
+                    disabled={busy || retryingId === folder.id}
                   >
-                    {retryingId === folder.id || inline ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <RefreshIcon className="h-3.5 w-3.5" />}
+                    {retryingId === folder.id ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <RefreshIcon className="h-3.5 w-3.5" />}
                   </IconButton>
                 ) : null}
                 <IconButton
@@ -149,6 +162,19 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
       </div>
 
       {error ? <div className="mt-3 break-words text-xs leading-5 text-ink">{error}</div> : null}
+
+      <ConfirmDialog
+        open={confirmRescanId !== null}
+        title={rescanRetriesFailed ? "Retry failed files" : "Rescan folder"}
+        message={rescanRetriesFailed
+          ? `Try processing the failed files in ${rescanTargetLabel} again?`
+          : `Recheck every file in ${rescanTargetLabel} and update anything that changed?`}
+        confirmLabel={rescanRetriesFailed ? "Retry" : "Rescan"}
+        busy={false}
+        icon={<RefreshIcon />}
+        onConfirm={handleConfirmRescan}
+        onCancel={() => setConfirmRescanId(null)}
+      />
 
       <ConfirmDialog
         open={confirmRemoveId !== null}

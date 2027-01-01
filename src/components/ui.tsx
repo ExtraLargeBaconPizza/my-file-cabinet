@@ -105,6 +105,7 @@ export function ConfirmDialog({
   message,
   confirmLabel = "Delete",
   busy = false,
+  icon,
   onConfirm,
   onCancel,
 }: {
@@ -113,6 +114,7 @@ export function ConfirmDialog({
   message: string;
   confirmLabel?: string;
   busy?: boolean;
+  icon?: React.ReactNode;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -131,7 +133,7 @@ export function ConfirmDialog({
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>Cancel</Button>
           <Button variant="primary" size="sm" onClick={() => void onConfirm()} disabled={busy}>
-            {busy ? <LoaderIcon className="animate-spin" /> : <TrashIcon />}
+            {busy ? <LoaderIcon className="animate-spin" /> : icon ?? <TrashIcon />}
             {confirmLabel}
           </Button>
         </div>

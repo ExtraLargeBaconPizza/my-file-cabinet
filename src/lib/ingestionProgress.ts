@@ -96,7 +96,7 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
     : null;
   const activeList = Array.isArray(progress?.active_files) ? progress!.active_files : [];
   const activeFile = activeList.length > 0
-    ? `${baseName(activeList[0].path)}${activeList.length > 1 ? ` and ${activeList.length - 1} more` : ""}`
+    ? baseName(activeList[0].path)
     : progress?.current_file && phase === "processing"
       ? baseName(progress.current_file)
       : null;

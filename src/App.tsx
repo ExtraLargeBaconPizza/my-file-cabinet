@@ -2,8 +2,8 @@ import { useState } from "react";
 import { AppProvider, useApp } from "./store";
 import { OnboardingFlow } from "./components/onboarding/OnboardingFlow";
 import { SettingsDrawer } from "./components/settings/SettingsDrawer";
+import { FolderManager } from "./components/folders/FolderManager";
 import { TestCasePicker } from "./components/dev/TestCasePicker";
-import { SourceLibrary } from "./components/files/SourceLibrary";
 import { ChatComposer } from "./components/chat/ChatComposer";
 import { ChatHeader } from "./components/chat/ChatHeader";
 import { ChatMessageList } from "./components/chat/ChatMessageList";
@@ -35,7 +35,7 @@ function AppInner() {
   } = useBackendOverview(refreshHardware);
   const chat = useChatController(backendOk);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [foldersOpen, setFoldersOpen] = useState(false);
   const devMode = runtimeConfig?.profile === "dev";
   const chatDuringIndexing = hardware?.hardware_plan?.residency?.chat_during_indexing;
   const blockChatForIndexing = Boolean(indexingBusy && chatDuringIndexing === false);
@@ -107,7 +107,7 @@ function AppInner() {
           activeSessionId={chat.sessionId}
           alerts={alerts}
           onNewChat={chat.startNewChat}
-          onOpenFiles={() => setFilesOpen(true)}
+          onOpenFolders={() => setFoldersOpen(true)}
           onOpenSession={chat.openChat}
           onDeleteSession={chat.setDeleteSessionId}
           onOpenSettings={() => setDrawerOpen(true)}
@@ -117,14 +117,9 @@ function AppInner() {
         <main className="flex min-w-0 flex-1 flex-col">
           <ChatHeader
             chatTitle={chat.chatTitle}
-            busy={chat.busy}
-            statusLine={chat.statusLine}
             indexingProgress={indexingProgress}
-            progressStale={progressStale}
-            folders={folders}
             onPauseIndexing={handlePauseIndexing}
             onResumeIndexing={handleResumeIndexing}
-            onCancelIndexing={handleCancelIndexing}
           />
 
           <div className="flex min-h-0 flex-1">
@@ -174,13 +169,19 @@ function AppInner() {
         </main>
       </div>
 
-      <SourceLibrary
-        open={filesOpen}
-        onClose={() => setFilesOpen(false)}
+      <FolderManager
+        open={foldersOpen}
+        onClose={() => setFoldersOpen(false)}
+        onChanged={refreshAll}
         onOpenFile={(citation) => {
           chat.setActiveCitation(citation);
-          setFilesOpen(false);
+          setFoldersOpen(false);
         }}
+        indexingProgress={indexingProgress}
+        progressStale={progressStale}
+        onPauseIndexing={handlePauseIndexing}
+        onResumeIndexing={handleResumeIndexing}
+        onCancelIndexing={handleCancelIndexing}
       />
 
       <SettingsDrawer
@@ -188,11 +189,6 @@ function AppInner() {
         onClose={() => setDrawerOpen(false)}
         onChanged={refreshAll}
         onClearChat={chat.handleClearChat}
-        indexingProgress={indexingProgress}
-        progressStale={progressStale}
-        onPauseIndexing={handlePauseIndexing}
-        onResumeIndexing={handleResumeIndexing}
-        onCancelIndexing={handleCancelIndexing}
       />
 
       <ConfirmDialog
