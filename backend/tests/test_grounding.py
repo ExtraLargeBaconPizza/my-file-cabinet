@@ -743,8 +743,8 @@ def test_summarization_number_mismatch_escalates_not_hard_fails():
     assert res.verdict != "fail"
 
 
-def test_service_retries_empty_answer_without_thinking():
-    class EmptyThenAnswerLLM:
+def test_service_does_not_retry_empty_answer():
+    class EmptyLLM:
         enabled = True
 
         def __init__(self):
@@ -752,20 +752,16 @@ def test_service_retries_empty_answer_without_thinking():
 
         async def stream_chat(self, *, messages, **kwargs):
             self.calls.append(kwargs)
-            if len(self.calls) == 1:
-                yield {"type": "thinking", "text": "reasoning only"}
-                yield {"type": "done", "meta": {"finish_reason": "length"}}
-                return
-            yield {"type": "token", "text": "Retried answer. [[cite:1:1:c1]]"}
-            yield {"type": "done", "meta": {"finish_reason": "stop"}}
+            yield {"type": "thinking", "text": "reasoning only"}
+            yield {"type": "done", "meta": {"finish_reason": "length"}}
 
         async def chat_completion(self, *, messages, **kwargs):
             class R:
-                content = '{"verdict":"supported","reason":"ok"}'
+                content = '{"verdict":"unsupported","reason":"empty"}'
             return R()
 
     hit = _chunk("c1", "Revenue was $41.8 million in 2019.")
-    llm = EmptyThenAnswerLLM()
+    llm = EmptyLLM()
     svc = _make_service(llm, [hit], AnswerVerifier(llm, mode="enforce"))
     preset = get_domain_preset("accounting_finance")
 
@@ -775,6 +771,5 @@ def test_service_retries_empty_answer_without_thinking():
     events = _parse_sse(asyncio.run(collect()))
     done = next(data for name, data in events if name == "done")
     assert done["ok"] is True
-    assert "Retried answer" in svc.context_manager.persisted[-1]["assistant_message"]
-    assert len(llm.calls) == 2
-    assert llm.calls[1]["enable_thinking"] is False
+    assert len(llm.calls) == 1
+    assert is_refusal_answer(svc.context_manager.persisted[-1]["assistant_message"])

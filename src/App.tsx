@@ -150,7 +150,6 @@ function AppInner() {
                     statusLine={chat.statusLine}
                     devMode={devMode}
                     onOpenCitation={chat.setActiveCitation}
-                    onRetry={chat.onRetry}
                     onDeeperSearch={chat.onDeeperSearch}
                   />
 

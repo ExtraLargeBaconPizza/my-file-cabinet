@@ -260,8 +260,8 @@ class RAGService:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield RagEvent("status", {"message": "The local backend hit a temporary error. You can retry."})
-            yield RagEvent("done", {"ok": False, "retryable": True, "error": str(e), "citations": [], "session_id": session_id})
+            yield RagEvent("status", {"message": "The local backend hit a temporary error."})
+            yield RagEvent("done", {"ok": False, "error": str(e), "citations": [], "session_id": session_id})
 
     async def _stream_meta(
         self,
@@ -339,15 +339,13 @@ class RAGService:
         deep: bool,
         first_max_tokens: int,
         first_enable_thinking: bool,
-        retry_max_tokens: int,
         disabled_answer: str,
         failure_status: str,
-        retry_status: str,
         first_done_status: str | None = None,
         thinking_fallback_status: str | None = None,
         done_extra: dict[str, Any] | None = None,
     ) -> AsyncIterator[RagEvent]:
-        async for event in document_answerer._stream_context_answer(self, message=message, preset=preset, session_id=session_id, ctx=ctx, hits=hits, citations=citations, best_rerank=best_rerank, rerank_threshold=rerank_threshold, cancel_check=cancel_check, deep=deep, first_max_tokens=first_max_tokens, first_enable_thinking=first_enable_thinking, retry_max_tokens=retry_max_tokens, disabled_answer=disabled_answer, failure_status=failure_status, retry_status=retry_status, first_done_status=first_done_status, thinking_fallback_status=thinking_fallback_status, done_extra=done_extra):
+        async for event in document_answerer._stream_context_answer(self, message=message, preset=preset, session_id=session_id, ctx=ctx, hits=hits, citations=citations, best_rerank=best_rerank, rerank_threshold=rerank_threshold, cancel_check=cancel_check, deep=deep, first_max_tokens=first_max_tokens, first_enable_thinking=first_enable_thinking, disabled_answer=disabled_answer, failure_status=failure_status, first_done_status=first_done_status, thinking_fallback_status=thinking_fallback_status, done_extra=done_extra):
             yield event
 
     async def _stream_direct_lookup(self, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:

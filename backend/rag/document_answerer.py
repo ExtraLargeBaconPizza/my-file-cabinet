@@ -395,10 +395,8 @@ async def _stream_context_answer(
     deep: bool,
     first_max_tokens: int,
     first_enable_thinking: bool,
-    retry_max_tokens: int,
     disabled_answer: str,
     failure_status: str,
-    retry_status: str,
     first_done_status: str | None = None,
     thinking_fallback_status: str | None = None,
     done_extra: dict[str, Any] | None = None,
@@ -451,42 +449,12 @@ async def _stream_context_answer(
                     yield RagEvent("status", {"message": thinking_fallback_status})
     except Exception as e:
         yield RagEvent("status", {"message": failure_status})
-        yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(e)})
+        yield RagEvent("done", {"ok": False, "citations": [], **extra, "session_id": ctx.session_id, "error": str(e)})
         return
     if was_cancelled:
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
         return
     answer = "".join(answer_parts).strip()
-    retry_error: Exception | None = None
-    if not answer:
-        yield RagEvent("status", {"message": retry_status})
-        try:
-            async for ev in svc.llm.stream_chat(
-                messages=ctx.messages,
-                temperature=temperature,
-                max_tokens=retry_max_tokens,
-                enable_thinking=False,
-            ):
-                if cancel_check():
-                    was_cancelled = True
-                    break
-                if ev["type"] == "error":
-                    raise RuntimeError(LlamaCppClient._request_error_text(ev.get("status_code", 400), str(ev.get("body") or "")))
-                if ev["type"] == "token":
-                    answer_parts.append(ev["text"])
-                    yield RagEvent("token", {"text": ev["text"]})
-                elif ev["type"] == "thinking":
-                    yield RagEvent("thinking", {"text": ev["text"]})
-        except Exception as e:
-            retry_error = e
-            yield RagEvent("status", {"message": f"Retry failed: {type(e).__name__}"})
-        if was_cancelled:
-            yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
-            return
-        answer = "".join(answer_parts).strip()
-    if not answer and retry_error is not None:
-        yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], **extra, "session_id": ctx.session_id, "error": str(retry_error)})
-        return
     if not answer:
         answer = grounded_refusal()
     answer, citations, final_events = await svc._finalize_document_answer(
@@ -594,10 +562,8 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
         deep=deep,
         first_max_tokens=answer_limit,
         first_enable_thinking=enable_thinking,
-        retry_max_tokens=answer_limit,
         disabled_answer="Top matching local evidence:\n" + "\n".join(f"- {c['snippet']}" for c in citations[:3]),
-        failure_status="The local model failed to answer. You can retry.",
-        retry_status="The first pass produced no answer; retrying...",
+        failure_status="The local model failed to answer.",
         thinking_fallback_status="Thinking control fallback used for model compatibility.",
     ):
         yield event
@@ -669,10 +635,8 @@ async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], s
         deep=deep,
         first_max_tokens=3600,
         first_enable_thinking=True,
-        retry_max_tokens=1400,
         disabled_answer="I found relevant sources but the local model server is not configured for synthesis.",
-        failure_status="The local model failed to finish the answer. You can retry.",
-        retry_status="The first synthesis pass produced no answer; retrying without thinking...",
+        failure_status="The local model failed to finish the answer.",
         first_done_status="Synthesis complete.",
         done_extra=done_extra,
     ):

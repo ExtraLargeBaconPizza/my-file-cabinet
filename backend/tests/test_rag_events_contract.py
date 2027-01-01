@@ -298,7 +298,7 @@ async def _async_value(value):
     return value
 
 
-def test_retryable_failure_event_contract(tmp_path: Path):
+def test_failure_event_contract(tmp_path: Path):
     class _FailingLLM:
         enabled = True
 
@@ -339,10 +339,10 @@ def test_retryable_failure_event_contract(tmp_path: Path):
         ("retrieval", ["best_rerank_score", "chunk_ids", "file_paths", "query", "refused", "reranker_backend", "thinking_level", "threshold"]),
         ("citations", ["citations"]),
         ("status", ["message"]),
-        ("done", ["citations", "error", "ok", "retryable", "session_id"]),
+        ("done", ["citations", "error", "ok", "session_id"]),
     ]
     done = _done(events)
-    assert done["ok"] is False and done["retryable"] is True
+    assert done["ok"] is False and "retryable" not in done
     assert not any(name == "token" for name in _names(events))
 
 

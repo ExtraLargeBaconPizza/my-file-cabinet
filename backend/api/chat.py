@@ -147,7 +147,7 @@ async def chat(req: ChatRequest):
         async def busy_stream():
             yield RagEvent("status", {"message": "Indexing is using the GPU..."}).to_sse()
             yield RagEvent("token", {"text": message}).to_sse()
-            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], "error": message}).to_sse()
+            yield RagEvent("done", {"ok": False, "citations": [], "error": message}).to_sse()
 
         return StreamingResponse(busy_stream(), media_type="text/event-stream")
     try:
@@ -158,7 +158,7 @@ async def chat(req: ChatRequest):
         async def error_stream():
             yield RagEvent("status", {"message": "Starting local model..."}).to_sse()
             yield RagEvent("token", {"text": message}).to_sse()
-            yield RagEvent("done", {"ok": False, "retryable": True, "citations": [], "error": str(e)}).to_sse()
+            yield RagEvent("done", {"ok": False, "citations": [], "error": str(e)}).to_sse()
 
         return StreamingResponse(error_stream(), media_type="text/event-stream")
     service = RAGService()
@@ -206,8 +206,8 @@ async def chat(req: ChatRequest):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield RagEvent("status", {"message": "The local backend hit a temporary error. You can retry."}).to_sse()
-            yield RagEvent("done", {"ok": False, "retryable": True, "error": str(e), "citations": []}).to_sse()
+            yield RagEvent("status", {"message": "The local backend hit a temporary error."}).to_sse()
+            yield RagEvent("done", {"ok": False, "error": str(e), "citations": []}).to_sse()
         finally:
             cancel_registry.discard(request_id)
 

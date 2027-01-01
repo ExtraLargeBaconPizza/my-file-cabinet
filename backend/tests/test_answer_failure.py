@@ -84,7 +84,7 @@ def _service_with_failing_llm(tmp_path: Path) -> tuple[RAGService, dict]:
     return svc, state
 
 
-def test_failed_generation_emits_retryable_done_without_persisting(tmp_path: Path):
+def test_failed_generation_emits_error_done_without_persisting(tmp_path: Path):
     svc, state = _service_with_failing_llm(tmp_path)
 
     async def run():
@@ -98,13 +98,13 @@ def test_failed_generation_emits_retryable_done_without_persisting(tmp_path: Pat
     events = _parse_sse(asyncio.run(run()))
     done = next(data for name, data in events if name == "done")
     assert done["ok"] is False
-    assert done["retryable"] is True
+    assert "retryable" not in done
     assert "model crashed" in done["error"]
     assert state["persisted"] == 0
     assert not any(name == "token" for name, _ in events)
 
 
-def test_unexpected_answer_stream_error_is_retryable(tmp_path: Path):
+def test_unexpected_answer_stream_error_emits_error_done(tmp_path: Path):
     svc, state = _service_with_failing_llm(tmp_path)
 
     async def boom(*args, **kwargs):
@@ -118,5 +118,64 @@ def test_unexpected_answer_stream_error_is_retryable(tmp_path: Path):
     events = _parse_sse(asyncio.run(run()))
     done = next(data for name, data in events if name == "done")
     assert done["ok"] is False
-    assert done["retryable"] is True
+    assert "retryable" not in done
     assert state["persisted"] == 0
+
+
+def test_empty_generation_is_not_retried(tmp_path: Path):
+    class _EmptyLLM:
+        enabled = True
+
+        def __init__(self):
+            self.calls = 0
+
+        async def stream_chat(self, **kwargs):
+            self.calls += 1
+            yield {"type": "done", "meta": {}}
+
+    svc = RAGService(
+        llm=_EmptyLLM(),
+        sqlite_path=tmp_path / "state.db",
+        lancedb_dir=tmp_path / "lancedb",
+        duckdb_path=tmp_path / "tabular.duckdb",
+    )
+    svc.retriever = _FakeRetriever()
+    state = {"persisted": 0}
+
+    class _FakeContext:
+        session_id = 7
+
+        async def build_prompt_messages(self, **kwargs):
+            return SimpleNamespace(
+                session_id=7,
+                summary_updated=False,
+                overflow_reduced=False,
+                messages=[{"role": "user", "content": kwargs.get("user_message", "")}],
+            )
+
+        def persist_turn(self, **kwargs):
+            state["persisted"] += 1
+
+    svc.context_manager = _FakeContext()
+    finalized = {"answer": None}
+
+    async def fake_finalize(**kwargs):
+        finalized["answer"] = kwargs.get("answer")
+        return kwargs.get("answer"), kwargs.get("citations") or [], []
+
+    svc._finalize_document_answer = fake_finalize
+
+    async def run():
+        return [ev async for ev in svc._stream_direct_lookup(
+            "What is the policy?",
+            get_domain_preset("general_business"),
+            {},
+            session_id=7,
+        )]
+
+    events = _parse_sse(asyncio.run(run()))
+    done = next(data for name, data in events if name == "done")
+    assert svc.llm.calls == 1
+    assert done["ok"] is True
+    assert finalized["answer"]
+    assert state["persisted"] == 1

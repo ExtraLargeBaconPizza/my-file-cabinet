@@ -10,11 +10,10 @@ type Props = {
   statusLine: string;
   devMode: boolean;
   onOpenCitation: (citation: Citation) => void;
-  onRetry: (assistantMessageId: string) => void;
   onDeeperSearch: (assistantMessageId: string) => void;
 };
 
-export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation, onRetry, onDeeperSearch }: Props) {
+export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCitation, onDeeperSearch }: Props) {
   const lastMessageId = messages.length ? messages[messages.length - 1]?.id : undefined;
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -38,17 +37,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                   <div>
                     {message.failed ? (
                       <div className="mt-1 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
-                        <span className="min-w-0 flex-1 break-words">{message.error || "The request failed. You can retry."}</span>
-                        {message.id === lastMessageId ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onRetry(message.id)}
-                            className="shrink-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Retry
-                          </button>
-                        ) : null}
+                        <span className="min-w-0 flex-1 break-words">{message.error || "The request failed."}</span>
                       </div>
                     ) : message.streaming && !message.text ? (
                       <div className="flex min-w-0 items-center gap-2 py-0.5 text-sm text-muted" aria-live="polite">
