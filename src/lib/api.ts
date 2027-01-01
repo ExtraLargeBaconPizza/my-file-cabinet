@@ -144,6 +144,8 @@ export type IngestionProgress = {
   discovered_files?: number;
   queued_files?: number;
   active_folder?: string | null;
+  run_active?: boolean;
+  single_folder?: string;
   status: string;
   revision?: number;
   run_id?: number;

@@ -10,9 +10,10 @@ type Props = {
   onCancel?: () => void | Promise<void>;
   alwaysShow?: boolean;
   stale?: boolean;
+  embedded?: boolean;
 };
 
-export function IndexingProgress({ progress, onPause, onResume, onCancel, alwaysShow = false, stale = false }: Props) {
+export function IndexingProgress({ progress, onPause, onResume, onCancel, alwaysShow = false, stale = false, embedded = false }: Props) {
   const status = progress?.status || "idle";
   const active = isProgressActive(progress);
 
@@ -24,7 +25,7 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
   const percent = Math.min(100, Math.max(0, Number(info.percent ?? 0)));
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-3" aria-live="polite">
+    <div className={embedded ? "" : "rounded-xl border border-line bg-surface p-3"} aria-live="polite">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs">
           {status === "indexing" ? <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin text-muted" aria-hidden="true" /> : null}

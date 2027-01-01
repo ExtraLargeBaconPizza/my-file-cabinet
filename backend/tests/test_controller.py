@@ -307,3 +307,20 @@ def test_active_file_progress_moves_percent_without_completing_file():
     assert final["percent"] == 100.0
     assert final["processed_files"] == 1
     assert final["active_files"] == []
+
+
+def test_single_folder_hint_distinguishes_standalone_batch_from_run():
+    controller = IngestionController(processor=lambda path: {"status": "indexed"})
+    run = controller.begin_run("scanning", total_files=2, active_folder="C:/docs")
+    assert run["run_active"] is True
+    assert run["single_folder"] == ""
+    controller.finish_run()
+
+    single = controller.start_batch([("C:/docs/a.pdf", "upsert", "C:/docs"), ("C:/docs/b.pdf", "upsert", "C:/docs")])
+    assert single["run_active"] is False
+    assert single["single_folder"] == "C:/docs"
+    assert controller.wait(timeout=3.0)
+
+    mixed = controller.start_batch([("C:/docs/a.pdf", "upsert", "C:/docs"), ("C:/other/b.pdf", "upsert", "C:/other")])
+    assert mixed["single_folder"] == ""
+    assert controller.wait(timeout=3.0)

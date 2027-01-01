@@ -50,6 +50,7 @@ class IngestionController:
         self._active_folder = ""
         self._error: str | None = None
         self._batch_id = 0
+        self._batch_single_folder = ""
         self._worker: threading.Thread | None = None
         self._workers: list[threading.Thread] = []
         self._gen_active: dict[int, int] = {}
@@ -155,6 +156,7 @@ class IngestionController:
     def begin_run(self, phase: str = "scanning", *, total_files: int = 0, active_folder: str = "") -> dict[str, Any]:
         with self._cond:
             self._run_active = True
+            self._batch_single_folder = ""
             self._run_id += 1
             self._run_phase = phase or "scanning"
             self._run_total = max(0, int(total_files))
@@ -259,6 +261,7 @@ class IngestionController:
         self._run_paused_total = 0.0
 
     def _snapshot_locked(self) -> dict[str, Any]:
+        run_active = bool(self._run_active)
         if self._run_active:
             status = self._state
             if status == STATE_IDLE:
@@ -327,6 +330,8 @@ class IngestionController:
             "discovered_files": discovered,
             "queued_files": queued,
             "active_folder": active_folder,
+            "run_active": run_active,
+            "single_folder": "" if run_active else self._batch_single_folder,
             "revision": self._revision,
             "run_id": self._run_id,
             "started_at": started_wall,
@@ -389,6 +394,10 @@ class IngestionController:
                 self._run_active and self._run_phase != "processing"
             ):
                 if items:
+                    if self._batch_single_folder and any(
+                        item[2] and item[2] != self._batch_single_folder for item in items
+                    ):
+                        self._batch_single_folder = ""
                     self._queue.extend(items)
                     self._total += len(items)
                     self._emit_locked("progress")
@@ -406,6 +415,8 @@ class IngestionController:
                 self._active_items.clear()
                 self._current_file = None
                 self._active_folder = items[0][2] if items else active_folder
+                folders = {item[2] for item in items if item[2]}
+                self._batch_single_folder = next(iter(folders)) if len(folders) == 1 else ""
                 self._error = None
                 self._state = STATE_INDEXING if items else STATE_IDLE
                 self._phase = "processing" if items else "idle"
@@ -757,6 +768,7 @@ class IngestionController:
             self._started_wall = None
             self._paused_at = None
             self._paused_total = 0.0
+            self._batch_single_folder = ""
             self._clear_run_locked()
             self._emit_locked("progress")
             self._cond.notify_all()

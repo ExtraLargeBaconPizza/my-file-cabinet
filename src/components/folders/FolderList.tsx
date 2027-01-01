@@ -56,6 +56,10 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
 
   const hasActiveIndexing = indexingStatus === "indexing" || indexingStatus === "paused";
   const showProgress = isProgressActive(progress);
+  const inlineFolder = showProgress && progress && progress.run_active === false && progress.single_folder
+    ? uniqueFolders.find((folder) => norm(progress.single_folder) === norm(folder.path)) || null
+    : null;
+  const showTopProgress = showProgress && !inlineFolder;
 
   return (
     <div>
@@ -65,13 +69,14 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
       </Button>
 
       <div className="mt-3 space-y-2">
-        {showProgress && progress ? (
+        {showTopProgress && progress ? (
           <IndexingProgress progress={progress} stale={progressStale} onPause={onPause} onResume={onResume} onCancel={onCancel} />
         ) : null}
         {uniqueFolders.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-xs text-muted">No folders yet</div>
         ) : uniqueFolders.map((folder) => {
           const matchesActive = hasActiveIndexing && Boolean(activeFolder) && norm(activeFolder) === norm(folder.path);
+          const inline = Boolean(inlineFolder && inlineFolder.id === folder.id && progress);
           const paused = folder.status === "paused" || (matchesActive && indexingStatus === "paused");
           const errored = folder.status === "error";
           const warned = folder.status === "warning";
@@ -79,7 +84,8 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
           const { name: folderName, parent: folderParent } = folderLabel(folder.path);
           const statusLabel = errored ? "Error" : warned ? "Partly read" : paused ? "Paused" : matchesActive ? "Processing" : empty ? "Empty" : "Ready";
           return (
-            <div key={folder.id} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+            <div key={folder.id} className="rounded-xl border border-line bg-surface">
+              <div className="flex items-center gap-3 px-3 py-2.5">
               <FolderIcon className="h-4 w-4 shrink-0 text-muted" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm text-ink" title={folder.path}>{folderName}</div>
@@ -107,9 +113,9 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
                     aria-label={`${errored && onRetryFailed ? "Retry failed files in" : "Rescan"} ${folder.path}`}
                     title={errored && onRetryFailed ? "Retry failed files" : "Rescan Folder"}
                     onClick={() => void (errored && onRetryFailed ? onRetryFailed(folder.id) : onRetry(folder.id))}
-                    disabled={busy || retryingId === folder.id}
+                    disabled={busy || retryingId === folder.id || inline}
                   >
-                    {retryingId === folder.id ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <RefreshIcon className="h-3.5 w-3.5" />}
+                    {retryingId === folder.id || inline ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <RefreshIcon className="h-3.5 w-3.5" />}
                   </IconButton>
                 ) : null}
                 <IconButton
@@ -122,6 +128,19 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
                   {removingId === folder.id ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <TrashIcon className="h-3.5 w-3.5" />}
                 </IconButton>
               </div>
+              </div>
+              {inline && progress ? (
+                <div className="border-t border-line px-3 pb-3 pt-2.5">
+                  <IndexingProgress
+                    embedded
+                    progress={progress}
+                    stale={progressStale}
+                    onPause={onPause}
+                    onResume={onResume}
+                    onCancel={onCancel}
+                  />
+                </div>
+              ) : null}
             </div>
           );
         })}
