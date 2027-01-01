@@ -336,7 +336,7 @@ _ctx:
 - **Tests**: updated `test_hardware_planner.py`, `test_watchdog.py`, `test_inference.py`, and `test_setup_pipeline.py`; `npm run build` passes.
 
 ## Phase 28 Scope (implemented)
-- **Live progress summaries** (`src/lib/chat.ts`, `src/hooks/useChatController.ts`): the `Thinking...` status line now extracts a concise, throttled-by-content latest complete thought line from already-streamed `thinking` tokens without extra model calls or memory. Spreadsheet lookups show deterministic progress from existing `scope`, `sql_attempt`, and `sql_result` events (checked tables, query adjustment, rows found). The summaries are transient UI status only and are replaced by `Writing your answer...` on the first answer token.
+- **Live progress summaries** (`src/lib/chat.ts`, `src/hooks/useChatController.ts`): the `Thinking...` status line now extracts a stable main-topic phrase from the opening of the already-streamed `thinking` tokens without extra model calls or memory. Spreadsheet lookups show deterministic progress from existing `scope`, `sql_attempt`, and `sql_result` events (checked tables, query adjustment, rows found). The summaries are transient UI status only and are replaced by `Writing your answer...` on the first answer token.
 
 ## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28)
 - GET /health -> { "status": "ok" }

@@ -84,7 +84,31 @@ export function friendlyStatus(message: string): string {
   return message;
 }
 
-const THOUGHT_FILLER = /^(?:(?:okay|ok|alright|so|now|well|hmm+|uh|let me|let's|i(?:'ll| will| need to| should| want to| am going to)|we(?:'ll| will| need to| should| want to| are going to))\b[\s,:;-]*)+/i;
+const THOUGHT_FILLER = /^(?:(?:okay|ok|alright|so|now|well|hmm+|uh|let me|let's|i(?:'ll| will| need to| should| want to| am going to)|we(?:'ll| will| need to| should| want to| are going to)|the user is (?:asking|questioning|inquiring)(?: about)?|the (?:question|task) is about|this (?:question|task) is about)\b[\s,:;-]*)+/i;
+const TOPIC_VERBS: Record<string, string> = {
+  analyze: "analyzing",
+  calculate: "calculating",
+  check: "checking",
+  compare: "comparing",
+  compute: "computing",
+  confirm: "confirming",
+  consider: "considering",
+  decide: "deciding",
+  determine: "determining",
+  examine: "examining",
+  extract: "extracting",
+  find: "finding",
+  identify: "identifying",
+  inspect: "inspecting",
+  look: "looking",
+  match: "matching",
+  read: "reading",
+  review: "reviewing",
+  search: "searching",
+  see: "seeing",
+  trace: "tracing",
+  verify: "verifying",
+};
 
 function compactLine(value: string, limit = 90): string {
   const clean = value.replace(/\s+/g, " ").trim();
@@ -93,7 +117,7 @@ function compactLine(value: string, limit = 90): string {
 }
 
 export function thoughtLine(thinking: string, fallback: string): string {
-  let raw = String(thinking || "").slice(-4000);
+  let raw = String(thinking || "").slice(0, 4000);
   raw = raw.replace(/```[\s\S]*?```/g, "\n");
   const openFence = raw.lastIndexOf("```");
   if (openFence >= 0) raw = raw.slice(0, openFence);
@@ -111,11 +135,15 @@ export function thoughtLine(thinking: string, fallback: string): string {
     });
   });
 
-  for (let index = chunks.length - 1; index >= 0; index -= 1) {
-    let candidate = chunks[index].trim().replace(THOUGHT_FILLER, "").trim();
+  for (const chunk of chunks) {
+    let candidate = chunk.trim().replace(THOUGHT_FILLER, "").trim();
     candidate = candidate.replace(/^(?:thinking|thought)\s*:\s*/i, "").trim();
-    if (candidate.length < 12) continue;
-    return `Thinking: ${compactLine(candidate)}`;
+    if (candidate.length < 24) continue;
+    const firstWord = candidate.match(/^([a-z]+)\b/i)?.[1]?.toLowerCase() || "";
+    if (TOPIC_VERBS[firstWord]) {
+      candidate = `${TOPIC_VERBS[firstWord]}${candidate.slice(firstWord.length)}`;
+    }
+    return `Thinking about: ${compactLine(candidate, 72)}`;
   }
   return fallback || "Thinking...";
 }
