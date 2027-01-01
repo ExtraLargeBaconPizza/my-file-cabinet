@@ -79,6 +79,79 @@ def test_entity_hints_handle_separate_name_tokens_and_entity_alternatives(tmp_pa
     assert "conditions.description" in condition_hints
 
 
+def _permit_card(tmp_path: Path) -> tuple[Path, list[dict]]:
+    from backend.storage.duckdb_store import init_duckdb, open_duckdb
+
+    db = tmp_path / "permits.duckdb"
+    init_duckdb(db)
+    with open_duckdb(db) as conn:
+        conn.execute(
+            'CREATE TABLE "tbl_1_permits" '
+            '("permit_id" VARCHAR, "permit_status" VARCHAR, "work_type" VARCHAR, '
+            '"builder_name" VARCHAR, "address" VARCHAR)'
+        )
+        conn.execute(
+            'INSERT INTO "tbl_1_permits" VALUES '
+            "('P1001', 'ISSUED', 'New Building', 'MEN AT WORK', '424 ELLERSLIE'), "
+            "('P1001', 'REVIEW', 'Plumbing', 'OTHER CO', '999 OTHER ST')"
+        )
+    card = {
+        "table_name": "tbl_1_permits",
+        "sheet_name": "permits",
+        "file_path": "C:/docs/permits.csv",
+        "column_names": ["permit_id", "permit_status", "work_type", "builder_name", "address"],
+        "column_headers": ["Permit ID", "Permit Status", "Work Type", "Builder Name", "Address"],
+        "column_types": {name: "VARCHAR" for name in ["permit_id", "permit_status", "work_type", "builder_name", "address"]},
+    }
+    return db, [card]
+
+
+def test_entity_hints_ignore_generic_words_and_label_related_fields_as_filters(tmp_path: Path):
+    db, cards = _permit_card(tmp_path)
+    hints = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query="What is the work type and permit status for permit P1001 at 424 ELLERSLIE?",
+        entity_names=["work type", "permit status"],
+    )
+    assert "MEN AT WORK" not in hints
+    assert "related fields:" not in hints
+    assert "use only to narrow WHERE filters, not as the answer" in hints
+
+
+def test_entity_hints_flag_non_unique_identifiers_and_clear_row_ids(tmp_path: Path):
+    db, cards = _permit_card(tmp_path)
+    ambiguous = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query="What is the status for permit P1001?",
+        entity_names=["P1001"],
+    )
+    assert "matches multiple rows" in ambiguous
+    assert "matching row id(s)" not in ambiguous
+
+    disambiguated = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query="What is the status for permit P1001 at 424 ELLERSLIE?",
+        entity_names=["P1001"],
+    )
+    assert "matches multiple rows" not in disambiguated
+    assert "matching row id(s): 'P1001'" in disambiguated
+
+
+def test_entity_hints_no_match_guidance_does_not_suggest_zero(tmp_path: Path):
+    db, cards = _permit_card(tmp_path)
+    hints = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query="What is the zonk value?",
+        entity_names=["zonk"],
+    )
+    assert "NO_MATCH" in hints
+    assert "return 0" not in hints
+
+
 def test_entity_hints_avoid_false_no_match_when_tables_are_missing(tmp_path: Path):
     from backend.storage.duckdb_store import open_duckdb
     from backend.storage.tabular_catalog import reconcile_tabular_catalog

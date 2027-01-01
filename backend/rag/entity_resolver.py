@@ -30,6 +30,16 @@ _ENTITY_STOPWORDS = {
     "among", "across", "within", "about", "based", "summarize", "calculate",
     "compare", "comparison", "distribution", "frequency", "frequently", "common",
     "using", "used", "per", "vs", "versus",
+    "work", "works", "permit", "permits", "job", "jobs", "building", "buildings",
+    "status", "statuses", "issued", "issuance", "application", "applications",
+    "project", "projects", "address", "addresses", "street", "streets", "city",
+    "state", "zip", "postal", "county", "borough", "district", "name", "names",
+    "description", "desc", "code", "codes", "class", "category", "categories",
+    "amount", "amounts", "price", "cost", "fee", "fees", "line", "lines",
+    "row", "rows", "item", "items", "entry", "entries", "file", "files",
+    "table", "tables", "sheet", "sheets", "dataset", "datasets", "data",
+    "vendor", "vendors", "customer", "customers", "supplier", "suppliers",
+    "invoice", "invoices", "transaction", "transactions", "payment", "payments",
 }
 
 _ENTITY_COLUMN_RE = re.compile(
@@ -57,6 +67,16 @@ _CONCEPT_SINGLE_STOPWORDS = {
     "percentage", "distribution", "across", "between", "among", "during",
     "before", "after", "later", "earlier", "most", "least", "recent", "latest",
     "earliest", "date", "dates", "year", "years", "period", "periods",
+    "work", "works", "permit", "permits", "job", "jobs", "building",
+    "buildings", "issued", "issuance", "application", "applications",
+    "project", "projects", "address", "addresses", "street", "streets",
+    "city", "state", "zip", "postal", "county", "borough", "district",
+    "description", "desc", "code", "codes", "categories", "amount", "amounts",
+    "price", "cost", "fee", "fees", "line", "lines", "item", "items", "entry",
+    "entries", "file", "files", "table", "tables", "sheet", "sheets",
+    "dataset", "datasets", "data", "vendor", "vendors", "customer", "customers",
+    "supplier", "suppliers", "invoice", "invoices", "transaction", "transactions",
+    "payment", "payments",
 }
 
 _ROLE_PATTERNS: list[tuple[re.Pattern[str], re.Pattern[str]]] = [
@@ -417,6 +437,21 @@ def _condition_sql(table_name: str, condition: dict[str, Any]) -> str:
     return "(" + " OR ".join(clauses) + ")"
 
 
+def _conditions_where_sql(table_name: str, conditions: list[dict[str, Any]]) -> str:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for condition in conditions:
+        grouped.setdefault(str(condition["column"]), []).append(condition)
+    parts: list[str] = []
+    for col, col_conditions in grouped.items():
+        if len(col_conditions) == 1:
+            parts.append(_condition_sql(table_name, col_conditions[0]))
+        else:
+            # Multiple mentions matching the same column are alternatives (OR).
+            alt_parts = [_condition_sql(table_name, cond) for cond in col_conditions]
+            parts.append("(" + " OR ".join(alt_parts) + ")")
+    return " AND ".join(parts)
+
+
 def _find_row_ids(
     tool: DuckDBSQLTool,
     *,
@@ -431,22 +466,11 @@ def _find_row_ids(
         id_col = next((c for c in columns if _ROW_ID_COLUMN_RE.match(c)), None)
     if not table_name or not id_col or not conditions:
         return []
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for condition in conditions:
-        grouped.setdefault(str(condition["column"]), []).append(condition)
-    parts: list[str] = []
-    for col, col_conditions in grouped.items():
-        if len(col_conditions) == 1:
-            parts.append(_condition_sql(table_name, col_conditions[0]))
-        else:
-            # Multiple mentions matching the same column are alternatives (OR).
-            alt_parts = [_condition_sql(table_name, cond) for cond in col_conditions]
-            parts.append("(" + " OR ".join(alt_parts) + ")")
     table_safe = table_name.replace('"', '""')
     id_safe = id_col.replace('"', '""')
     sql = (
         f'SELECT "{id_safe}" AS row_id FROM "{table_safe}" '
-        f'WHERE {" AND ".join(parts)} LIMIT 5'
+        f'WHERE {_conditions_where_sql(table_name, conditions)} LIMIT 5'
     )
     try:
         result = tool.execute_read_only(
@@ -458,6 +482,45 @@ def _find_row_ids(
     except Exception:
         return []
     return [str(row.get("row_id")) for row in (result.get("rows") or []) if row.get("row_id") is not None]
+
+
+def _matching_row_count(
+    tool: DuckDBSQLTool,
+    *,
+    card: dict[str, Any],
+    conditions: list[dict[str, Any]],
+    allowed_tables: set[str],
+) -> int:
+    table_name = str(card.get("table_name") or "")
+    if not table_name or not conditions:
+        return 0
+    table_safe = table_name.replace('"', '""')
+    sql = (
+        f'SELECT COUNT(*) AS n FROM "{table_safe}" '
+        f'WHERE {_conditions_where_sql(table_name, conditions)}'
+    )
+    try:
+        result = tool.execute_read_only(
+            sql,
+            max_rows=1,
+            allowed_tables=allowed_tables,
+            timeout_s=4.0,
+        )
+    except Exception:
+        return 0
+    rows = result.get("rows") or []
+    if not rows:
+        return 0
+    try:
+        return int(rows[0].get("n") or 0)
+    except Exception:
+        return 0
+
+
+_IDENTIFIER_LIKE_COLUMN_RE = re.compile(
+    r"(?:^|_)(?:id|ids|num|number|no|permit|job|record|uniqueid)(?:_|$)|(?:id|num|number)$",
+    re.IGNORECASE,
+)
 
 
 def _role_bonus(query: str, card: dict[str, Any]) -> float:
@@ -692,14 +755,28 @@ def build_entity_hints(
         conditions_by_mention.sort(key=lambda item: item[2], reverse=True)
         conditions_by_mention = conditions_by_mention[:4]
         all_conditions = [cond for _, conds, _ in conditions_by_mention for cond in conds]
-        row_ids = _find_row_ids(
+        row_ids = list(dict.fromkeys(_find_row_ids(
             tool,
             card=card,
             conditions=all_conditions,
             allowed_tables=allowed_tables,
-        )
+        )))
         if len(row_ids) > 3:
             row_ids = []
+        ambiguous_ids: list[str] = []
+        if _matching_row_count(
+            tool,
+            card=card,
+            conditions=all_conditions,
+            allowed_tables=allowed_tables,
+        ) > 1:
+            for cond in all_conditions:
+                col = str(cond.get("column") or "")
+                values = [str(v) for v in (cond.get("values") or []) if str(v).strip()]
+                if len(values) == 1 and _IDENTIFIER_LIKE_COLUMN_RE.search(col):
+                    ambiguous_ids.append(f"{table_name}.{col} = {values[0]!r}")
+            if ambiguous_ids:
+                row_ids = []
         related = _related_field_values(
             tool,
             card=card,
@@ -719,6 +796,7 @@ def build_entity_hints(
             "file": str(card.get("file_path") or ""),
             "mentions": [(mention, conds) for mention, conds, _ in conditions_by_mention],
             "row_ids": row_ids[:3],
+            "ambiguous_ids": list(dict.fromkeys(ambiguous_ids))[:2],
             "related": related,
             "role_bonus": role_bonus,
             "score": score,
@@ -744,8 +822,7 @@ def build_entity_hints(
         sample = ", ".join(repr(m) for m in mentions[:10])
         return (
             f"- No stored value or column match was found for requested terms: {sample}. "
-            "For a count of an absent value/category, return 0 using the appropriate existing column; "
-            "for a requested attribute that does not exist as a column in any provided table, return NO_MATCH "
+            "For a requested value or attribute that does not exist in the provided tables, return NO_MATCH "
             "instead of deriving it from an unrelated column."
         )
     # Prefer tables with exact/strong matches and suppress weaker approximate
@@ -812,7 +889,16 @@ def build_entity_hints(
                         related_parts.append(f"{value!r} has {rendered_fields}")
             line = f"- Mention {mention!r} in {table_name}: " + " AND ".join(rendered)
             if related_parts:
-                line += " -> related fields: " + "; ".join(dict.fromkeys(related_parts))
+                line += (
+                    " -> related filter fields (use only to narrow WHERE filters, not as the answer): "
+                    + "; ".join(dict.fromkeys(related_parts))
+                )
+            if hint.get("ambiguous_ids"):
+                line += (
+                    " -> identifier matches multiple rows ("
+                    + "; ".join(hint["ambiguous_ids"])
+                    + "); also filter by the address/descriptive column from the question to disambiguate"
+                )
             if hint.get("row_ids"):
                 line += " -> matching row id(s): " + ", ".join(repr(v) for v in hint["row_ids"])
             lines.append(line)

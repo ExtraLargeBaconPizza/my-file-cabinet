@@ -210,7 +210,11 @@ def _schema_cards_to_prompt(schema_cards: list[dict[str, Any]]) -> str:
             rendered_cols = []
             for idx, col in enumerate(columns):
                 header = headers[idx] if idx < len(headers) and headers[idx] != col else ""
-                label = f"{header} [{col}]" if header else str(col)
+                if header:
+                    safe_header = str(header).replace('"', "'")
+                    label = f'{col} (source header "{safe_header}")'
+                else:
+                    label = str(col)
                 prof = profiles.get(col) if isinstance(profiles, dict) else {}
                 extra = ""
                 if isinstance(prof, dict) and prof:

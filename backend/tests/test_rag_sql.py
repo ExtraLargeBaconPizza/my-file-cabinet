@@ -21,6 +21,24 @@ class FakeSQLLLM:
         return R()
 
 
+def test_compact_sql_schema_card_puts_canonical_column_first():
+    from backend.rag.sql_prompt import _compact_sql_schema_card
+
+    card = {
+        "table_name": "tbl_1_sheet1",
+        "sheet_name": "Sheet1",
+        "file_path": "C:/docs/report.txt",
+        "row_count": 4,
+        "column_names": ["c_2019", "job__"],
+        "column_headers": ["2019", "Job"],
+        "column_types": {"c_2019": "VARCHAR", "job__": "VARCHAR"},
+    }
+    text = _compact_sql_schema_card(card)
+    assert 'c_2019 (VARCHAR, source header "2019")' in text
+    assert 'job__ (VARCHAR, source header "Job")' in text
+    assert "2019 [c_2019]" not in text
+
+
 def test_sql_validator_blocks_destructive():
     bad = [
         "DROP TABLE tbl_1_sheet1",
@@ -516,9 +534,9 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
 
     events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     joined = "\n".join(events)
-    assert llm.calls == 3
+    assert llm.calls == 2
     assert "Diagnostics:" in llm.prompts[1]
-    assert "Result values:" in llm.prompts[2]
+    assert all("Result values:" not in prompt for prompt in llm.prompts)
     assert "row_count=2" in llm.prompts[1]
     assert '"total": 150.0' in joined
     assert '"row_count": 2' in joined

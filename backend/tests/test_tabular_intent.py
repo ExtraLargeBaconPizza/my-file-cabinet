@@ -187,7 +187,17 @@ def test_find_schema_cards_merges_all_duckdb_columns_and_samples(tmp_path: Path)
     card = cards[0]
     assert len(card["column_names"]) == 25
     assert "field_24" in card["text"]
+    assert 'field_24 (VARCHAR, source header "FIELD_24")' in card["text"]
+    assert "FIELD_24 [field_24]" not in card["text"]
     assert "Sample rows:" in card["text"]
+
+    from backend.rag.tabular_planner import _card_column_metadata
+
+    names, headers, _ = _card_column_metadata({
+        "text": 'Columns:\n- c_2019 (VARCHAR, source header "2019")'
+    })
+    assert names == ["c_2019"]
+    assert headers == ["2019"]
 
 
 def test_answer_stream_promotes_direct_lookup_when_table_metadata_matches(tmp_path: Path):

@@ -119,9 +119,13 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                     original = header_map.get(name) if isinstance(header_map, dict) else None
                     if original is not None and str(original).strip():
                         column_headers.append(str(original))
-                    label = f"{original} [{name}]" if original and str(original) != name else name
+                    if original is not None and str(original).strip() and str(original) != name:
+                        safe_original = str(original).replace('"', "'")
+                        label = f'{name} ({col_type}, source header "{safe_original}")'
+                    else:
+                        label = f"{name} ({col_type})"
                     display_cols.append(
-                        f"{label} ({col_type}){_profile_summary(profiles.get(name) or {})}"
+                        f"{label}{_profile_summary(profiles.get(name) or {})}"
                     )
 
                 try:
@@ -390,9 +394,9 @@ def _card_column_metadata(card: dict[str, Any]) -> tuple[list[str], list[str], s
         first = item.split()[0]
         if first and len(first) < 80:
             names.append(first)
-        m_hdr = re.search(r"source header:\s*([^)]+)\)", item, re.IGNORECASE)
+        m_hdr = re.search(r'source header:\s*([^)]+)\)|source header\s+"([^"]+)"', item, re.IGNORECASE)
         if m_hdr:
-            headers.append(m_hdr.group(1).strip())
+            headers.append((m_hdr.group(1) or m_hdr.group(2) or "").strip())
     tokens = _query_tokens(block) - _SCHEMA_BOILERPLATE_TOKENS
     return names, headers, tokens
 

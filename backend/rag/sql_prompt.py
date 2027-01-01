@@ -107,8 +107,12 @@ def _compact_sql_schema_card(card: dict[str, Any]) -> str:
     columns: list[str] = []
     for index, name in enumerate(column_names[:120]):
         original = headers[index] if header_aligned else ""
-        label = f"{original} [{name}]" if original and original != name else name
-        columns.append(f"{label} ({column_types.get(name) or 'VARCHAR'})")
+        col_type = column_types.get(name) or "VARCHAR"
+        if original and original != name:
+            safe_original = original.replace('"', "'")
+            columns.append(f'{name} ({col_type}, source header "{safe_original}")')
+        else:
+            columns.append(f"{name} ({col_type})")
     lines = [
         f"Source file: {card.get('file_path') or ''}",
         f"DuckDB table: {table_name}",
