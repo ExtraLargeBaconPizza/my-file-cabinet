@@ -105,7 +105,7 @@ DOMAIN_PRESETS: dict[str, DomainPreset] = {
     "general_business": DomainPreset(
         key="general_business",
         label="General Business",
-        temperature=0.3,
+        temperature=0.2,
         strict_citation=True,
         bm25_weight=0.50,
         vector_weight=0.50,

@@ -17,6 +17,10 @@ from backend.storage.sqlite_store import (
 )
 
 
+MAX_EVIDENCE_TOKENS = 32768
+THINKING_RESERVE_TOKENS = 2400
+
+
 def estimate_tokens(text: str) -> int:
     # Cheap local heuristic: ~4 chars/token with a floor for short strings.
     if not text:
@@ -323,8 +327,8 @@ class ContextManager:
             + (estimate_tokens(brief_prefix + zone_b) if zone_b else 0)
             + sum(estimate_tokens(_msg_text(m)) for m in zone_c_msgs)
         )
-        response_reserve = int(budget.n_ctx * 0.10)
-        zone_d_budget = max(budget.zone_d_tokens, budget.n_ctx - used_tokens - response_reserve)
+        response_reserve = max(int(budget.n_ctx * 0.10), min(THINKING_RESERVE_TOKENS, int(budget.n_ctx * 0.25)))
+        zone_d_budget = min(MAX_EVIDENCE_TOKENS, max(0, budget.n_ctx - used_tokens - response_reserve))
         evidence_text, overflow = self._format_evidence(evidence_hits or [], zone_d_budget, query=user_message)
         zone_d = evidence_text
 

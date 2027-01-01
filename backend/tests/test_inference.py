@@ -60,6 +60,7 @@ def test_build_llama_server_command_gpu_offload_flags():
     joined = ' '.join(cmd)
     assert '-ngl 999' in joined
     assert '-c 32768' in joined
+    assert '-fa on' in joined
     assert '--n-cpu-moe' not in joined
     assert '--moe-cache-mib' not in joined
 

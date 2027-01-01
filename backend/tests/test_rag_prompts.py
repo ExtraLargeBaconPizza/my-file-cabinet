@@ -12,7 +12,8 @@ def test_all_domain_presets_present_and_distinct():
     assert temps["government_compliance"] == 0.1
     assert temps["accounting_finance"] == 0.1
     assert temps["real_estate_trades"] == 0.2
-    assert temps["general_business"] == 0.3
+    assert temps["general_business"] == 0.2
+    assert all(value <= 0.2 for value in temps.values())
     prompts = {k: build_system_prompt(v) for k, v in DOMAIN_PRESETS.items()}
     assert len(set(prompts.values())) == 6
     assert "verbatim" in prompts["legal_compliance"].lower()

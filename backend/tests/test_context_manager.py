@@ -3,7 +3,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from backend.rag.context_manager import ContextManager
+from backend.rag.context_manager import (
+    MAX_EVIDENCE_TOKENS,
+    THINKING_RESERVE_TOKENS,
+    ContextManager,
+    estimate_tokens,
+)
 from backend.storage.sqlite_store import add_chat_message, get_connection, init_sqlite, list_chat_messages
 
 
@@ -106,3 +111,84 @@ def test_evidence_compaction_does_not_duplicate_overflow_chunk():
     for i in range(5):
         assert text.count(f"chunk_id=c{i}") <= 1
     assert "c0" in text
+
+
+def _seed_history(db, *, turns: int = 12) -> int:
+    init_sqlite(db)
+    conn = get_connection(db)
+    try:
+        conn.execute("INSERT INTO chat_sessions(title, created_at, updated_at) VALUES('t','now','now')")
+        session_id = int(conn.execute("SELECT id FROM chat_sessions").fetchone()["id"])
+        conn.commit()
+        for i in range(turns):
+            add_chat_message(conn, session_id=session_id, role="user", content=f"Earlier question {i} about contract {i} terms and renewal dates. " + ("context " * 20))
+            add_chat_message(conn, session_id=session_id, role="assistant", content=f"Earlier answer {i} cites [[cite:1:{i}:chunk-{i}]] " + ("details " * 20))
+        return session_id
+    finally:
+        conn.close()
+
+
+def test_large_context_caps_evidence_and_keeps_thinking_headroom(tmp_path):
+    db = tmp_path / "state.db"
+    session_id = _seed_history(db, turns=12)
+    cm = ContextManager(sqlite_path=db, llm=None)
+    hits = [
+        _Hit(
+            file_id=1,
+            page_number=1,
+            chunk_id=f"big{i}",
+            file_path="C:/docs/a.pdf",
+            section_header="Sec",
+            text=("Evidence detail for the matter. " * 120),
+        )
+        for i in range(60)
+    ]
+    system_prompt = "System rules for grounded answers."
+    built = asyncio.run(cm.build_prompt_messages(
+        system_prompt=system_prompt,
+        user_message="Summarize the evidence.",
+        session_id=session_id,
+        n_ctx=262144,
+        evidence_hits=hits,
+    ))
+
+    assert built.stats["n_ctx"] == 262144
+    assert built.stats["zone_tokens"]["D"] <= MAX_EVIDENCE_TOKENS
+    prompt_tokens = sum(estimate_tokens(m["content"]) for m in built.messages)
+    assert prompt_tokens + THINKING_RESERVE_TOKENS <= 262144
+    assert built.messages[0]["content"] == system_prompt
+    assert built.stats["recent_messages_kept"] >= 4
+    assert built.summary_text
+
+
+def test_large_context_keeps_normal_evidence_without_truncation(tmp_path):
+    db = tmp_path / "state.db"
+    session_id = _seed_history(db, turns=12)
+    cm = ContextManager(sqlite_path=db, llm=None)
+    hits = [
+        _Hit(
+            file_id=1,
+            page_number=1,
+            chunk_id=f"normal{i}",
+            file_path="C:/docs/a.pdf",
+            section_header="Sec",
+            text=("Normal evidence sentence about renewals and dates. " * 20),
+        )
+        for i in range(8)
+    ]
+    system_prompt = "System rules for grounded answers."
+    built = asyncio.run(cm.build_prompt_messages(
+        system_prompt=system_prompt,
+        user_message="What does the agreement say about renewals?",
+        session_id=session_id,
+        n_ctx=262144,
+        evidence_hits=hits,
+    ))
+
+    assert built.overflow_reduced is False
+    for i in range(8):
+        assert f"chunk_id=normal{i}" in built.evidence_text
+    assert built.messages[0]["content"] == system_prompt
+    assert built.stats["recent_messages_kept"] >= 4
+    prompt_tokens = sum(estimate_tokens(m["content"]) for m in built.messages)
+    assert prompt_tokens + THINKING_RESERVE_TOKENS <= 262144
