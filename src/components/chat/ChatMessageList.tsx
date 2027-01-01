@@ -62,7 +62,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                       <div className="mt-2 flex flex-nowrap items-center gap-2 overflow-x-auto">
                         {message.confidence ? (
                           <div
-                            className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[0.625rem] text-muted"
+                            className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded border border-line px-2 font-mono text-[0.625rem] leading-none text-muted"
                             title={devMode && message.devExpectedAnswer ? message.devExpectedAnswer : undefined}
                           >
                             {confidenceLabel(message.confidence)}
@@ -70,7 +70,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                         ) : null}
                         {typeof message.durationSeconds === "number" ? (
                           <span
-                            className="shrink-0 whitespace-nowrap font-mono text-[0.625rem] text-muted"
+                            className="inline-flex h-6 shrink-0 items-center whitespace-nowrap font-mono text-[0.625rem] leading-none text-muted"
                             title="Time to answer"
                           >
                             {formatDuration(message.durationSeconds)}
