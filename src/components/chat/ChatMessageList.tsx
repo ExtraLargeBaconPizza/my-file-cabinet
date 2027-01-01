@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
 import { confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
 import { CitationText } from "./CitationText";
-import { LoaderIcon, MyFileCabiNetMark, cx } from "../ui";
+import { LoaderIcon, MyFileCabiNetMark, RefreshIcon, cx } from "../ui";
 
 type Props = {
   messages: ChatMessage[];
@@ -35,17 +35,6 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
               <div className="flex w-full max-w-3xl gap-3">
                 <MyFileCabiNetMark className="mt-1 h-5 w-5 shrink-0 opacity-80" />
                 <div className="min-w-0 flex-1">
-                  {devMode && message.route?.domain_hint ? (
-                    <div className="mb-1.5 font-mono text-[10px] text-muted" title={message.route.reason || undefined}>
-                      hint: {message.route.domain_hint}
-                      {message.route.intent ? ` · intent: ${message.route.intent}` : ""}
-                      {message.route.thinking_level
-                        ? ` · thinking: ${message.route.thinking_level}`
-                        : message.route.thinking_enabled
-                          ? " · thinking"
-                          : ""}
-                    </div>
-                  ) : null}
                   {message.failed ? (
                     <div className="mt-1 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
                       <span className="min-w-0 flex-1 break-words">{message.error || "The request failed. You can retry."}</span>
@@ -86,10 +75,11 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                           type="button"
                           disabled={busy}
                           onClick={() => onDeeperSearch(message.id)}
-                          title="Run this question again with deeper search and more thinking"
-                          className="ml-auto inline-flex shrink-0 items-center whitespace-nowrap rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                          title={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
+                          aria-label={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
+                          className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
+                          <RefreshIcon className="h-3 w-3" />
                         </button>
                       ) : null}
                     </div>
