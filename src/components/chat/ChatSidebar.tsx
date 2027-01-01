@@ -118,10 +118,14 @@ export function ChatSidebar({
       </div>
 
       <div className="border-t border-line p-2">
-        <Button variant="secondary" className="mb-1 w-full" onClick={onOpenFolders}>
+        <button
+          type="button"
+          onClick={onOpenFolders}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-ink"
+        >
           <FolderIcon />
           Folders
-        </Button>
+        </button>
         <button
           type="button"
           onClick={onOpenSettings}
