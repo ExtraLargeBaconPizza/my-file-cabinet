@@ -64,7 +64,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                     <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
                   )}
                   {!message.failed && (message.confidence || typeof message.durationSeconds === "number") ? (
-                    <div className="mt-2 flex flex-nowrap items-center gap-2 overflow-x-auto">
+                    <div className="mt-2 flex w-full flex-nowrap items-center gap-2 overflow-x-auto">
                       {message.confidence ? (
                         <div
                           className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
@@ -86,10 +86,10 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                           type="button"
                           disabled={busy}
                           onClick={() => onDeeperSearch(message.id)}
-                          title="Search more broadly and think longer for a better-grounded answer"
-                          className="inline-flex shrink-0 items-center whitespace-nowrap rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                          title="Run this question again with deeper search and more thinking"
+                          className="ml-auto inline-flex shrink-0 items-center whitespace-nowrap rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          Retry with higher thinking
+                          {message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
                         </button>
                       ) : null}
                     </div>
