@@ -77,7 +77,6 @@ export type ProgressDescription = {
   label: string;
   detail: string;
   activeFile: string | null;
-  activeStage: string | null;
   meta: string;
   percent: number | null;
   indeterminate: boolean;
@@ -101,7 +100,6 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
     : progress?.current_file && phase === "processing"
       ? baseName(progress.current_file)
       : null;
-  const activeStage = activeList.length > 0 && activeList[0].stage ? String(activeList[0].stage) : null;
 
   if (status === "error") {
     const warning = progress?.warnings?.length ? progress.warnings[progress.warnings.length - 1] : null;
@@ -110,7 +108,6 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
       label: "Needs attention",
       detail: warning || "Some files could not be processed",
       activeFile: null,
-      activeStage: null,
       meta: "Stopped",
       percent: null,
       indeterminate: false,
@@ -127,7 +124,6 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
       label: "Paused",
       detail,
       activeFile,
-      activeStage,
       meta: phasePercent !== null ? `${Math.round(phasePercent)}%` : "Paused",
       percent: phase === "discovering" || phase === "finalizing" ? null : phasePercent,
       indeterminate: false,
@@ -141,7 +137,6 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
       label: "Ready",
       detail: "",
       activeFile: null,
-      activeStage: null,
       meta: "",
       percent: null,
       indeterminate: false,
@@ -161,7 +156,6 @@ export function describeProgress(progress: IngestionProgress | null | undefined)
     label,
     detail,
     activeFile: phase === "processing" ? activeFile : null,
-    activeStage: phase === "processing" ? activeStage : null,
     meta: determined ? `${Math.round(phasePercent!)}%` : "",
     percent: determined ? phasePercent : null,
     indeterminate,

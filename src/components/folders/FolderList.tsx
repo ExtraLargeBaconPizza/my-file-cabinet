@@ -56,8 +56,10 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
 
   const hasActiveIndexing = indexingStatus === "indexing" || indexingStatus === "paused";
   const showProgress = isProgressActive(progress);
-  const inlineFolder = showProgress && progress && progress.run_active === false && progress.single_folder
-    ? uniqueFolders.find((folder) => norm(progress.single_folder) === norm(folder.path)) || null
+  const hasScopedProgress = Boolean(progress && (progress.run_active !== undefined || progress.single_folder !== undefined));
+  const inlineFolderPath = progress?.single_folder || (!hasScopedProgress ? progress?.active_folder || "" : "");
+  const inlineFolder = showProgress && progress && inlineFolderPath
+    ? uniqueFolders.find((folder) => norm(inlineFolderPath) === norm(folder.path)) || null
     : null;
   const showTopProgress = showProgress && !inlineFolder;
 

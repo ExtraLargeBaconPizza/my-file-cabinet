@@ -73,7 +73,7 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
 
       {info.activeFile && status === "indexing" ? (
         <div className="mt-1 truncate text-[11px] text-muted" title={info.activeFile}>
-          Working on {info.activeFile}{info.activeStage ? ` — ${info.activeStage}` : ""}
+          Working on {info.activeFile}
         </div>
       ) : null}
 
