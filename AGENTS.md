@@ -341,7 +341,11 @@ _ctx:
 - **Missing-table resilience** (`backend/rag/tabular_planner.py`, `backend/rag/entity_resolver.py`): schema cards fall back to stored column metadata when `PRAGMA table_info` fails, and entity hints skip missing tables instead of emitting a misleading “No stored value or column match” instruction.
 - **Tests**: `test_tabular_catalog.py` (prefixed-ID reingest/purge isolation, rebuild from catalog rows, relationship recovery) and `test_entity_resolver.py` (missing-table hint guard and repair recovery).
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28)
+## Phase 29 Scope (implemented, tabular answer cleanup)
+- **Plain-language tabular answers** (`backend/rag/tabular_cleanup.py`, `backend/rag/tabular_answerer.py`): SQL results are formatted through a cleanup pass before the `token` event instead of emitting "SQL result for / Columns / key=value" scaffolding. The deterministic fallback humanizes column labels, formats values, names the source file, and keeps citations readable; when the local LLM is enabled, a no-thinking cleanup call rewrites the result into 1-3 plain sentences (cancel-aware, 30 s timeout). Cleanup output is validated to use only allowed numbers/values, avoid SQL/database wording and refusals, and preserve the exact citation marker; failures fall back to the deterministic formatter.
+- **Tests**: `backend/tests/test_tabular_answer_cleanup.py` covers deterministic formatting, LLM cleanup with citation preservation, invented-value rejection, failure/wrong-citation fallback, and the wired `_stream_tabular` token output; `test_rag_sql.py` update covers the extra cleanup call.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28/29)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).

@@ -9,7 +9,7 @@ from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.events import RagEvent
 from backend.rag.grounding import compute_answer_confidence
 from backend.rag.prompts import build_system_prompt
-from backend.rag.sql_prompt import _format_sql_value, build_sql_user_prompt
+from backend.rag.sql_prompt import build_sql_user_prompt
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
     DuckDBSQLTool,
@@ -20,6 +20,7 @@ from backend.rag.sql_tool import (
     sql_semantic_issue,
     validate_read_only_sql,
 )
+from backend.rag.tabular_cleanup import cleanup_sql_answer, format_sql_result
 from backend.rag.tabular_planner import (
     _FILTER_STOPWORDS,
     _SCHEMA_GENERIC_TOKENS,
@@ -767,7 +768,17 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         for c in referenced_cards[:3]
     ]
     yield RagEvent("citations", {"citations": citations})
-    answer = svc._format_sql_answer(message, columns, rows, citations)
+    answer = await cleanup_sql_answer(
+        question=message,
+        columns=columns,
+        rows=rows,
+        citations=citations,
+        llm=svc.llm,
+        cancel_check=cancel_check,
+    )
+    if cancel_check():
+        yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+        return
     yield RagEvent("token", {"text": answer})
     if svc.verifier.mode != "off":
         yield RagEvent("verification", {
@@ -802,27 +813,12 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
 
 
 def _format_sql_answer(svc, question: str, columns: list[str], rows: list[dict[str, Any]], citations: list[dict[str, Any]]) -> str:
-    cite = ""
-    if citations:
-        c = citations[0]
-        cite = f" [[cite:{c['file_id']}:{c['page_number']}:{c['chunk_id']}]]"
-    if not rows:
-        return f"No matching rows were found for that query.{cite}"
-    preview = dedupe_result_rows(rows)[:10]
-    lines = [f"SQL result for: {question}{cite}", "Columns: " + ", ".join(columns)]
-    for r in preview:
-        lines.append(
-            "- "
-            + ", ".join(
-                f"{k}={_format_sql_value(r.get(k), str(k), question)}"
-                for k in columns
-            )
-        )
-    if len(preview) == 1 and len(columns) == 1:
-        lines.append("Result: " + _format_sql_value(preview[0].get(columns[0]), str(columns[0]), question))
-    if len(rows) > len(preview):
-        lines.append(f"(Showing {len(preview)} of {len(rows)} rows)")
-    return "\n".join(lines)
+    return format_sql_result(
+        question=question,
+        columns=columns,
+        rows=rows,
+        citations=citations,
+    )
 
 
 def _is_no_match_response(text: str) -> bool:
