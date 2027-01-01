@@ -1,5 +1,5 @@
 import type { Alert, ChatSession } from "../../lib/api";
-import { AlertIcon, Button, FolderIcon, IconButton, PanelLeftIcon, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
+import { AlertIcon, Button, FolderIcon, IconButton, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
 
 type Props = {
   sessions: ChatSession[];
@@ -34,12 +34,14 @@ export function ChatSidebar({
         <div className="flex h-12 shrink-0 items-center justify-center border-b border-line">
           {onToggleCollapsed ? (
             <IconButton
+              variant="secondary"
               size="sm"
+              className="h-8 w-8"
               onClick={onToggleCollapsed}
               aria-label="Expand sidebar"
               title="Expand sidebar"
             >
-              <PanelLeftIcon className="h-4 w-4" />
+              <PanelLeftOpenIcon className="h-4 w-4" />
             </IconButton>
           ) : null}
         </div>
@@ -52,12 +54,14 @@ export function ChatSidebar({
       <div className="flex h-12 shrink-0 items-center justify-end border-b border-line px-3">
         {onToggleCollapsed ? (
           <IconButton
+            variant="secondary"
             size="sm"
+            className="h-8 w-8"
             onClick={onToggleCollapsed}
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
           >
-            <PanelLeftIcon className="h-4 w-4" />
+            <PanelLeftCloseIcon className="h-4 w-4" />
           </IconButton>
         ) : null}
       </div>
