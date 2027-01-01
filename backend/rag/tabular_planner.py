@@ -285,6 +285,19 @@ def _identity_text(value: str) -> str:
 
 
 _YEAR_TOKEN_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+_IDENTITY_GENERIC_TOKENS = _SCHEMA_GENERIC_TOKENS | {
+    "permit", "permits", "job", "jobs", "work", "works", "project", "projects",
+    "application", "applications", "inspection", "inspections", "issuance",
+    "issued", "dataset", "datasets", "open", "sample", "samples", "structure",
+    "structures", "builder", "builders", "contractor", "contractors",
+}
+
+
+def _identity_tokens(text: str) -> set[str]:
+    return {
+        token for token in _query_tokens(text)
+        if token not in _IDENTITY_GENERIC_TOKENS and not any(ch.isdigit() for ch in token)
+    }
 
 
 def _year_tokens(text: str) -> set[str]:
@@ -339,7 +352,11 @@ def _references_table_identity(query: str, card: dict[str, Any]) -> bool:
         for variant in variants:
             if len(variant) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(variant)}(?![a-z0-9])", q):
                 return True
-    return False
+    query_tokens = _identity_tokens(query)
+    if not query_tokens:
+        return False
+    identity_tokens = _identity_tokens(" ".join(candidates))
+    return bool(query_tokens & identity_tokens)
 
 
 _UNCOUNTABLE_SCHEMA_TOKENS = {"series", "species", "news", "analysis", "basis", "thesis", "axis"}
@@ -537,6 +554,13 @@ def _schema_card_score(query: str, card: dict[str, Any]) -> int:
     return int(details["score"]) if details else 0
 
 
+_EXPLANATORY_QUESTION_RE = re.compile(
+    r"^\s*(?:why\b|how\s+(?:does|do|did|is|are|would|should)\b|explain\b|describe\b|summarize\b|summary\b)|"
+    r"\b(?:in your own words|what does .{0,80}\b(?:say|mean|state)\b)\b",
+    re.IGNORECASE,
+)
+
+
 def match_indexed_tabular_tables(
     query: str,
     *,
@@ -546,12 +570,13 @@ def match_indexed_tabular_tables(
     """Find indexed tables whose file/sheet/column metadata matches a question."""
     from backend.rag.answer_policy import detect_question_shape
 
-    if detect_question_shape(query) == "classification":
+    if detect_question_shape(query) == "classification" or _EXPLANATORY_QUESTION_RE.search(str(query or "")):
         return []
     cards = list_indexed_table_cards(duckdb_path=duckdb_path, include_samples=False)
     if not cards:
         return []
     has_cue = _has_tabular_cue(query)
+    analytical = _is_analytical_question(query)
     matches: list[tuple[int, dict[str, Any]]] = []
     record_cue = bool(re.search(
         r"\b(?:dataset|feature|uniqueid|records?|rows?|permit|building|patient|job)\b",
@@ -560,37 +585,32 @@ def match_indexed_tabular_tables(
     for card in cards:
         details = _card_match_details(query, card)
         record = _card_record_details(query, card)
-        record_accepted = bool(
+        explicit_ref = _references_table_identity(query, card)
+        strong_record = bool(
             record["identifiers"]
             and (record["meta_hits"] or record["col_hits"])
-        ) or bool(
-            len(record["col_hits"]) >= 2
+        )
+        record_accepted = strong_record or bool(
+            analytical
+            and len(record["col_hits"]) >= 2
             and len(record["meta_hits"]) >= 1
             and record_cue
         )
-        metadata_accepted = False
-        if details is not None:
+        metadata_accepted = explicit_ref
+        if not metadata_accepted and details is not None:
             meta_overlap = details["meta_overlap"]
             col_overlap = details["col_overlap"]
             phrase_hits = details["phrase_hits"]
             sample_overlap = details.get("sample_overlap") or set()
             year_overlap = details.get("year_overlap") or set()
-            explicit_ref = _references_table_identity(query, card)
             evidence_hits = (
                 len(meta_overlap) + len(col_overlap) + len(phrase_hits)
                 + len(sample_overlap) + len(year_overlap)
             )
-            if _is_extracted_card(card):
-                metadata_accepted = bool(
-                    explicit_ref
-                    or (has_cue and phrase_hits)
-                    or (has_cue and evidence_hits >= 3)
-                )
-            else:
-                metadata_accepted = bool(
-                    explicit_ref
-                    or (has_cue and (evidence_hits >= 2 or phrase_hits))
-                )
+            if phrase_hits and (analytical or strong_record or has_cue):
+                metadata_accepted = True
+            elif analytical and evidence_hits >= 3 and (meta_overlap or col_overlap) and (sample_overlap or year_overlap):
+                metadata_accepted = True
         if metadata_accepted or record_accepted:
             match_score = max(
                 int(details["score"]) if details else 0,
@@ -716,31 +736,44 @@ def _order_cards_in_dataset(
     cards: list[dict[str, Any]],
     scores: dict[int, int],
     *,
+    query: str,
     has_cue: bool,
     limit: int,
 ) -> list[dict[str, Any]]:
     limit = max(1, int(limit))
     if not cards:
         return []
-    positive = sorted((c for c in cards if scores.get(id(c), 0) > 0), key=lambda c: (-scores.get(id(c), 0), str(c.get("file_path") or ""), str(c.get("sheet_name") or "")))
+    positive = sorted(
+        (c for c in cards if scores.get(id(c), 0) > 0),
+        key=lambda c: (-scores.get(id(c), 0), str(c.get("file_path") or ""), str(c.get("sheet_name") or "")),
+    )
     if not positive:
         if has_cue and len(cards) <= limit:
             return sorted(cards, key=lambda c: (str(c.get("file_path") or ""), str(c.get("sheet_name") or "")))
         return []
-    if len(cards) <= limit:
-        # A single dataset is joinable as a unit; include all of its tables but keep
-        # the positively matched tables first for citations and prompt attention.
+    if not any(card.get("relationships") for card in cards) and len(cards) <= limit:
         ordered = list(positive)
         seen = {id(c) for c in ordered}
-        for c in sorted(cards, key=lambda c: (str(c.get("file_path") or ""), str(c.get("sheet_name") or ""))):
-            if id(c) not in seen:
-                ordered.append(c)
-                seen.add(id(c))
+        for card in sorted(cards, key=lambda c: (str(c.get("file_path") or ""), str(c.get("sheet_name") or ""))):
+            if id(card) not in seen:
+                ordered.append(card)
+                seen.add(id(card))
         return ordered
+    explicit = [c for c in cards if _references_table_identity(query, c)]
+    top_score = scores.get(id(positive[0]), 0)
+    threshold = max(2, (top_score + 1) // 2)
+    strong_positive = [c for c in positive if scores.get(id(c), 0) >= threshold]
+    seeds = [c for c in explicit] if explicit else strong_positive
+    if not seeds:
+        seeds = positive[:1]
     by_table = {str(c.get("table_name") or "").lower(): c for c in cards if c.get("table_name")}
     selected: list[dict[str, Any]] = []
     seen: set[int] = set()
-    queue = list(positive)
+    queue = list(seeds)
+    if explicit:
+        for card in strong_positive:
+            if card not in queue:
+                queue.append(card)
     while queue and len(selected) < limit:
         card = queue.pop(0)
         if id(card) in seen:
@@ -748,6 +781,12 @@ def _order_cards_in_dataset(
         seen.add(id(card))
         selected.append(card)
         for rel in card.get("relationships") or []:
+            try:
+                confidence = float(rel.get("confidence") or 0.0)
+            except Exception:
+                confidence = 0.0
+            if confidence < 0.75:
+                continue
             other_name = ""
             if str(rel.get("from_table") or "").lower() == str(card.get("table_name") or "").lower():
                 other_name = str(rel.get("to_table") or "").lower()
@@ -756,7 +795,6 @@ def _order_cards_in_dataset(
             other = by_table.get(other_name)
             if other is not None and id(other) not in seen:
                 queue.append(other)
-    # Only join-connected/positively matching tables are included when over budget.
     return selected
 
 
@@ -809,4 +847,4 @@ def select_tabular_schema_cards(
         else:
             return []
     dataset_cards = [c for c in cards if str(c.get("dataset_id") or "") == str(dataset_id)]
-    return _order_cards_in_dataset(dataset_cards, scores, has_cue=has_cue, limit=limit)
+    return _order_cards_in_dataset(dataset_cards, scores, query=query, has_cue=has_cue, limit=limit)

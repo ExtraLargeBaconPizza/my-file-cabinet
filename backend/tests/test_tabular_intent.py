@@ -83,6 +83,18 @@ def test_match_indexed_tabular_tables_uses_file_and_column_metadata(tmp_path: Pa
     )
     assert generic_column_word == []
 
+    explanatory = match_indexed_tabular_tables(
+        "Why did total revenue for Widget in the North region change?",
+        duckdb_path=db,
+    )
+    assert explanatory == []
+
+    explanatory_file = match_indexed_tabular_tables(
+        "How does sales_2024.csv revenue compare across regions?",
+        duckdb_path=db,
+    )
+    assert explanatory_file == []
+
 
 def test_match_indexed_tabular_tables_rejects_generic_collisions_and_keeps_permit_tables(tmp_path: Path):
     db = tmp_path / "tabular.duckdb"

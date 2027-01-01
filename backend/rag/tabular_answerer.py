@@ -286,10 +286,8 @@ async def _resolve_tabular_scope(
 
     has_cue = _has_tabular_cue(message)
     candidate_ids = [ds for ds, score in schema_scores.items() if score > 0]
-    if has_cue:
-        for ds in groups:
-            if ds not in candidate_ids:
-                candidate_ids.append(ds)
+    if not candidate_ids and has_cue and len(groups) == 1:
+        candidate_ids = list(groups.keys())
 
     if not candidate_ids:
         return {"cards": [], "dataset_root": None, "reason": "no_match"}

@@ -168,6 +168,73 @@ def test_scope_selection_prefers_document_table_matching_row_labels_and_years(tm
     assert Path(scope["dataset_root"]).name == "statement_a.txt"
 
 
+def test_scope_selection_keeps_only_explicitly_named_permit_table(monkeypatch):
+    cards = [
+        {
+            "file_id": 1,
+            "file_path": "C:/eval/real_estate/docs/nyc_dob_permits_sample.csv",
+            "sheet_name": "nyc_dob_permits_sample",
+            "table_name": "tbl_1_nyc_dob_permits_sample",
+            "dataset_id": "ds:real-estate-docs",
+            "dataset_root": "C:/eval/real_estate/docs",
+            "dataset_label": "real_estate",
+            "row_count": 100,
+            "column_names": ["job__", "permit_status", "issuance_date", "work_type", "borough", "house__", "street_name"],
+            "column_headers": [],
+            "profiles": {},
+            "sample_rows": [],
+            "relationships": [{
+                "from_table": "tbl_1_nyc_dob_permits_sample",
+                "from_column": "permit_type",
+                "to_table": "tbl_2_open_toronto_permits",
+                "to_column": "permit_type",
+                "confidence": 0.65,
+            }],
+            "source_kind": "native",
+        },
+        {
+            "file_id": 2,
+            "file_path": "C:/eval/real_estate/docs/open_toronto_permits.csv",
+            "sheet_name": "open_toronto_permits",
+            "table_name": "tbl_2_open_toronto_permits",
+            "dataset_id": "ds:real-estate-docs",
+            "dataset_root": "C:/eval/real_estate/docs",
+            "dataset_label": "real_estate",
+            "row_count": 100,
+            "column_names": ["_id", "permit_num", "status", "issued_date", "work", "structure_type", "builder_name", "street_name"],
+            "column_headers": [],
+            "profiles": {},
+            "sample_rows": [],
+            "relationships": [{
+                "from_table": "tbl_1_nyc_dob_permits_sample",
+                "from_column": "permit_type",
+                "to_table": "tbl_2_open_toronto_permits",
+                "to_column": "permit_type",
+                "confidence": 0.65,
+            }],
+            "source_kind": "native",
+        },
+    ]
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda **kwargs: [dict(c) for c in cards])
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [])
+    svc = RAGService(llm=type("_Disabled", (), {"enabled": False})())
+    svc.retriever = _EmptyRetriever()
+
+    scope = asyncio.run(svc._resolve_tabular_scope(
+        "In the NYC DOB Permit Issuance sample, what is the permit status for job number 440551485 at 148-36 89TH AVENUE?",
+        get_domain_preset("real_estate_trades"),
+        {},
+    ))
+    assert [c["sheet_name"] for c in scope["cards"]] == ["nyc_dob_permits_sample"]
+
+    toronto = asyncio.run(svc._resolve_tabular_scope(
+        "What type of work is listed for Toronto building permit 24 175035 BLD at 424 ELLERSLIE?",
+        get_domain_preset("real_estate_trades"),
+        {},
+    ))
+    assert [c["sheet_name"] for c in toronto["cards"]] == ["open_toronto_permits"]
+
+
 def test_record_matching_ignores_numeric_filename_tokens():
     from backend.rag.tabular_planner import _card_record_details
 
