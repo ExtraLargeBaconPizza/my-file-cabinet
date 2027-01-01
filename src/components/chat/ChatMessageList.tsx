@@ -59,7 +59,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                       <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
                     )}
                     {!message.failed && (message.confidence || typeof message.durationSeconds === "number") ? (
-                      <div className="mt-2 flex flex-nowrap items-center gap-2 overflow-x-auto">
+                      <div className="mt-2 flex w-full flex-nowrap items-center gap-2 overflow-x-auto">
                         {message.confidence ? (
                           <div
                             className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded border border-line px-2 font-mono text-[0.625rem] leading-none text-muted"
@@ -76,23 +76,21 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                             {formatDuration(message.durationSeconds)}
                           </span>
                         ) : null}
+                        {!busy && !message.streaming && needsDeeperSearch(message.confidence) ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onDeeperSearch(message.id)}
+                            title={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
+                            aria-label={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
+                            className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line bg-surface text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <RefreshIcon className="h-3 w-3" />
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
-                  {!message.failed && !busy && !message.streaming && needsDeeperSearch(message.confidence) ? (
-                    <div className="mt-1.5 flex justify-end">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onDeeperSearch(message.id)}
-                        title={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
-                        aria-label={message.route?.intent === "TABULAR_ANALYTICS" ? "Try Again" : "Search Again"}
-                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line bg-surface text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <RefreshIcon className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ) : null}
                 </div>
               </div>
             )}
