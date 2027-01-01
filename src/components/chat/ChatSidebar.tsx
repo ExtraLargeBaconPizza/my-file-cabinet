@@ -38,7 +38,7 @@ export function ChatSidebar({
     <aside
       className={cx(
         "flex shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-[width] duration-200 ease-out",
-        collapsed ? "w-12" : "w-60"
+        collapsed ? "w-[52px]" : "w-60"
       )}
     >
       <div className="flex h-12 shrink-0 items-center justify-end border-b border-line px-2">
@@ -46,7 +46,7 @@ export function ChatSidebar({
           <IconButton
             variant="secondary"
             size="sm"
-            className="h-8 w-8"
+            className="h-9 w-9"
             onClick={onToggleCollapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
