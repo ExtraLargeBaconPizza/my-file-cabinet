@@ -34,7 +34,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
             ) : (
               <div className="flex w-full max-w-3xl gap-3">
                 <MyFileCabiNetMark className="mt-1 h-5 w-5 shrink-0 opacity-80" />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 rounded-xl border border-line bg-panel px-4 py-3">
                   {message.failed ? (
                     <div className="mt-1 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
                       <span className="min-w-0 flex-1 break-words">{message.error || "The request failed. You can retry."}</span>
