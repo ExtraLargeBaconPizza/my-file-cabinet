@@ -70,14 +70,9 @@ export function ChatSidebar({
           <PlusIcon />
           New chat
         </Button>
-        <Button variant="secondary" className="mt-2 w-full" onClick={onOpenFolders}>
-          <FolderIcon />
-          Folders
-        </Button>
       </div>
 
       <div className="scrollbar-thin flex-1 overflow-auto px-3">
-        <div className="mb-1.5 border-b border-line px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-muted">Chat history</div>
         <div className="space-y-0.5">
           {sessions.map((session) => (
             <div
@@ -123,6 +118,10 @@ export function ChatSidebar({
       </div>
 
       <div className="border-t border-line p-2">
+        <Button variant="secondary" className="mb-1 w-full" onClick={onOpenFolders}>
+          <FolderIcon />
+          Folders
+        </Button>
         <button
           type="button"
           onClick={onOpenSettings}
