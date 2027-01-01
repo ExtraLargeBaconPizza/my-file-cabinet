@@ -35,6 +35,7 @@ html, body, #root { height: 100%; }
 html[data-font-size="small"] { font-size: 14px; }
 html[data-font-size="medium"] { font-size: 16px; }
 html[data-font-size="large"] { font-size: 18px; }
+html[data-font-size="xlarge"] { font-size: 20px; }
 * { box-sizing: border-box; }
 body {
   margin: 0;

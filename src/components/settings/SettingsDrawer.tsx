@@ -23,6 +23,7 @@ const FONT_SIZE_OPTIONS: Array<{ key: FontSizePreference; label: string }> = [
   { key: "small", label: "Small" },
   { key: "medium", label: "Medium" },
   { key: "large", label: "Large" },
+  { key: "xlarge", label: "Extra Large" },
 ];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -96,7 +97,7 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat }: Props)
           </Section>
 
           <Section title="Text size">
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1" role="radiogroup" aria-label="Text size">
+            <div className="grid grid-cols-4 gap-1 rounded-xl border border-line bg-surface p-1" role="radiogroup" aria-label="Text size">
               {FONT_SIZE_OPTIONS.map((option) => {
                 const selected = fontSize === option.key;
                 return (

@@ -3,7 +3,7 @@ import { getHardware, getSettings, type HardwareResponse, type Settings } from "
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
-export type FontSizePreference = "small" | "medium" | "large";
+export type FontSizePreference = "small" | "medium" | "large" | "xlarge";
 
 const THEME_STORAGE_KEY = "myfilecabinet_theme";
 const FONT_SIZE_STORAGE_KEY = "myfilecabinet_font_size";
@@ -27,7 +27,7 @@ function readThemePreference(): ThemePreference {
 function readFontSizePreference(): FontSizePreference {
   try {
     const stored = window.localStorage.getItem(FONT_SIZE_STORAGE_KEY);
-    if (stored === "small" || stored === "medium" || stored === "large") return stored;
+    if (stored === "small" || stored === "medium" || stored === "large" || stored === "xlarge") return stored;
   } catch {
     /* storage unavailable */
   }
