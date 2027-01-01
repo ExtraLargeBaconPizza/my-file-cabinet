@@ -119,7 +119,7 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat }: Props)
           </Section>
 
           <Section title="Conversations">
-            <Button variant="secondary" size="sm" className="w-full" onClick={() => setConfirmClearOpen(true)} disabled={clearing}>
+            <Button variant="secondary" className="w-full" onClick={() => setConfirmClearOpen(true)} disabled={clearing}>
               {clearing ? <LoaderIcon className="animate-spin" /> : <TrashIcon />}
               {clearing ? "Deleting..." : "Delete All Conversations"}
             </Button>
