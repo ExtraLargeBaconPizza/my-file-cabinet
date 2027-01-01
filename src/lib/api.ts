@@ -149,7 +149,6 @@ export type IngestionProgress = {
   run_id?: number;
   started_at?: number | null;
   updated_at?: number;
-  receivedAt?: number;
   event?: string;
 };
 export type Alert = { id: string; level: string; code: string; message: string; action_label?: string; action?: string };
