@@ -1,7 +1,7 @@
 import { baseName } from "../../lib/constants";
 import type { IngestionProgress } from "../../lib/api";
 import { describeProgress, isProgressActive } from "../../lib/ingestionProgress";
-import { IconButton, PauseIcon, PlayIcon, SquareIcon, XIcon } from "../ui";
+import { IconButton, LoaderIcon, PauseIcon, PlayIcon, SquareIcon, XIcon } from "../ui";
 
 type Props = {
   progress: IngestionProgress | null;
@@ -27,6 +27,7 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
     <div className="rounded-xl border border-line bg-surface p-3" aria-live="polite">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs">
+          {status === "indexing" ? <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin text-muted" aria-hidden="true" /> : null}
           <span className="shrink-0 font-medium text-ink">{info.label}</span>
           {folderName ? <span className="truncate text-muted" title={progress?.active_folder || undefined}>{folderName}</span> : null}
         </div>
@@ -60,7 +61,7 @@ export function IndexingProgress({ progress, onPause, onResume, onCancel, always
         {indeterminate ? (
           <div className="progress-indeterminate h-full w-1/3 rounded-full bg-brand" />
         ) : (
-          <div className="h-full rounded-full bg-brand transition-[width] duration-300 ease-out" style={{ width: `${percent}%` }} />
+          <div className={`h-full rounded-full bg-brand transition-[width] duration-300 ease-out${status === "indexing" ? " animate-pulse" : ""}`} style={{ width: `${percent}%` }} />
         )}
       </div>
 
