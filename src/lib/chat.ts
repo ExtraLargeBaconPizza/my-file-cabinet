@@ -56,7 +56,10 @@ export function formatDuration(seconds: number): string {
 const DEEPER_SEARCH_VERDICTS = new Set(["fail", "escalated", "llm_unsupported", "llm_uncertain"]);
 
 export function needsDeeperSearch(confidence?: ConfidenceInfo): boolean {
-  const verdict = String(confidence?.signals?.verification || "").toLowerCase();
+  if (!confidence) return false;
+  const level = String(confidence.level || "").toLowerCase();
+  if (level === "low" || confidence.abstained) return true;
+  const verdict = String(confidence.signals?.verification || "").toLowerCase();
   return DEEPER_SEARCH_VERDICTS.has(verdict);
 }
 

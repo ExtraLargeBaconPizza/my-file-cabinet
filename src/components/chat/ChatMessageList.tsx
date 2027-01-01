@@ -89,7 +89,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                           title="Search more broadly and think longer for a better-grounded answer"
                           className="inline-flex shrink-0 items-center whitespace-nowrap rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          Search deeper
+                          Retry with higher thinking
                         </button>
                       ) : null}
                     </div>
