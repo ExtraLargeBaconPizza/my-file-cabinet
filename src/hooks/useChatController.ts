@@ -10,7 +10,6 @@ import {
 } from "../lib/api";
 import {
   friendlyStatus,
-  spreadsheetScopeLine,
   thoughtLine,
   type ChatMessage,
   type ConfidenceInfo,
@@ -97,7 +96,6 @@ export function useChatController(backendOk: boolean) {
           setStatusLine(event.data.intent === "TABULAR_ANALYTICS" ? "Checking spreadsheets..." : event.data.intent === "MULTIHOP_REASONING" ? "Cross-referencing documents..." : "Searching your files...");
         }
         if (event.type === "status") setStatusLine(friendlyStatus(String(event.data.message || "")));
-        if (event.type === "scope") setStatusLine(spreadsheetScopeLine(event.data));
         if (event.type === "thinking") {
           thinking += event.data.text || "";
           setStatusLine((current) => thoughtLine(thinking, current || "Working on it..."));
@@ -105,13 +103,6 @@ export function useChatController(backendOk: boolean) {
         if (event.type === "token") { answer += event.data.text || ""; setStatusLine("Writing your answer..."); }
         if (event.type === "citations") { citations = event.data.citations || []; }
         if (event.type === "sql") { setStatusLine("Calculating exact numbers..."); }
-        if (event.type === "sql_attempt" && String(event.data?.problem || "").trim()) {
-          setStatusLine("Adjusting the table query...");
-        }
-        if (event.type === "sql_result") {
-          const rows = Number(event.data?.row_count ?? (Array.isArray(event.data?.rows) ? event.data.rows.length : 0));
-          setStatusLine(rows > 0 ? `Found ${rows} ${rows === 1 ? "row" : "rows"}; preparing the result...` : "No rows matched; checking the tables...");
-        }
         if (event.type === "verification") {
           if (event.data?.stage && event.data.stage !== "skipped") setStatusLine("Checking your answer against the sources...");
         }

@@ -335,10 +335,7 @@ _ctx:
 - **Debug-only memory warning**: the sidebar memory-pressure card and alert polling are shown only in the `dev` profile; release builds hide the card and skip alert polling. Backend alert and optimize endpoints remain available for diagnostics.
 - **Tests**: updated `test_hardware_planner.py`, `test_watchdog.py`, `test_inference.py`, and `test_setup_pipeline.py`; `npm run build` passes.
 
-## Phase 28 Scope (implemented)
-- **Live progress summaries** (`src/lib/chat.ts`, `src/hooks/useChatController.ts`): the `Thinking...` status line now extracts a stable main-topic phrase from the opening of the already-streamed `thinking` tokens without extra model calls or memory. Spreadsheet lookups show deterministic progress from existing `scope`, `sql_attempt`, and `sql_result` events (checked tables, query adjustment, rows found). The summaries are transient UI status only and are replaced by `Writing your answer...` on the first answer token.
-
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28)
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).
