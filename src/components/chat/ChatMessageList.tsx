@@ -35,7 +35,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
               <div className="flex w-full max-w-3xl gap-3 pr-[12.5%]">
                 <MyFileCabiNetMark className="mt-1 h-5 w-5 shrink-0 opacity-80" />
                 <div className="min-w-0 flex-1">
-                  <div className="rounded-xl border border-line bg-panel px-4 py-3">
+                  <div>
                     {message.failed ? (
                       <div className="mt-1 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
                         <span className="min-w-0 flex-1 break-words">{message.error || "The request failed. You can retry."}</span>
@@ -62,7 +62,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                       <div className="mt-2 flex flex-nowrap items-center gap-2 overflow-x-auto">
                         {message.confidence ? (
                           <div
-                            className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[10px] text-muted"
+                            className="inline-flex shrink-0 items-center rounded border border-line px-2 py-0.5 font-mono text-[0.625rem] text-muted"
                             title={devMode && message.devExpectedAnswer ? message.devExpectedAnswer : undefined}
                           >
                             {confidenceLabel(message.confidence)}
@@ -70,7 +70,7 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                         ) : null}
                         {typeof message.durationSeconds === "number" ? (
                           <span
-                            className="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted"
+                            className="shrink-0 whitespace-nowrap font-mono text-[0.625rem] text-muted"
                             title="Time to answer"
                           >
                             {formatDuration(message.durationSeconds)}
