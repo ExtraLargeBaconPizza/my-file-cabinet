@@ -25,9 +25,11 @@ class _FakeCleanupLLM:
     def __init__(self, content: str):
         self.content = content
         self.messages: list[dict[str, str]] = []
+        self.kwargs: dict = {}
 
     async def chat_completion(self, messages, **kwargs):
         self.messages = messages
+        self.kwargs = kwargs
         class Response:
             content = self.content
         return Response()
@@ -70,7 +72,7 @@ MULTI_ROWS = [
 ]
 
 
-def test_cleanup_skips_llm_for_single_row_result():
+def test_cleanup_uses_compact_llm_for_single_row_result():
     llm = _FakeCleanupLLM("There were 5 new diagnoses started in 2020 and 2022 in conditions.csv.")
     answer = asyncio.run(cleanup_sql_answer(
         question="How many new diagnoses started in 2020 and 2022?",
@@ -79,8 +81,24 @@ def test_cleanup_skips_llm_for_single_row_result():
         citations=CITATIONS,
         llm=llm,
     ))
+    assert answer == f"There were 5 new diagnoses started in 2020 and 2022 in conditions.csv. {MARKER}"
+    assert llm.kwargs["max_tokens"] == 128
+    assert llm.kwargs["enable_thinking"] is False
+    assert "one computed local result row" in llm.messages[0]["content"]
+    assert "Result values:" in llm.messages[1]["content"]
+    assert "new diagnoses count [new_diagnoses_count]: 5" in llm.messages[1]["content"]
+
+
+def test_cleanup_single_row_rejects_invented_values_and_falls_back():
+    llm = _FakeCleanupLLM("There were 7 new diagnoses in conditions.csv.")
+    answer = asyncio.run(cleanup_sql_answer(
+        question="How many new diagnoses started in 2020 and 2022?",
+        columns=["new_diagnoses_count"],
+        rows=[{"new_diagnoses_count": 5}],
+        citations=CITATIONS,
+        llm=llm,
+    ))
     assert answer == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
-    assert llm.messages == []
 
 
 def test_cleanup_pass_uses_llm_natural_answer_and_appends_citation():
@@ -93,6 +111,7 @@ def test_cleanup_pass_uses_llm_natural_answer_and_appends_citation():
         llm=llm,
     ))
     assert answer == f"In 2020 there were 5 diagnoses and in 2022 there were 3 in conditions.csv. {MARKER}"
+    assert llm.kwargs["max_tokens"] == 320
     assert llm.messages[0]["role"] == "system"
     assert "Result values:" in llm.messages[1]["content"]
     assert "diagnoses [diagnoses]: 5" in llm.messages[1]["content"]
@@ -178,12 +197,16 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
 
         def __init__(self):
             self.calls = 0
+            self.kwargs: list[dict] = []
 
         async def chat_completion(self, messages, **kwargs):
             self.calls += 1
-            assert self.calls == 1
-            response = SimpleNamespace(content="SELECT new_diagnoses_count FROM tbl_1_conditions")
-            return response
+            self.kwargs.append(kwargs)
+            if self.calls == 1:
+                content = "SELECT new_diagnoses_count FROM tbl_1_conditions"
+            else:
+                content = "There were 5 new diagnoses started in 2020 and 2022 in conditions.csv."
+            return SimpleNamespace(content=content)
 
     class FakeContext:
         session_id = 1
@@ -212,8 +235,9 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
 
     events = asyncio.run(run())
     token = next(event for event in events if event.name == "token")
-    assert token.data["text"] == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
+    assert token.data["text"] == f"There were 5 new diagnoses started in 2020 and 2022 in conditions.csv. {MARKER}"
     assert "SQL result for" not in token.data["text"]
-    assert llm.calls == 1
+    assert llm.calls == 2
+    assert llm.kwargs[1]["max_tokens"] == 128
     done = next(event for event in events if event.name == "done")
     assert isinstance(done.data.get("cleanup_seconds"), float)

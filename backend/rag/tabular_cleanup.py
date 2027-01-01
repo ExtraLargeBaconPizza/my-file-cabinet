@@ -14,6 +14,8 @@ _REFUSAL_RE = re.compile(
     re.IGNORECASE,
 )
 _CLEANUP_TIMEOUT_S = 30.0
+_SINGLE_ROW_CLEANUP_MAX_TOKENS = 128
+_MULTI_ROW_CLEANUP_MAX_TOKENS = 320
 _CLEANUP_SYSTEM_PROMPT = (
     "You convert a computed result from the user's local files into a concise, plain-language answer. "
     "Reply with only the answer to the question, in 1 to 3 short sentences of plain English. "
@@ -22,6 +24,14 @@ _CLEANUP_SYSTEM_PROMPT = (
     "Never mention SQL, queries, databases, tables, columns, rows, or how the result was computed unless "
     "the question itself asks about those. Say 'not available' instead of NULL. "
     "If a citation marker is provided, keep it unchanged at the end of the answer."
+)
+_SINGLE_ROW_CLEANUP_SYSTEM_PROMPT = (
+    "You turn one computed local result row into one concise plain-language answer. "
+    "Reply with a single short sentence, or a compact list if the question asks for several values. "
+    "Use only the question, source file, column labels, and result values provided. "
+    "Preserve every number, date, name, unit, and value exactly; never round, estimate, add, or change values. "
+    "Never mention SQL, queries, databases, tables, columns, rows, or how the result was computed. "
+    "Say 'not available' instead of NULL. Keep any citation marker unchanged at the end of the answer."
 )
 
 
@@ -219,12 +229,18 @@ def _cleanup_user_prompt(
     return "\n".join(lines)
 
 
-async def _call_llm_with_cancel(llm, *, messages: list[dict[str, str]], cancel_check: Callable[[], bool]):
+async def _call_llm_with_cancel(
+    llm,
+    *,
+    messages: list[dict[str, str]],
+    max_tokens: int,
+    cancel_check: Callable[[], bool],
+):
     task = asyncio.create_task(
         llm.chat_completion(
             messages=messages,
             temperature=0.0,
-            max_tokens=320,
+            max_tokens=max_tokens,
             enable_thinking=False,
         )
     )
@@ -269,12 +285,14 @@ async def cleanup_sql_answer(
     if not rows or not columns or llm is None or not getattr(llm, "enabled", False):
         return fallback
     preview, total = _preview_rows(columns, rows)
-    if total <= 1:
-        return fallback
+    single_row = total <= 1
     if cancel_check():
         return fallback
     messages = [
-        {"role": "system", "content": _CLEANUP_SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": _SINGLE_ROW_CLEANUP_SYSTEM_PROMPT if single_row else _CLEANUP_SYSTEM_PROMPT,
+        },
         {
             "role": "user",
             "content": _cleanup_user_prompt(
@@ -289,6 +307,7 @@ async def cleanup_sql_answer(
         response = await _call_llm_with_cancel(
             llm,
             messages=messages,
+            max_tokens=_SINGLE_ROW_CLEANUP_MAX_TOKENS if single_row else _MULTI_ROW_CLEANUP_MAX_TOKENS,
             cancel_check=cancel_check,
         )
     except Exception:

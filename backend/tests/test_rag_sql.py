@@ -514,12 +514,16 @@ def test_rag_service_tabular_retries_identifier_only_for_empty_result(tmp_path: 
 
         async def chat_completion(self, messages, **kwargs):
             self.calls += 1
-            sql = (
-                "SELECT permit_status FROM tbl_1_permits "
-                "WHERE job__ = '440551485' AND house__ = '148' AND street_name LIKE '%89TH%'"
-            )
+            prompt = str(messages[-1].get("content") or "")
+            if "Result values:" in prompt:
+                content = "The permit status is ISSUED in nyc_dob_permits_sample.csv."
+            else:
+                content = (
+                    "SELECT permit_status FROM tbl_1_permits "
+                    "WHERE job__ = '440551485' AND house__ = '148' AND street_name LIKE '%89TH%'"
+                )
             response = type("R", (), {})()
-            response.content = sql
+            response.content = content
             return response
 
     llm = _LLM()
@@ -549,7 +553,7 @@ def test_rag_service_tabular_retries_identifier_only_for_empty_result(tmp_path: 
 
     events = asyncio.run(run())
     joined = "\n".join(ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events)
-    assert llm.calls == 1
+    assert llm.calls == 2
     assert '"permit_status": "ISSUED"' in joined
     assert "street_name" not in next(ev for ev in events if ev.name == "sql").data["sql"]
     assert "house__" not in next(ev for ev in events if ev.name == "sql").data["sql"]
@@ -594,11 +598,13 @@ def test_rag_service_tabular_retries_no_match_when_entity_matches_exist(tmp_path
 
         async def chat_completion(self, messages, **kwargs):
             self.calls += 1
-            content = (
-                "NO_MATCH"
-                if self.calls == 1
-                else "SELECT permit_status FROM tbl_1_permits WHERE job__ = '440551485'"
-            )
+            prompt = str(messages[-1].get("content") or "")
+            if "Result values:" in prompt:
+                content = "The permit status is ISSUED in nyc_dob_permits_sample.csv."
+            elif self.calls == 1:
+                content = "NO_MATCH"
+            else:
+                content = "SELECT permit_status FROM tbl_1_permits WHERE job__ = '440551485'"
             response = type("R", (), {})()
             response.content = content
             return response
@@ -630,7 +636,7 @@ def test_rag_service_tabular_retries_no_match_when_entity_matches_exist(tmp_path
 
     events = asyncio.run(run())
     joined = "\n".join(ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events)
-    assert llm.calls == 2
+    assert llm.calls == 3
     assert '"permit_status": "ISSUED"' in joined
 
 
@@ -692,9 +698,9 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
 
     events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     joined = "\n".join(events)
-    assert llm.calls == 2
+    assert llm.calls == 3
     assert "Diagnostics:" in llm.prompts[1]
-    assert all("Result values:" not in prompt for prompt in llm.prompts)
+    assert "Result values:" in llm.prompts[2]
     assert "row_count=2" in llm.prompts[1]
     assert '"total": 150.0' in joined
     assert '"row_count": 2' in joined
