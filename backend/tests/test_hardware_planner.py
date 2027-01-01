@@ -134,8 +134,9 @@ def test_24gb_and_32gb_use_qwen38_with_tier_context_caps():
     plan24 = _plan(gpu_name="NVIDIA GeForce RTX 4090", vram=24.0, ram_total=32.0)
     assert plan24["llm"]["id"] == "qwen3.8-27b"
     assert plan24["llm"]["quant"] == "Q4_K_M"
-    assert plan24["llm"]["n_ctx"] == 98304
-    assert plan24["llm"]["gpu_memory_gb"] == 19.57
+    assert plan24["llm"]["n_ctx"] == 65536
+    assert plan24["llm"]["context_cap"] == 65536
+    assert plan24["llm"]["gpu_memory_gb"] == 18.51
     assert plan24["llm"]["gpu_memory_gb"] <= plan24["safe_budget_gb"]
 
     plan32 = _plan(gpu_name="NVIDIA GeForce RTX 5090", vram=32.0, ram_total=64.0, ram_available=48.0)

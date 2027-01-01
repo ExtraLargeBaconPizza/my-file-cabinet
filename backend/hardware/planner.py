@@ -175,10 +175,8 @@ def _context_cap_for_capacity(device_capacity_gb: float, budget_basis: str) -> i
         return CPU_ONLY_CONTEXT_CAP
     if device_capacity_gb >= 48.0:
         return 262144
-    if device_capacity_gb >= 32.0:
-        return 65536
     if device_capacity_gb >= 24.0:
-        return 98304
+        return 65536
     if device_capacity_gb >= 14.0:
         return 65536
     if device_capacity_gb >= 7.0:
