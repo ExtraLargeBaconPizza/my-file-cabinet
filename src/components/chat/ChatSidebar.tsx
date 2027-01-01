@@ -77,7 +77,7 @@ export function ChatSidebar({
       </div>
 
       <div className="scrollbar-thin flex-1 overflow-auto px-3">
-        <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-muted">Chat history</div>
+        <div className="mb-1.5 border-b border-line px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-muted">Chat history</div>
         <div className="space-y-0.5">
           {sessions.map((session) => (
             <div
