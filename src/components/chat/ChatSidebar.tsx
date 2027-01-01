@@ -64,7 +64,7 @@ export function ChatSidebar({
           title="New chat"
           className={cx(
             "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand px-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
-            collapsed ? "w-8" : "w-full"
+            collapsed ? "w-9" : "w-full"
           )}
         >
           <PlusIcon className="h-4 w-4 shrink-0" />
@@ -129,7 +129,7 @@ export function ChatSidebar({
           title="Folders"
           className={cx(
             "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
-            collapsed ? "w-8" : "w-full"
+            collapsed ? "w-9" : "w-full"
           )}
         >
           <FolderIcon className="h-4 w-4 shrink-0" />
@@ -142,7 +142,7 @@ export function ChatSidebar({
           title="Settings"
           className={cx(
             "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
-            collapsed ? "w-8" : "w-full"
+            collapsed ? "w-9" : "w-full"
           )}
         >
           <SettingsIcon className="h-4 w-4 shrink-0" />
