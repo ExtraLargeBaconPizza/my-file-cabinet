@@ -45,6 +45,39 @@ export function ChatSidebar({
             </IconButton>
           ) : null}
         </div>
+        <div className="flex flex-1 flex-col items-center gap-1 px-1.5 py-3">
+          <IconButton
+            variant="primary"
+            size="sm"
+            className="h-8 w-8"
+            onClick={onNewChat}
+            aria-label="New chat"
+            title="New chat"
+          >
+            <PlusIcon className="h-4 w-4" />
+          </IconButton>
+          <div className="flex-1" />
+          <IconButton
+            variant="secondary"
+            size="sm"
+            className="h-8 w-8"
+            onClick={onOpenFolders}
+            aria-label="Folders"
+            title="Folders"
+          >
+            <FolderIcon className="h-4 w-4" />
+          </IconButton>
+          <IconButton
+            variant="secondary"
+            size="sm"
+            className="h-8 w-8"
+            onClick={onOpenSettings}
+            aria-label="Settings"
+            title="Settings"
+          >
+            <SettingsIcon className="h-4 w-4" />
+          </IconButton>
+        </div>
       </aside>
     );
   }
