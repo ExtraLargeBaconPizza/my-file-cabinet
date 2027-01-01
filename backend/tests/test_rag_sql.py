@@ -476,6 +476,164 @@ class RepairingSQLChatLLM:
         return resp
 
 
+def test_rag_service_tabular_retries_identifier_only_for_empty_result(tmp_path: Path, monkeypatch):
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute('CREATE TABLE tbl_1_permits(job__ VARCHAR, permit_status VARCHAR, house__ VARCHAR, street_name VARCHAR)')
+        conn.execute("INSERT INTO tbl_1_permits VALUES ('440551485', 'ISSUED', '148-36', '89TH AVENUE')")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "nyc_dob_permits_sample.csv"),
+        "section_header": "Table Schema: nyc_dob_permits_sample",
+        "text": "Table: nyc_dob_permits_sample\nRows: 1",
+        "table_name": "tbl_1_permits",
+        "sheet_name": "nyc_dob_permits_sample",
+        "column_names": ["job__", "permit_status", "house__", "street_name"],
+        "column_headers": ["Job Number", "Permit Status", "House Number", "Street Name"],
+        "dataset_id": "ds:permits",
+        "dataset_root": str(tmp_path),
+        "dataset_label": "permits",
+    }
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
+
+    class _LLM:
+        enabled = True
+
+        def __init__(self):
+            self.calls = 0
+
+        async def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            sql = (
+                "SELECT permit_status FROM tbl_1_permits "
+                "WHERE job__ = '440551485' AND house__ = '148' AND street_name LIKE '%89TH%'"
+            )
+            response = type("R", (), {})()
+            response.content = sql
+            return response
+
+    llm = _LLM()
+    svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "What is the permit status for job number 440551485 at 148-36 89TH AVENUE?",
+                get_domain_preset("real_estate_trades"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    joined = "\n".join(ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events)
+    assert llm.calls == 1
+    assert '"permit_status": "ISSUED"' in joined
+    assert "street_name" not in next(ev for ev in events if ev.name == "sql").data["sql"]
+    assert "house__" not in next(ev for ev in events if ev.name == "sql").data["sql"]
+
+
+def test_rag_service_tabular_retries_no_match_when_entity_matches_exist(tmp_path: Path, monkeypatch):
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute('CREATE TABLE tbl_1_permits(job__ VARCHAR, permit_status VARCHAR, house__ VARCHAR, street_name VARCHAR)')
+        conn.execute("INSERT INTO tbl_1_permits VALUES ('440551485', 'ISSUED', '148-36', '89TH AVENUE')")
+    finally:
+        conn.close()
+
+    card = {
+        "file_id": 1,
+        "file_path": str(tmp_path / "nyc_dob_permits_sample.csv"),
+        "section_header": "Table Schema: nyc_dob_permits_sample",
+        "text": "Table: nyc_dob_permits_sample\nRows: 1",
+        "table_name": "tbl_1_permits",
+        "sheet_name": "nyc_dob_permits_sample",
+        "column_names": ["job__", "permit_status", "house__", "street_name"],
+        "column_headers": ["Job Number", "Permit Status", "House Number", "Street Name"],
+        "column_types": {name: "VARCHAR" for name in ["job__", "permit_status", "house__", "street_name"]},
+        "dataset_id": "ds:permits",
+        "dataset_root": str(tmp_path),
+        "dataset_label": "permits",
+    }
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
+
+    class _LLM:
+        enabled = True
+
+        def __init__(self):
+            self.calls = 0
+
+        async def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            content = (
+                "NO_MATCH"
+                if self.calls == 1
+                else "SELECT permit_status FROM tbl_1_permits WHERE job__ = '440551485'"
+            )
+            response = type("R", (), {})()
+            response.content = content
+            return response
+
+    llm = _LLM()
+    svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                "What is the permit status for job number 440551485?",
+                get_domain_preset("real_estate_trades"),
+                {},
+                session_id=None,
+            )
+        ]
+
+    events = asyncio.run(run())
+    joined = "\n".join(ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events)
+    assert llm.calls == 2
+    assert '"permit_status": "ISSUED"' in joined
+
+
 def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: Path, monkeypatch):
     from backend.rag import service as service_module
     from backend.rag.service import RAGService
@@ -664,6 +822,7 @@ def test_sql_helpers_handle_non_finite_duplicate_and_derived_cases():
         calculation_guidance,
         classify_result_problem,
         dedupe_result_rows,
+        identifier_only_sql,
         sql_semantic_issue,
     )
 
@@ -672,12 +831,35 @@ def test_sql_helpers_handle_non_finite_duplicate_and_derived_cases():
     assert dedupe_result_rows(rows) == [{"n": -1266}]
     q = "How much did net financing costs increase by between 2018 and 2019?"
     assert _format_sql_value(-1266, "n", q) == "1,266"
+    assert _format_sql_value("-1266.0", "n", q) == "1,266"
+    assert _format_sql_value("£-1,266.0", "n", q) == "£1,266"
     assert _format_sql_value(24.69, "pct", "what percentage of total comes from canada?") == "24.69%"
+    assert _format_sql_value("24.69%", "pct", "what percentage of total comes from canada?") == "24.69%"
     per_q = "what is the average payment volume per transaction for american express?"
     issue = sql_semantic_issue("SELECT AVG(payments) AS average_payment_volume_per_transaction FROM t", per_q)
     assert "divide" in issue
-    assert "denominator" in calculation_guidance("what percentage of revenue comes from widgets?")
+    percent_guidance = calculation_guidance("what percentage of revenue comes from widgets?")
+    assert "denominator" in percent_guidance
+    assert "subtotal" in percent_guidance.lower()
     assert "average per" in calculation_guidance(per_q).lower() or "per unit" in calculation_guidance(per_q).lower()
+    total_guidance = calculation_guidance("What was the combined total across 2018 and 2019?")
+    assert "multiple periods" in total_guidance.lower()
+
+    assert "constant literal" in sql_semantic_issue("SELECT 'ISSUED' AS permit_status", "What is the permit status?")
+    assert "constant literal" in sql_semantic_issue("SELECT 0.0 AS percentage", "What is the percentage?")
+    assert "numeric" in sql_semantic_issue(
+        "SELECT CAST(-1266.0 AS VARCHAR) AS increase FROM tbl_1_sheet1",
+        "How much did costs increase by?",
+    )
+
+    sql = (
+        "SELECT permit_status FROM tbl_1_nyc_dob_permits_sample "
+        "WHERE job__ = '440551485' AND street_name LIKE '%89TH%' AND house__ = '148-36'"
+    )
+    retry_sql = identifier_only_sql(sql, ["440551485"])
+    assert "job__ = '440551485'" in retry_sql
+    assert "street_name" not in retry_sql
+    assert "house__" not in retry_sql
 
 
 def test_json_safe_value_converts_non_finite_floats_to_strings():

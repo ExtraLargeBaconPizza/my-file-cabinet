@@ -17,6 +17,7 @@ from backend.rag.sql_tool import (
     calculation_guidance,
     classify_result_problem,
     dedupe_result_rows,
+    identifier_only_sql,
     relationships_prompt,
     sql_semantic_issue,
     validate_read_only_sql,
@@ -34,6 +35,7 @@ from backend.rag.tabular_planner import (
     _is_analytical_question,
     _is_extracted_card,
     _identity_text,
+    _query_identifiers,
     _query_tokens,
     _references_table_identity,
     _table_sample_tokens,
@@ -82,6 +84,11 @@ def _disambiguation_tokens(query: str) -> list[tuple[str, float]]:
             out[low] = max(out.get(low, 0.0), 1.5)
     ranked = sorted(out.items(), key=lambda item: item[1], reverse=True)
     return ranked[:12]
+
+
+def _has_resolved_entity_hints(entity_hints: str) -> bool:
+    text = str(entity_hints or "")
+    return "- Mention " in text and "No stored value or column match" not in text
 
 
 def _phrase_present(haystack: str, phrase: str) -> bool:
@@ -526,15 +533,58 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             return
         raw_sql = (resp.content or "").strip()
         if _is_no_match_response(raw_sql):
-            if _is_analytical_question(message):
+            retry_allowed = _has_resolved_entity_hints(entity_hints) and svc.llm.enabled
+            if retry_allowed:
+                yield RagEvent("sql_attempt", {
+                    "attempt": 0,
+                    "stage": "no_match_retry",
+                    "sql": raw_sql,
+                    "problem": "no_match_with_resolved_entities",
+                    "columns": [],
+                    "rows": [],
+                    "error": "",
+                })
+                retry_user = _sql_user_prompt(
+                    "\n\nThe previous attempt returned NO_MATCH, but the resolved entity hints above "
+                    "identify matching stored rows. Generate SQL using those exact stored values and row ids; "
+                    "do not return NO_MATCH. Return corrected SQL only."
+                )
+                resp_retry = None
+                try:
+                    resp_retry = await svc.llm.chat_completion(
+                        messages=[{"role": "system", "content": sys}, {"role": "user", "content": retry_user}],
+                        temperature=0.0,
+                        max_tokens=sql_max_tokens,
+                        enable_thinking=deep,
+                    )
+                except Exception:
+                    resp_retry = None
+                if cancel_check():
+                    yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                    return
+                retry_raw = (getattr(resp_retry, "content", "") or "").strip() if resp_retry is not None else ""
+                if retry_raw and not _is_no_match_response(retry_raw):
+                    sql_text = _extract_sql_from_text(retry_raw)
+                elif _is_analytical_question(message):
+                    async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
+                        yield ev
+                    return
+                else:
+                    yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
+                    async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort):
+                        yield ev
+                    return
+            elif _is_analytical_question(message):
                 async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="no_match"):
                     yield ev
                 return
-            yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
-            async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort):
-                yield ev
-            return
-        sql_text = _extract_sql_from_text(resp.content)
+            else:
+                yield RagEvent("status", {"message": "No relevant table matched; searching local documents instead..."})
+                async for ev in svc._stream_direct_lookup(message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort):
+                    yield ev
+                return
+        else:
+            sql_text = _extract_sql_from_text(resp.content)
     else:
         t = schema_cards[0]["table_name"]
         sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
@@ -617,6 +667,30 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         "rows": list((result or {}).get("rows") or [])[:5],
         "error": exec_error,
     })
+    if problem == "empty_result" and svc.llm.enabled and not cancel_check():
+        retry_sql = identifier_only_sql(sql, _query_identifiers(message))
+        if retry_sql and retry_sql.lower() != sql.lower():
+            retry_result = None
+            try:
+                retry_result = await asyncio.to_thread(tool.execute_read_only, retry_sql, allowed_tables=allowed_tables)
+            except Exception:
+                retry_result = None
+            if retry_result is not None:
+                retry_problem = classify_result_problem(retry_result, message)
+                yield RagEvent("sql_attempt", {
+                    "attempt": 2,
+                    "stage": "identifier_only_retry",
+                    "sql": retry_sql,
+                    "problem": retry_problem,
+                    "columns": list(retry_result.get("columns") or []),
+                    "rows": list(retry_result.get("rows") or [])[:5],
+                    "error": "",
+                })
+                if not retry_problem:
+                    result = retry_result
+                    problem = ""
+                    sql = retry_sql
+                    exec_error = ""
     if problem and svc.llm.enabled and not cancel_check():
         diagnostics = ""
         try:
@@ -647,8 +721,9 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem_detail}\n"
             + (f"\nDiagnostics:\n{diagnostics}\n" if diagnostics else "")
             + "\nReturn corrected SQL only, or NO_MATCH if no table fits. "
-            "Verify exact table and column names, null handling, join keys, and value formats against the profiles and diagnostics; "
-            "when a unique identifier identifies the row, filter by it instead of extra descriptive conditions, and when a compound value is split across columns, match each component column separately. "
+            "Verify exact DuckDB column names (not source-header labels), null handling, join keys, and value formats against the profiles and diagnostics; "
+            "when a unique identifier identifies the row, filter by it alone instead of extra descriptive conditions that may be formatted differently, and when a compound value is split across columns, match each component column separately. "
+            "Exclude total/subtotal rows from component sums and denominators. "
             "Return all requested facts in one row when possible."
         )
         resp3 = None
@@ -683,7 +758,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                         "rows": list(fixed_result.get("rows") or [])[:5],
                         "error": "",
                     })
-                    if fixed_problem in ("", "zero_result") or result is None:
+                    if fixed_problem in ("", "zero_result"):
                         result = fixed_result
                         sql = fixed_validation.normalized_sql
                 except Exception as exc:

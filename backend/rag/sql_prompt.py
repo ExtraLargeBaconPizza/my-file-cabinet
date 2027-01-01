@@ -14,6 +14,31 @@ _MAGNITUDE_QUESTION_RE = re.compile(
 )
 
 
+_NUMERIC_STRING_RE = re.compile(
+    r"^(?P<prefix>[£$€¥]\s*)?(?P<sign>[-+])?\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suffix>%?)$"
+)
+
+
+def _format_numeric_value(number: float, column: str, question: str, *, prefix: str = "", percent_suffix: bool = False) -> str:
+    if not math.isfinite(number):
+        return str(number)
+    if number < 0 and _MAGNITUDE_QUESTION_RE.search(str(question or "")):
+        number = abs(number)
+    if number.is_integer():
+        text = f"{int(number):,}"
+    else:
+        rounded = round(number, 6)
+        text = f"{rounded:,.6f}".rstrip("0").rstrip(".")
+    percent_column = bool(re.search(r"percent|pct|ratio|rate|share|proportion", str(column or ""), re.IGNORECASE))
+    show_percent = percent_suffix or (
+        bool(_PERCENT_QUESTION_RE.search(str(question or "")))
+        and (percent_column or str(column or "").strip().lower() in {"value", "result"})
+    )
+    if show_percent:
+        text += "%"
+    return f"{prefix}{text}"
+
+
 def _format_sql_value(value: Any, column: str, question: str) -> str:
     if value is None:
         return "NULL"
@@ -23,22 +48,27 @@ def _format_sql_value(value: Any, column: str, question: str) -> str:
         number = float(value)
         if not math.isfinite(number):
             return str(value)
-        if number < 0 and _MAGNITUDE_QUESTION_RE.search(str(question or "")):
-            number = abs(number)
-        if number.is_integer():
-            text = f"{int(number):,}"
-        else:
-            rounded = round(number, 6)
-            text = f"{rounded:,.6f}".rstrip("0").rstrip(".")
-        percent_column = bool(re.search(r"percent|pct|ratio|rate|share|proportion", str(column or ""), re.IGNORECASE))
-        if _PERCENT_QUESTION_RE.search(str(question or "")) and (
-            percent_column or str(column or "").strip().lower() in {"value", "result"}
-        ):
-            text += "%"
-        return text
+        return _format_numeric_value(number, column, question)
     text = str(value)
-    if text.strip().lower() in {"inf", "-inf", "nan", "+inf", "infinity", "-infinity"}:
+    stripped = text.strip()
+    if stripped.lower() in {"inf", "-inf", "nan", "+inf", "infinity", "-infinity"}:
         return text
+    match = _NUMERIC_STRING_RE.match(stripped)
+    if match:
+        numeric_text = match.group("num").replace(",", "")
+        try:
+            number = float(numeric_text)
+        except ValueError:
+            return text
+        if match.group("sign") == "-":
+            number = -number
+        return _format_numeric_value(
+            number,
+            column,
+            question,
+            prefix=match.group("prefix") or "",
+            percent_suffix=bool(match.group("suffix")),
+        )
     return text
 
 

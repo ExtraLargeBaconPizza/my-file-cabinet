@@ -189,6 +189,11 @@ SQL_SYSTEM_PROMPT = (
     "If a filter value or category is absent from the data, a count/filter over the existing column may legitimately return 0; do not substitute a similar-looking value or unrelated category to produce non-zero rows. "
     "When a question gives a compound value stored across separate columns, compare each component with its own column. "
     "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
+    "Exclude total, subtotal, and grand total rows when summing component line items or computing percentages over components. "
+    "When asked for a combined total across multiple periods or line items, sum all requested periods/items into a single result rather than returning separate values. "
+    "Never return constant literal values (such as SELECT 'ISSUED' or SELECT 0.0) or cast numeric results to VARCHAR/TEXT; compute results from the table columns and keep them numeric. "
+    "Use only the exact DuckDB column identifiers shown, not source-header labels. "
+    "If a query combining an identifier with an address or other descriptive filter returns no rows, retry using the identifier filter only. "
     "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. "
     "If multiple entity mentions are alternatives in the question (for example joined by 'or'), combine them with OR; if they are parts of one name or identifier, combine the matched columns with AND. "
     "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
@@ -386,7 +391,8 @@ def calculation_guidance(question: str) -> str:
     guidance: list[str] = []
     if re.search(r"\b(?:percent\w*|percentage|ratio|proportion|fraction)\b", ql):
         guidance.append(
-            "For a percentage/ratio, compute an explicit numerator divided by the exact denominator named in the question; multiply by 100 for percent."
+            "For a percentage/ratio, compute an explicit numerator divided by the exact denominator named in the question; multiply by 100 for percent. "
+            "Exclude subtotal, total, and grand total rows from both numerator and denominator when aggregating component line items."
         )
     if re.search(r"\baverage\b.{0,70}\bper\b|\bper\s+(?:transaction|share|unit|item|day|month|year|customer|patient)\b", ql):
         guidance.append(
@@ -398,7 +404,8 @@ def calculation_guidance(question: str) -> str:
         )
     if re.search(r"\b(?:total|sum|combined|aggregate)\b", ql):
         guidance.append(
-            "For a total, sum the matching rows once; avoid duplicate matches by filtering exact row labels and aggregating in a single query."
+            "For a total, sum the matching rows once; avoid duplicate matches by filtering exact row labels and aggregating in a single query. "
+            "If multiple periods or line items are named, sum all requested periods/items into one combined total instead of returning separate values."
         )
     if guidance:
         return "\n".join(f"- {item}" for item in guidance)
@@ -420,6 +427,88 @@ def dedupe_result_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+_IDENTIFIER_COLUMN_RE = re.compile(
+    r"(?:^|_)(?:id|ids|job|num|number|uniqueid)$",
+    re.IGNORECASE,
+)
+_CONDITION_LHS_RE = re.compile(
+    r'^\s*(?:"?[a-zA-Z_][\w]*"?\.)?"?([a-zA-Z_][\w]*)"?\s*(?:=|!=|<>|\bin\b|\blike\b|\bilike\b|\bis\b)',
+    re.IGNORECASE,
+)
+
+
+def _split_top_level_and(text: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
+                    buf.append(text[i + 1])
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and text[i : i + 3].lower() == "and":
+            before_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+            after_ok = i + 3 >= len(text) or not (text[i + 3].isalnum() or text[i + 3] == "_")
+            if before_ok and after_ok:
+                parts.append("".join(buf).strip())
+                buf = []
+                i += 3
+                continue
+            buf.append(ch)
+        else:
+            buf.append(ch)
+        i += 1
+    if "".join(buf).strip():
+        parts.append("".join(buf).strip())
+    return [part for part in parts if part]
+
+
+def identifier_only_sql(sql: str, identifiers: list[str]) -> str:
+    """Drop non-identifier WHERE predicates from a simple query as a fallback."""
+    if not identifiers or str(sql or "").lower().count("select") != 1:
+        return ""
+    where_match = re.search(r"\bwhere\b", sql, re.IGNORECASE)
+    if not where_match:
+        return ""
+    where_start = where_match.end()
+    tail_match = re.search(r"\b(?:group\s+by|order\s+by|limit|having)\b", sql[where_start:], re.IGNORECASE)
+    where_end = where_start + tail_match.start() if tail_match else len(sql)
+    where_text = sql[where_start:where_end].strip()
+    conditions = _split_top_level_and(where_text)
+    if len(conditions) < 2:
+        return ""
+    id_values = [str(value).lower() for value in identifiers if str(value).strip()]
+    kept: list[str] = []
+    for condition in conditions:
+        low = condition.lower()
+        lhs = _CONDITION_LHS_RE.match(condition)
+        column = (lhs.group(1) if lhs else "").strip().lower().strip("_")
+        if any(value in low for value in id_values) or (column and _IDENTIFIER_COLUMN_RE.search(column)):
+            kept.append(condition)
+    if not kept or len(kept) == len(conditions):
+        return ""
+    new_sql = f"{sql[:where_start]} {' AND '.join(kept)} {sql[where_end:]}"
+    return re.sub(r"\s+", " ", new_sql).strip()
+
+
 def _has_non_finite_result(result: dict[str, Any] | None) -> bool:
     for row in (result or {}).get("rows") or []:
         for value in row.values():
@@ -432,10 +521,54 @@ def _has_non_finite_result(result: dict[str, Any] | None) -> bool:
     return False
 
 
+_LITERAL_EXPR_RE = re.compile(
+    r"^(?:[-+]?\s*(?:\d+(?:\.\d+)?)|'(?:''|[^'])*'|NULL|TRUE|FALSE|DATE\s+'[^']*')$",
+    re.IGNORECASE,
+)
+_NUMERIC_VARCHAR_CAST_RE = re.compile(
+    r"\b(?:try_)?cast\s*\(\s*(?:[-+]?\d+(?:\.\d+)?|"
+    r"(?:sum|avg|mean|count|min|max|abs|round|coalesce)\s*\([^)]*\)|"
+    r"[^()]*?[+\-*/][^()]*?)\s+as\s+(?:varchar|text|string)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _unwrap_constant_expression(expr: str) -> str:
+    text = str(expr or "").strip()
+    while True:
+        if text.startswith("(") and text.endswith(")"):
+            inner = text[1:-1].strip()
+            if inner:
+                text = inner
+                continue
+        match = re.match(r"^(?:try_)?cast\s*\((.*)\s+as\s+[a-z0-9_ ]+\)$", text, re.IGNORECASE | re.DOTALL)
+        if match:
+            text = match.group(1).strip()
+            continue
+        return text
+
+
+def _select_item_is_constant(item: str) -> bool:
+    expr, _ = _strip_select_alias(item)
+    unwrapped = _unwrap_constant_expression(expr)
+    return bool(_LITERAL_EXPR_RE.match(unwrapped))
+
+
 def sql_semantic_issue(sql: str, question: str) -> str:
     """Return a short issue description for common semantic SQL generation errors."""
     q = str(question or "").lower()
     select_lists = _select_lists(sql)
+    final_select_items = select_lists[-1] if select_lists else []
+    if _NUMERIC_VARCHAR_CAST_RE.search(sql):
+        return (
+            "numeric results are cast to VARCHAR/TEXT; keep numeric values numeric and "
+            "let the application format them"
+        )
+    if final_select_items and all(_select_item_is_constant(item) for item in final_select_items):
+        return (
+            "the query returns only constant literal values instead of computed columns "
+            "from the provided tables; select real table columns or aggregates"
+        )
     for items in select_lists:
         aliases: dict[str, int] = {}
         for item in items:
@@ -450,7 +583,7 @@ def sql_semantic_issue(sql: str, question: str) -> str:
                 + ", ".join(dupes[:3])
                 + "; use distinct aliases and separate expressions for each requested fact"
             )
-    final_items = select_lists[-1] if select_lists else []
+    final_items = final_select_items
     if len(final_items) >= 2 and re.search(
         r"\b(compare|comparison|versus|vs\.?|difference|higher|lower|greater|smaller)\b", q
     ):
