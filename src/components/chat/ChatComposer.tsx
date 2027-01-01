@@ -13,8 +13,14 @@ type Props = {
 };
 
 export function ChatComposer({ input, onInputChange, onSend, busy, onStop, disabled = false, disabledReason, textareaRef }: Props) {
+  const blockedReason = disabled ? (disabledReason || "Please wait while indexing finishes...") : undefined;
+  const sendDisabled = disabled || !input.trim();
+  const sendDisabledReason = disabled ? blockedReason : !input.trim() ? "Type a question to send" : undefined;
   return (
-    <div className={disabled ? "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 opacity-70" : "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle"}>
+    <div
+      title={blockedReason}
+      className={disabled ? "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 opacity-70" : "flex items-stretch gap-2 rounded-3xl border border-line bg-panel p-3 transition-colors focus-within:border-subtle"}
+    >
       <textarea
         ref={textareaRef}
         value={input}
@@ -45,16 +51,21 @@ export function ChatComposer({ input, onInputChange, onSend, busy, onStop, disab
             <SquareIcon className="h-4 w-4 fill-current" />
           </IconButton>
         ) : (
-          <IconButton
-            variant="primary"
-            onClick={() => void onSend()}
-            disabled={disabled || !input.trim()}
-            aria-label="Send"
-            title={disabled ? (disabledReason || "Indexing in progress") : "Send"}
-            className="h-9 w-9 rounded-full"
+          <span
+            title={sendDisabledReason}
+            className={sendDisabled ? "inline-flex cursor-not-allowed rounded-full" : "inline-flex"}
           >
-            <ArrowRightIcon className="h-4 w-4" />
-          </IconButton>
+            <IconButton
+              variant="primary"
+              onClick={() => void onSend()}
+              disabled={sendDisabled}
+              aria-label="Send"
+              title={sendDisabledReason || "Send"}
+              className={`h-9 w-9 rounded-full${sendDisabled ? " pointer-events-none" : ""}`}
+            >
+              <ArrowRightIcon className="h-4 w-4" />
+            </IconButton>
+          </span>
         )}
       </div>
     </div>
