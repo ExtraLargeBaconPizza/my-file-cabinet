@@ -142,7 +142,10 @@ class IngestionProgressTracker:
                             count = counts[key]
                             break
                 if count is None:
-                    count = 0 if defer_counts else count_folder_files(path)
+                    if defer_counts:
+                        count = self._folders.get(path, 0)
+                    else:
+                        count = count_folder_files(path)
                 self._folders[path] = int(count)
             snapshot = self._snapshot_locked()
         self.event_bus.publish(IngestionEvent(type="batch_folders", data=snapshot))
@@ -372,7 +375,7 @@ class FolderWatcherService:
         if not is_allowed_file(path):
             return
         status = self.controller.status()
-        if status.get("status") == "paused" or status.get("phase") == "scanning":
+        if status.get("status") == "paused" or self.controller.is_run_active():
             self._debouncer.enqueue(path, action, delay=1.0)
             return
         folder = self._folder_for_path(path)
@@ -601,13 +604,15 @@ class FolderWatcherService:
             pass
 
     def _resume_pending_jobs(self) -> None:
-        items = self.jobs.queued_jobs()
-        if not items:
+        if not self.jobs.queued_jobs():
             return
 
         def run() -> None:
-            while self.controller.state in ("indexing", "paused"):
+            while self._scan_running or self.controller.state in ("indexing", "paused") or self.controller.is_run_active():
                 time.sleep(0.1)
+            items = self.jobs.queued_jobs()
+            if not items:
+                return
             try:
                 self.start_batched_batch(items, active_folder=items[0][2])
             except Exception:
@@ -700,56 +705,70 @@ class FolderWatcherService:
             self._watches[path] = watch
 
     def _scan_pass(self, cancel_event: threading.Event) -> None:
-        from backend.storage.purger import canonical_path
-
         roots = self.watched_paths()
         if not roots:
             self._publish("scan_finished", self.stats())
             return
-        tracked_counts: dict[str, int] = {}
-        if self.tracker is not None:
-            try:
-                tracked_counts = {
-                    canonical_path(item.get("path", "")): int(item.get("file_count") or 0)
-                    for item in self.tracker.stats().get("folders", [])
-                }
-            except Exception:
-                tracked_counts = {}
+        # Let any in-flight live batch finish so its worker counters cannot mix
+        # with the scan run's phase-scoped progress.
+        while self.controller.state in ("indexing", "paused") and not cancel_event.is_set():
+            time.sleep(0.05)
+        if cancel_event.is_set():
+            self._publish("scan_finished", self.stats())
+            return
+        self.controller.begin_run("discovering")
         valid_roots: list[str] = []
         root_counts: dict[str, int] = {}
+        discovered_total = 0
+        aborted = False
         for root in roots:
+            if cancel_event.is_set():
+                aborted = True
+                break
             rp = Path(root)
             if not rp.exists() or not rp.is_dir():
                 self._add_warning(f"Folder is currently unavailable: {root}", root)
                 continue
             root_norm = normalize_windows_path(root)
-            count = tracked_counts.get(canonical_path(root_norm), 0)
-            if count <= 0:
-                count = count_folder_files(root_norm)
+            count = count_folder_files(root_norm)
             root_counts[root_norm] = int(count)
             valid_roots.append(root_norm)
+            discovered_total += int(count)
+            self.controller.update_run_discovered(discovered_total)
+        if aborted or cancel_event.is_set():
+            if self.controller.is_run_active():
+                self.controller.finish_run()
+            self._publish("scan_finished", self.stats())
+            return
+
+        pass_total = sum(root_counts.values())
+        self.controller.set_run_phase("scanning", total_files=pass_total, processed_files=0)
         processed_offset = 0
-        aborted = False
         last_summary: dict[str, Any] | None = None
         all_items: list[tuple[str, str, str]] = []
-        self.controller.begin_progress_pass(sum(root_counts.values()))
         try:
             for index, root_norm in enumerate(valid_roots):
                 has_more = index < len(valid_roots) - 1
                 if cancel_event.is_set():
                     aborted = True
                     break
-                while self.controller.state in ("indexing", "paused") and not cancel_event.is_set():
+                while self.controller.state == "paused" and not cancel_event.is_set():
                     time.sleep(0.1)
                 if cancel_event.is_set():
                     aborted = True
                     break
-                scan_id = self.controller.begin_scan(root_norm, progress_offset=processed_offset)
-                self.controller.update_scan_progress(scan_id, phase="discovering", total_files=0, processed_files=0, current_file=None)
-                self._publish("progress", {**self.controller.status(), "message": f"Scanning: {root_norm}"})
+                folder_offset = processed_offset
+                scan_id = self.controller.begin_scan(root_norm, progress_offset=folder_offset)
+                self.controller.update_scan_progress(
+                    scan_id,
+                    phase="discovering",
+                    total_files=discovered_total,
+                    processed_files=folder_offset,
+                    current_file=None,
+                )
                 counts_synced = {"done": False}
 
-                def should_continue() -> bool:
+                def should_continue(scan_id=scan_id) -> bool:
                     if cancel_event.is_set():
                         return False
                     while self.controller.state == "paused":
@@ -758,14 +777,14 @@ class FolderWatcherService:
                         time.sleep(0.1)
                     return self.controller.is_current_batch(scan_id) and self.controller.state == "indexing"
 
-                def on_reconcile_progress(payload: dict[str, Any]) -> None:
+                def on_reconcile_progress(payload: dict[str, Any], scan_id=scan_id, folder_offset=folder_offset) -> None:
                     phase = str(payload.get("phase") or "scanning")
                     if phase == "discovering":
                         self.controller.update_scan_progress(
                             scan_id,
                             phase="discovering",
                             total_files=payload.get("discovered"),
-                            processed_files=0,
+                            processed_files=folder_offset,
                             current_file=None,
                         )
                         return
@@ -773,9 +792,6 @@ class FolderWatcherService:
                     if total is not None and not counts_synced["done"]:
                         counts_synced["done"] = True
                         root_total = int(total)
-                        if root_counts.get(root_norm) != root_total:
-                            root_counts[root_norm] = root_total
-                            self.controller.update_progress_pass(total_files=sum(root_counts.values()), emit=False)
                         if self.tracker is not None:
                             try:
                                 self.tracker.set_counts({root_norm: root_total})
@@ -784,7 +800,7 @@ class FolderWatcherService:
                     self.controller.update_scan_progress(
                         scan_id,
                         total_files=total,
-                        processed_files=payload.get("scanned"),
+                        processed_files=folder_offset + int(payload.get("scanned") or 0),
                         current_file=payload.get("current_file"),
                         phase="scanning",
                     )
@@ -797,14 +813,12 @@ class FolderWatcherService:
                         should_continue=should_continue,
                     )
                 except ReconcileAborted:
-                    processed_offset += root_counts.get(root_norm, 0)
-                    self.controller.abort_scan(scan_id, progress_offset=processed_offset, emit=False)
                     aborted = True
                     break
                 except Exception as e:
                     self._add_warning(f"Reconcile failed for {root_norm}: {e}", root_norm)
-                    processed_offset += root_counts.get(root_norm, 0)
-                    self.controller.abort_scan(scan_id, progress_offset=processed_offset, emit=False)
+                    processed_offset = folder_offset
+                    self.controller.finish_scan(scan_id, processed_files=processed_offset)
                     continue
 
                 for err_path, err_msg in result.errors:
@@ -812,19 +826,30 @@ class FolderWatcherService:
                 summary = summarize_reconcile(result, root_norm)
                 last_summary = summary
                 root_total = int(result.scanned)
-                if root_counts.get(root_norm) != root_total:
-                    root_counts[root_norm] = root_total
-                    self.controller.update_progress_pass(total_files=sum(root_counts.values()), emit=False)
+                if self.tracker is not None:
+                    try:
+                        self.tracker.set_counts({root_norm: root_total})
+                    except Exception:
+                        pass
                 all_items.extend(delta_items(result, root_norm))
-                processed_offset += root_total
-                finish_idle = not has_more and not all_items
-                self.controller.abort_scan(scan_id, progress_offset=processed_offset, emit=finish_idle)
-                if finish_idle:
+                processed_offset = folder_offset + root_total
+                self.controller.finish_scan(scan_id, processed_files=processed_offset)
+                if not has_more and not all_items:
+                    self.controller.finish_run()
                     self._publish("progress", {**self.controller.status(), "message": "All files up to date", "summary": summary.get("summary")})
 
             if not aborted and all_items:
-                self.controller.end_progress_pass()
-                self.controller.begin_progress_pass(len(all_items))
+                while self.controller.state == "paused" and not cancel_event.is_set():
+                    time.sleep(0.1)
+                if cancel_event.is_set():
+                    aborted = True
+            if not aborted and all_items:
+                self.controller.set_run_phase(
+                    "processing",
+                    total_files=len(all_items),
+                    processed_files=0,
+                    active_folder=all_items[0][2],
+                )
                 batcher = ChunkWriteBatcher(self.lancedb_dir, embedder=resolve_embedder())
                 self.suspend_model_for_ingestion()
                 self._job_call(self.jobs.enqueue_items, all_items, processing=True)
@@ -835,6 +860,7 @@ class FolderWatcherService:
                         self._flush_chunk_batcher(b)
 
                 def finalizer(b=batcher) -> None:
+                    self.controller.set_run_phase("finalizing")
                     self._flush_chunk_batcher(b)
                     self._flush_job_done_buffer()
                     self._refresh_retrieval_indexes()
@@ -857,7 +883,8 @@ class FolderWatcherService:
             if last_summary is not None:
                 self._publish("scan_finished", {**self.stats(), "summary": last_summary.get("summary"), **last_summary})
         finally:
-            self.controller.end_progress_pass()
+            if self.controller.is_run_active():
+                self.controller.finish_run()
         if aborted:
             self._publish("scan_finished", self.stats())
 

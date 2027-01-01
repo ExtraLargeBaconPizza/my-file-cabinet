@@ -27,22 +27,24 @@ class IngestionManager:
         self._started = False
 
     def pause_indexing(self) -> dict:
-        return self.controller.pause()
+        self.controller.pause()
+        return self.progress()
 
     def resume_indexing(self) -> dict:
-        return self.controller.resume()
+        self.controller.resume()
+        return self.progress()
 
     def cancel_indexing(self) -> dict:
         try:
             self.watcher.cancel_pending()
         except Exception:
             pass
-        snapshot = self.controller.cancel()
+        self.controller.cancel()
         try:
             self.watcher.reset_progress_stats()
         except Exception:
             pass
-        return snapshot
+        return self.progress()
 
     def progress(self) -> dict:
         # Keep this path free of SQLite/filesystem I/O: it runs on the event

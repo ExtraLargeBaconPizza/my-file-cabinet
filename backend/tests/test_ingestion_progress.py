@@ -234,3 +234,118 @@ def test_persistent_job_store_requeues_and_tracks_states(tmp_path: Path):
     store.enqueue_items([("b.pdf", "upsert", "C:/docs")])
     assert store.queued_jobs() == [("b.pdf", "upsert", "C:/docs")]
     assert store.clear_queued() == 1
+
+
+def test_scan_to_processing_uses_separate_phase_totals_and_defers_live_events(monkeypatch, tmp_path: Path):
+    import backend.ingestion.watcher as watcher_module
+    from backend.ingestion.reconciler import ReconcileAction, ReconcileResult
+    from backend.ingestion.watcher import FolderWatcherService
+
+    monkeypatch.setenv("BRIEFCASE_INGESTION_WORKERS", "1")
+    root = tmp_path / "docs"
+    root.mkdir()
+    for i in range(4):
+        (root / f"doc_{i}.md").write_text(f"# Doc {i}\ncontent {i}", encoding="utf-8")
+    db = tmp_path / "state.db"
+    sqlite_store.init_sqlite(db)
+    conn = sqlite_store.get_connection(db)
+    try:
+        sqlite_store.add_watched_folder(conn, str(root.resolve()))
+    finally:
+        conn.close()
+
+    scan_ready = threading.Event()
+    release_scan = threading.Event()
+
+    class FakeReconciler:
+        def __init__(self, *, sqlite_path=None):
+            pass
+
+        def reconcile_folder(self, folder_path, *, progress_cb=None, should_continue=None):
+            total = 4
+            if progress_cb:
+                progress_cb({"phase": "discovering", "discovered": 2, "scanned": 0, "total": None, "current_file": None})
+                progress_cb({"phase": "discovering", "discovered": total, "scanned": 0, "total": None, "current_file": None})
+                progress_cb({"phase": "scanning", "scanned": 0, "total": total, "current_file": None})
+            scan_ready.set()
+            release_scan.wait(timeout=3)
+            actions = []
+            for i in range(total):
+                if progress_cb:
+                    progress_cb({"phase": "scanning", "scanned": i + 1, "total": total, "current_file": str(root / f"doc_{i}.md")})
+                name = "MODIFIED" if i == 1 else "UNCHANGED"
+                actions.append(ReconcileAction(name, str(root / f"doc_{i}.md"), file_id=i + 1, reason="test"))
+            return ReconcileResult(
+                folder_id=1,
+                folder_path=str(root),
+                actions=actions,
+                scanned=total,
+                modified=1,
+                unchanged=3,
+            )
+
+    ingest_entered = threading.Event()
+    release_ingest = threading.Event()
+
+    def fake_ingest(path, **kwargs):
+        ingest_entered.set()
+        release_ingest.wait(timeout=3)
+        return {"status": "indexed", "path": path}
+
+    monkeypatch.setattr(watcher_module, "Reconciler", FakeReconciler)
+    monkeypatch.setattr(watcher_module, "ingest_file", fake_ingest)
+    service = FolderWatcherService(sqlite_path=db, lancedb_dir=tmp_path / "ldb", duckdb_path=tmp_path / "ddb")
+    deferred: list[tuple] = []
+    monkeypatch.setattr(service._debouncer, "enqueue", lambda path, action, delay=None: deferred.append((path, action, delay)))
+    snapshots: list[dict] = []
+    done = threading.Event()
+
+    def monitor() -> None:
+        while not done.is_set():
+            snapshots.append(service.controller.status())
+            time.sleep(0.003)
+
+    try:
+        worker = threading.Thread(target=service._scan_pass, args=(threading.Event(),), daemon=True)
+        watcher_thread = threading.Thread(target=monitor, daemon=True)
+        worker.start()
+        watcher_thread.start()
+        assert scan_ready.wait(timeout=3)
+        before_live = service.controller.status()
+        snapshots.append(before_live)
+        service._handle_debounced(str(root / "doc_0.md"), "upsert")
+        assert deferred and deferred[-1][2] == 1.0
+        assert service.controller.status()["phase"] in ("discovering", "scanning")
+        release_scan.set()
+        assert ingest_entered.wait(timeout=3)
+        processing = service.controller.status()
+        snapshots.append(processing)
+        assert processing["status"] == "indexing"
+        assert processing["phase"] == "processing"
+        assert processing["total_files"] == 1
+        assert processing["processed_files"] == 0
+        assert processing["active_files"][0]["path"].endswith("doc_1.md")
+        assert processing["run_id"] == before_live["run_id"]
+        assert processing["revision"] > before_live["revision"]
+        release_ingest.set()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        done.set()
+        watcher_thread.join(timeout=2)
+        scan_snaps = [snap for snap in snapshots if snap["phase"] == "scanning" and snap["total_files"] > 0]
+        process_snaps = [snap for snap in snapshots if snap["phase"] == "processing"]
+        assert scan_snaps and process_snaps
+        assert {snap["total_files"] for snap in scan_snaps} == {4}
+        assert {snap["total_files"] for snap in process_snaps} == {1}
+        assert all(snap["run_id"] == before_live["run_id"] for snap in scan_snaps + process_snaps)
+        revisions = [snap["revision"] for snap in snapshots]
+        assert revisions == sorted(revisions)
+        final = service.controller.status()
+        assert final["status"] == "idle"
+        assert final["total_files"] == 1
+        assert final["processed_files"] == 1
+    finally:
+        release_scan.set()
+        release_ingest.set()
+        done.set()
+        service._debouncer.stop()

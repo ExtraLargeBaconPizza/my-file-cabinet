@@ -172,7 +172,9 @@ def get_folders():
         seen.add(key)
         fid = int(row.get("id") or 0)
         stats = stats_by_id.get(fid, {})
-        file_count = tracker_map.get(key)
+        tracked = tracker_map.get(key)
+        indexed = int(stats.get("indexed_count", 0) or 0)
+        file_count = tracked if tracked is not None and tracked > 0 else indexed
         folders.append(_folder_with_count(row, mgr, file_count=file_count, stats=stats))
     return {"folders": folders}
 
@@ -201,7 +203,7 @@ def post_folder(req: FolderAddRequest):
     mgr.tracker.add_paths([path], defer_counts=True)
     mgr.watcher.refresh_watches()
     mgr.watcher.start_scan()
-    return {"folder": _folder_with_count(row, mgr, file_count=0, stats=stats), "progress": mgr.progress()}
+    return {"folder": _folder_with_count(row, mgr, stats=stats), "progress": mgr.progress()}
 
 
 @router.post("/folders/batch")
@@ -244,7 +246,7 @@ def post_folders_batch(req: FolderBatchRequest):
     mgr.watcher.start_scan()
     return {
         "folders": [
-            _folder_with_count(row, mgr, file_count=0, stats=stats_by_id.get(int(row.get("id") or 0), {}))
+            _folder_with_count(row, mgr, stats=stats_by_id.get(int(row.get("id") or 0), {}))
             for row in rows
         ],
         "progress": progress,
@@ -480,7 +482,11 @@ async def ingestion_progress():
         try:
             yield f"data: {json.dumps(snapshot())}\n\n"
             while True:
-                event = await q.get()
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    yield f"data: {json.dumps({**snapshot(), 'event': 'heartbeat'})}\n\n"
+                    continue
                 yield f"data: {json.dumps({**snapshot(), 'event': event.type})}\n\n"
         except asyncio.CancelledError:
             return

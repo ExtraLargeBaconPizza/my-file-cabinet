@@ -10,6 +10,7 @@ type Props = {
   busy: boolean;
   statusLine: string;
   indexingProgress: IngestionProgress | null;
+  progressStale?: boolean;
   folders: Folder[];
   onPauseIndexing: () => void;
   onResumeIndexing: () => void;
@@ -21,6 +22,7 @@ export function ChatHeader({
   busy,
   statusLine,
   indexingProgress,
+  progressStale = false,
   folders,
   onPauseIndexing,
   onResumeIndexing,
@@ -99,6 +101,7 @@ export function ChatHeader({
             {indexingProgress && ["indexing", "paused", "error"].includes(indexingProgress.status) ? (
               <IndexingProgress
                 progress={indexingProgress}
+                stale={progressStale}
                 onPause={onPauseIndexing}
                 onResume={onResumeIndexing}
                 onCancel={() => { setProgressOpen(false); onCancelIndexing(); }}

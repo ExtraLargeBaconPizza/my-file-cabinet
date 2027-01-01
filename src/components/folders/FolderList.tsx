@@ -4,6 +4,7 @@ import { pickFolders } from "../../lib/pickers";
 import { folderLabel } from "../../lib/constants";
 import { Button, ConfirmDialog, FolderIcon, FolderPlusIcon, IconButton, LoaderIcon, RefreshIcon, TrashIcon } from "../ui";
 import { IndexingProgress } from "../ingestion/IndexingProgress";
+import { isProgressActive } from "../../lib/ingestionProgress";
 
 type Props = {
   folders: Folder[];
@@ -18,6 +19,7 @@ type Props = {
   activeFolder?: string | null;
   indexingStatus?: string | null;
   progress?: IngestionProgress | null;
+  progressStale?: boolean;
   onPause?: () => void | Promise<void>;
   onResume?: () => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
@@ -29,7 +31,7 @@ function norm(path?: string | null): string {
   return String(path || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, busy = false, removingId = null, retryingId = null, error = null, activeFolder = null, indexingStatus = null, progress = null, onPause, onResume, onCancel }: Props) {
+export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, busy = false, removingId = null, retryingId = null, error = null, activeFolder = null, indexingStatus = null, progress = null, progressStale = false, onPause, onResume, onCancel }: Props) {
   const [picking, setPicking] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
   const uniqueFolders = Array.from(new Map(folders.map((f) => [norm(f.path) || String(f.id), f])).values());
@@ -53,7 +55,7 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
   };
 
   const hasActiveIndexing = indexingStatus === "indexing" || indexingStatus === "paused";
-  const activeMatch = uniqueFolders.find((folder) => hasActiveIndexing && Boolean(activeFolder) && norm(activeFolder) === norm(folder.path)) || null;
+  const showProgress = isProgressActive(progress);
 
   return (
     <div>
@@ -63,8 +65,8 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
       </Button>
 
       <div className="mt-3 space-y-2">
-        {hasActiveIndexing && progress && !activeMatch ? (
-          <IndexingProgress progress={progress} onPause={onPause} onResume={onResume} onCancel={onCancel} />
+        {showProgress && progress ? (
+          <IndexingProgress progress={progress} stale={progressStale} onPause={onPause} onResume={onResume} onCancel={onCancel} />
         ) : null}
         {uniqueFolders.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-xs text-muted">No folders yet</div>
@@ -76,17 +78,6 @@ export function FolderList({ folders, onAdd, onRemove, onRetry, onRetryFailed, b
           const empty = (folder.file_count ?? 0) === 0;
           const { name: folderName, parent: folderParent } = folderLabel(folder.path);
           const statusLabel = errored ? "Error" : warned ? "Partly read" : paused ? "Paused" : matchesActive ? "Processing" : empty ? "Empty" : "Ready";
-          if (matchesActive && progress) {
-            return (
-              <IndexingProgress
-                key={folder.id}
-                progress={progress}
-                onPause={onPause}
-                onResume={onResume}
-                onCancel={onCancel}
-              />
-            );
-          }
           return (
             <div key={folder.id} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
               <FolderIcon className="h-4 w-4 shrink-0 text-muted" />

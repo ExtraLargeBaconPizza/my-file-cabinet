@@ -17,6 +17,7 @@ type Props = {
   onChanged: () => void | Promise<void>;
   onClearChat: () => void | Promise<void>;
   indexingProgress?: IngestionProgress | null;
+  progressStale?: boolean;
   onPauseIndexing?: () => void | Promise<void>;
   onResumeIndexing?: () => void | Promise<void>;
   onCancelIndexing?: () => void | Promise<void>;
@@ -37,7 +38,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexingProgress = null, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
+export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexingProgress = null, progressStale = false, onPauseIndexing, onResumeIndexing, onCancelIndexing }: Props) {
   const { theme, setTheme } = useApp();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderBusy, setFolderBusy] = useState(false);
@@ -184,6 +185,7 @@ export function SettingsDrawer({ open, onClose, onChanged, onClearChat, indexing
               activeFolder={indexingProgress?.active_folder || null}
               indexingStatus={indexingProgress?.status || null}
               progress={indexingProgress}
+              progressStale={progressStale}
               onPause={onPauseIndexing}
               onResume={onResumeIndexing}
               onCancel={onCancelIndexing}

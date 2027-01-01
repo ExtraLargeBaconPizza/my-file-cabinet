@@ -51,8 +51,14 @@ button:disabled, input:disabled, select:disabled { opacity: 0.5; }
   to { opacity: 1; transform: translateY(0); }
 }
 .fade-in { animation: fadeIn 240ms ease-out both; }
+@keyframes progressIndeterminate {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+.progress-indeterminate { animation: progressIndeterminate 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .fade-in { animation: none; }
+  .progress-indeterminate { animation: none; width: 100%; opacity: 0.45; }
   * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
 

@@ -17,6 +17,7 @@ import {
   type RuntimeConfig,
   type TestCaseDomain,
 } from "../lib/api";
+import { isProgressActive, mergeProgressSnapshot } from "../lib/ingestionProgress";
 
 export function useBackendOverview(refreshHardware: () => Promise<void>) {
   const [backendOk, setBackendOk] = useState(false);
@@ -26,10 +27,17 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null);
   const [testCaseDomains, setTestCaseDomains] = useState<TestCaseDomain[]>([]);
-  const ingestionEpochRef = useRef(0);
+  const [progressStale, setProgressStale] = useState(false);
+  const lastSseAtRef = useRef(Date.now());
 
   const indexingBusy = indexingProgress?.status === "indexing" || indexingProgress?.status === "paused";
   const indexingPaused = indexingProgress?.status === "paused";
+
+  const applyProgress = (snapshot: Partial<IngestionProgress> | null | undefined) => {
+    if (!snapshot) return;
+    setIndexingProgress((current) => mergeProgressSnapshot(current, snapshot));
+    if (snapshot.warnings) setWarnings(snapshot.warnings);
+  };
 
   const refreshAll = async () => {
     let ok = false;
@@ -37,17 +45,11 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
     if (ok) {
       void refreshHardware();
       try { setFolders((await getFolders()).folders); } catch { /* backend starting */ }
-      const epoch = ingestionEpochRef.current;
       try {
         const status = await getIngestionStatus();
-        if (epoch === ingestionEpochRef.current) {
-          if (status.indexing) {
-            setIndexingProgress((current) => ({
-              ...(current || { total_files: 0, processed_files: 0, folders: [], current_file: null, warnings: [], percent: 0, status: "idle" }),
-              ...status.indexing,
-              warnings: status.warnings || current?.warnings || [],
-            }));
-          }
+        // SSE is the primary source. Only fall back to polling when it has gone quiet.
+        if (Date.now() - lastSseAtRef.current > 6000 && status.indexing) {
+          applyProgress({ ...status.indexing, warnings: status.indexing.warnings ?? status.warnings ?? [] });
         }
       } catch { /* backend starting */ }
       try { setWarnings((await getIngestionWarnings()).warnings || []); } catch { /* backend starting */ }
@@ -107,31 +109,34 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
   }, []);
 
   useEffect(() => {
-    const close = streamSse<IngestionProgress>("/api/ingestion/progress", (snapshot) => {
-      setIndexingProgress((current) => ({ ...(current || {} as IngestionProgress), ...snapshot }));
-      if (snapshot.warnings) setWarnings(snapshot.warnings);
-    });
+    const close = streamSse<IngestionProgress>(
+      "/api/ingestion/progress",
+      (snapshot) => {
+        lastSseAtRef.current = Date.now();
+        setProgressStale(false);
+        applyProgress(snapshot);
+      },
+      () => setProgressStale(true),
+    );
     return close;
   }, []);
 
-  const applyProgress = (snapshot: Partial<IngestionProgress>) => {
-    setIndexingProgress((current) => ({
-      ...(current || { total_files: 0, processed_files: 0, folders: [], current_file: null, warnings: [], percent: 0, status: "idle" }),
-      ...snapshot,
-      warnings: snapshot.warnings ?? current?.warnings ?? [],
-    }));
-  };
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const active = isProgressActive(indexingProgress);
+      const stale = active && Date.now() - lastSseAtRef.current > 6500;
+      setProgressStale((current) => (current === stale ? current : stale));
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [indexingProgress?.status]);
 
   const handlePauseIndexing = () => {
-    ingestionEpochRef.current += 1;
     void pauseIngestion().then((snapshot) => applyProgress(snapshot)).catch(() => undefined);
   };
   const handleResumeIndexing = () => {
-    ingestionEpochRef.current += 1;
     void resumeIngestion().then((snapshot) => applyProgress(snapshot)).catch(() => undefined);
   };
   const handleCancelIndexing = () => {
-    ingestionEpochRef.current += 1;
     void cancelIngestion().then((snapshot) => applyProgress(snapshot)).catch(() => undefined);
   };
 
@@ -139,6 +144,7 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
     backendOk,
     folders,
     indexingProgress,
+    progressStale,
     warnings,
     alerts,
     runtimeConfig,

@@ -113,35 +113,132 @@ def test_progress_snapshot_has_required_fields_and_eta():
     assert final["percent"] == 100.0
 
 
-def test_progress_pass_aggregates_totals_across_folders():
+def test_progress_phases_keep_frozen_totals_and_stay_active():
     controller = IngestionController(processor=lambda path: {"status": "indexed"})
-    controller.begin_progress_pass(10)
+    controller.begin_run("scanning", total_files=10)
 
     first_scan = controller.begin_scan("C:/docs/a", progress_offset=0)
     controller.update_scan_progress(first_scan, phase="scanning", total_files=4, processed_files=2)
     snap = controller.status()
     assert snap["status"] == "indexing"
+    assert snap["phase"] == "scanning"
     assert snap["total_files"] == 10
     assert snap["processed_files"] == 2
     assert snap["percent"] == 20.0
     assert snap["active_folder"] == "C:/docs/a"
+    first_revision = snap["revision"]
 
-    controller.abort_scan(first_scan, progress_offset=4, emit=False)
+    controller.finish_scan(first_scan, processed_files=4)
     second_scan = controller.begin_scan("C:/docs/b", progress_offset=4)
-    controller.update_scan_progress(second_scan, phase="scanning", total_files=6, processed_files=1)
+    controller.update_scan_progress(second_scan, phase="scanning", total_files=6, processed_files=5)
     snap2 = controller.status()
     assert snap2["total_files"] == 10
     assert snap2["processed_files"] == 5
     assert snap2["percent"] == 50.0
     assert snap2["active_folder"] == "C:/docs/b"
+    assert snap2["revision"] > first_revision
 
-    controller.abort_scan(second_scan, progress_offset=10)
-    controller.end_progress_pass()
+    controller.finish_scan(second_scan, processed_files=10)
+    assert controller.status()["status"] == "indexing"
+    assert controller.status()["processed_files"] == 10
+    assert controller.status()["percent"] == 100.0
+
+    # The next phase is labelled separately and does not imply the prior 100%
+    # regressed; the overall run is still active.
+    controller.set_run_phase("processing", total_files=2, processed_files=0, active_folder="C:/docs/a")
+    processing = controller.status()
+    assert processing["status"] == "indexing"
+    assert processing["phase"] == "processing"
+    assert processing["total_files"] == 2
+    assert processing["processed_files"] == 0
+    assert processing["percent"] == 0.0
+    assert processing["run_id"] == snap["run_id"]
+    assert processing["revision"] > snap2["revision"]
+
+    controller.finish_run()
     final = controller.status()
     assert final["status"] == "idle"
-    assert final["total_files"] == 10
-    assert final["processed_files"] == 10
+    assert final["processed_files"] == 2
+    assert final["total_files"] == 2
     assert final["percent"] == 100.0
+
+
+def test_reconciler_discovery_does_not_change_scan_total():
+    controller = IngestionController(processor=lambda path: {"status": "indexed"})
+    controller.begin_run("scanning", total_files=5)
+    scan_id = controller.begin_scan("C:/docs", progress_offset=0)
+    controller.update_scan_progress(scan_id, phase="discovering", total_files=3, processed_files=0)
+    discovering = controller.status()
+    assert discovering["phase"] == "discovering"
+    assert discovering["total_files"] == 5
+    assert discovering["discovered_files"] == 3
+    controller.update_scan_progress(scan_id, phase="scanning", total_files=4, processed_files=1)
+    scanning = controller.status()
+    assert scanning["phase"] == "scanning"
+    assert scanning["total_files"] == 5
+    assert scanning["processed_files"] == 1
+
+
+def test_retry_result_is_not_counted_as_completed_file():
+    calls: list[str] = []
+
+    def processor(path: str) -> dict:
+        calls.append(path)
+        if len(calls) == 1:
+            return {"status": "retry", "path": path}
+        return {"status": "indexed", "path": path}
+
+    controller = IngestionController(processor=processor)
+    controller.start_batch(["locked.docx"])
+    assert controller.wait(timeout=2.0)
+    snap = controller.status()
+    assert snap["status"] == "idle"
+    assert snap["processed_files"] == 0
+    assert snap["total_files"] == 0
+
+
+def test_active_files_stay_stable_with_multiple_workers():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def processor(path: str) -> dict:
+        if len(active_names) < 2:
+            with lock:
+                active_names.add(path)
+            if len(active_names) == 2:
+                entered.set()
+        release.wait(timeout=3.0)
+        return {"status": "indexed"}
+
+    lock = threading.Lock()
+    active_names: set[str] = set()
+    controller = IngestionController(processor=processor, max_workers=2)
+    controller.start_batch(["a.pdf", "b.pdf"])
+    assert entered.wait(timeout=2.0)
+    snap = controller.status()
+    assert len(snap["active_files"]) == 2
+    assert {item["path"] for item in snap["active_files"]} == {"a.pdf", "b.pdf"}
+    assert snap["current_file"] in {"a.pdf", "b.pdf"}
+    revision = snap["revision"]
+    release.set()
+    assert controller.wait(timeout=3.0)
+    final = controller.status()
+    assert final["revision"] > revision
+    assert final["processed_files"] == 2
+    assert final["active_files"] == []
+
+
+def test_cancelling_run_returns_idle_and_clears_phase():
+    controller = IngestionController(processor=lambda path: {"status": "indexed"})
+    controller.begin_run("scanning", total_files=4)
+    controller.finish_scan(controller.begin_scan("C:/docs", progress_offset=2), processed_files=2)
+    cancelled = controller.cancel()
+    assert cancelled["status"] == "idle"
+    assert cancelled["phase"] == "idle"
+    assert cancelled["total_files"] == 0
+    assert cancelled["processed_files"] == 0
+    assert cancelled["active_files"] == []
+    assert not controller.is_run_active()
 
 
 def test_controller_runs_finalizer_when_batch_finishes():

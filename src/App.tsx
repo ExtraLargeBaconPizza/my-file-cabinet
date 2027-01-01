@@ -21,6 +21,7 @@ function AppInner() {
     backendOk,
     folders,
     indexingProgress,
+    progressStale,
     warnings,
     alerts,
     runtimeConfig,
@@ -54,7 +55,17 @@ function AppInner() {
   }
 
   if (!settings.onboarding_complete) {
-    return <OnboardingFlow />;
+    return (
+      <OnboardingFlow
+        folders={folders}
+        progress={indexingProgress}
+        progressStale={progressStale}
+        onRefresh={refreshAll}
+        onPause={handlePauseIndexing}
+        onResume={handleResumeIndexing}
+        onCancel={handleCancelIndexing}
+      />
+    );
   }
 
   const testCasePicker = runtimeConfig?.test_case_selection && testCaseDomains.length > 0 ? (
@@ -109,6 +120,7 @@ function AppInner() {
             busy={chat.busy}
             statusLine={chat.statusLine}
             indexingProgress={indexingProgress}
+            progressStale={progressStale}
             folders={folders}
             onPauseIndexing={handlePauseIndexing}
             onResumeIndexing={handleResumeIndexing}
@@ -177,6 +189,7 @@ function AppInner() {
         onChanged={refreshAll}
         onClearChat={chat.handleClearChat}
         indexingProgress={indexingProgress}
+        progressStale={progressStale}
         onPauseIndexing={handlePauseIndexing}
         onResumeIndexing={handleResumeIndexing}
         onCancelIndexing={handleCancelIndexing}

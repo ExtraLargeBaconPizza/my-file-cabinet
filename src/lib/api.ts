@@ -128,6 +128,7 @@ export type FileInventoryItem = {
   ocr_confidence?: number | null;
 };
 export type IngestionStatus = { total: number; processed: number; current_file: string | null; warnings: string[]; watched_folders: string[] | number; tracked_folders?: { folder_count: number; total_files: number; folders: { path: string; file_count: number }[] }; indexing_status?: string; indexing?: Partial<IngestionProgress> };
+export type IngestionActiveFile = { path: string; folder?: string };
 export type IngestionProgress = {
   phase?: string;
   total_files: number;
@@ -135,11 +136,20 @@ export type IngestionProgress = {
   tracked_total_files?: number;
   folders: { path: string; file_count: number }[];
   current_file: string | null;
+  active_files?: IngestionActiveFile[];
   warnings: string[];
   percent: number;
   eta_seconds?: number;
+  elapsed_seconds?: number;
+  discovered_files?: number;
+  queued_files?: number;
   active_folder?: string | null;
   status: string;
+  revision?: number;
+  run_id?: number;
+  started_at?: number | null;
+  updated_at?: number;
+  receivedAt?: number;
   event?: string;
 };
 export type Alert = { id: string; level: string; code: string; message: string; action_label?: string; action?: string };

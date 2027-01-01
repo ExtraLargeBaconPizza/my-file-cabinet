@@ -16,12 +16,13 @@ VALID_STATES = {STATE_IDLE, STATE_INDEXING, STATE_PAUSED, STATE_CANCELLED, STATE
 
 
 class IngestionController:
-    """Thread-safe lifecycle controller for background ingestion batches.
+    """Thread-safe lifecycle controller for background ingestion work.
 
-    The worker processes queued files one at a time. ``pause()`` lets the active
-    file finish and then suspends the loop before the next queued file starts.
-    ``resume()`` continues from the next queued file. ``cancel()`` clears the
-    queue and resets the public state to ``idle`` immediately.
+    A top-level run (scan, process, finalize) owns a phase-scoped progress
+    snapshot and stays active until the whole run finishes. Standalone batches
+    (live watcher events, retries, rescans) use the worker counters directly.
+    Every published snapshot carries a monotonic revision so clients can reject
+    older poll/action snapshots.
     """
 
     def __init__(
@@ -43,6 +44,8 @@ class IngestionController:
         self._queue: deque[tuple[str, str, str]] = deque()
         self._total = 0
         self._processed = 0
+        self._active_items: dict[int, dict[str, Any]] = {}
+        self._active_seq = 0
         self._current_file: str | None = None
         self._active_folder = ""
         self._error: str | None = None
@@ -56,12 +59,23 @@ class IngestionController:
         self._paused_at: float | None = None
         self._paused_total = 0.0
         self._finalizer: Callable[[], Any] | None = None
-        self._pass_active = False
-        self._pass_total = 0
-        self._pass_processed_offset = 0
-        self._pass_started_at: float | None = None
-        self._pass_paused_at: float | None = None
-        self._pass_paused_total = 0.0
+
+        self._run_active = False
+        self._run_id = 0
+        self._run_phase = "idle"
+        self._run_total = 0
+        self._run_processed = 0
+        self._run_discovered = 0
+        self._run_active_folder = ""
+        self._run_current_file: str | None = None
+        self._run_started_mono: float | None = None
+        self._run_started_wall: float | None = None
+        self._run_paused_at: float | None = None
+        self._run_paused_total = 0.0
+
+        self._revision = 0
+        self._started_wall: float | None = None
+        self._updated_wall: float = time.time()
 
     def set_max_workers(self, count: int) -> None:
         with self._lock:
@@ -70,6 +84,8 @@ class IngestionController:
     @property
     def state(self) -> str:
         with self._lock:
+            if self._run_active and self._state == STATE_IDLE:
+                return STATE_INDEXING
             return self._state
 
     def _publish(self, event_type: str, data: dict[str, Any]) -> None:
@@ -91,92 +107,210 @@ class IngestionController:
             elapsed -= now - self._paused_at
         return max(0.0, elapsed)
 
-    def _pass_elapsed_locked(self) -> float:
-        if self._pass_started_at is None:
+    def _run_elapsed_locked(self) -> float:
+        if self._run_started_mono is None:
             return 0.0
         now = time.monotonic()
-        elapsed = now - self._pass_started_at - self._pass_paused_total
-        if self._pass_paused_at is not None:
-            elapsed -= now - self._pass_paused_at
+        elapsed = now - self._run_started_mono - self._run_paused_total
+        if self._run_paused_at is not None:
+            elapsed -= now - self._run_paused_at
         return max(0.0, elapsed)
 
-    def _clear_pass_locked(self) -> None:
-        self._pass_active = False
-        self._pass_total = 0
-        self._pass_processed_offset = 0
-        self._pass_started_at = None
-        self._pass_paused_at = None
-        self._pass_paused_total = 0.0
+    def _active_snapshot_locked(self) -> list[dict[str, Any]]:
+        items = sorted(self._active_items.values(), key=lambda item: item["started_at"])
+        return [{"path": item["path"], "folder": item.get("folder") or ""} for item in items]
 
-    def begin_progress_pass(self, total_files: int = 0) -> None:
+    def _sync_current_from_active_locked(self) -> None:
+        active = sorted(self._active_items.values(), key=lambda item: item["started_at"])
+        if active:
+            self._current_file = active[0]["path"]
+            oldest_folder = active[0].get("folder") or ""
+            if oldest_folder:
+                self._active_folder = oldest_folder
+        else:
+            self._current_file = None
+
+    def is_run_active(self) -> bool:
+        with self._lock:
+            return self._run_active
+
+    def begin_run(self, phase: str = "scanning", *, total_files: int = 0, active_folder: str = "") -> dict[str, Any]:
         with self._cond:
-            self._pass_active = True
-            self._pass_total = max(0, int(total_files))
-            self._pass_processed_offset = 0
-            self._pass_started_at = time.monotonic()
-            self._pass_paused_at = None
-            self._pass_paused_total = 0.0
+            self._run_active = True
+            self._run_id += 1
+            self._run_phase = phase or "scanning"
+            self._run_total = max(0, int(total_files))
+            self._run_processed = 0
+            self._run_discovered = 0
+            self._run_active_folder = active_folder
+            self._run_current_file = None
+            self._run_started_mono = time.monotonic()
+            self._run_started_wall = time.time()
+            self._run_paused_at = None
+            self._run_paused_total = 0.0
+            self._error = None
+            self._state = STATE_INDEXING
+            self._phase = self._run_phase
+            self._started_at = self._run_started_mono
+            self._started_wall = self._run_started_wall
+            self._paused_at = None
+            self._paused_total = 0.0
+            self._emit_locked("progress")
+            self._cond.notify_all()
+            return self._snapshot_locked()
 
-    def update_progress_pass(
+    def set_run_phase(
         self,
+        phase: str,
         *,
         total_files: int | None = None,
-        processed_offset: int | None = None,
-        emit: bool = True,
+        processed_files: int | None = None,
+        active_folder: str | None = None,
+        current_file: str | None = None,
+        discovered_files: int | None = None,
     ) -> dict[str, Any]:
         with self._cond:
-            if not self._pass_active:
+            if not self._run_active:
                 return self._snapshot_locked()
             changed = False
-            if total_files is not None and int(total_files) != self._pass_total:
-                self._pass_total = max(0, int(total_files))
+            if self._run_phase != phase:
+                self._run_phase = phase
+                self._phase = phase
                 changed = True
-            if processed_offset is not None and int(processed_offset) != self._pass_processed_offset:
-                self._pass_processed_offset = max(0, int(processed_offset))
+            if total_files is not None and self._run_total != max(0, int(total_files)):
+                self._run_total = max(0, int(total_files))
                 changed = True
-            snapshot = self._snapshot_locked()
-            if changed and emit:
+            if processed_files is not None and self._run_processed != max(0, int(processed_files)):
+                self._run_processed = max(0, int(processed_files))
+                changed = True
+            if active_folder is not None and self._run_active_folder != active_folder:
+                self._run_active_folder = active_folder
+                changed = True
+            if current_file is not None and self._run_current_file != current_file:
+                self._run_current_file = current_file
+                changed = True
+            if discovered_files is not None and self._run_discovered != max(0, int(discovered_files)):
+                self._run_discovered = max(0, int(discovered_files))
+                changed = True
+            if changed:
                 self._emit_locked("progress")
-            return snapshot
+            return self._snapshot_locked()
 
-    def end_progress_pass(self) -> None:
+    def update_run_discovered(self, count: int) -> dict[str, Any]:
         with self._cond:
-            if self._pass_active and self._state == STATE_IDLE:
-                self._total = self._pass_total
-                self._processed = self._pass_total
-            self._clear_pass_locked()
+            value = max(0, int(count))
+            if self._run_active and self._run_discovered != value:
+                self._run_discovered = value
+                self._emit_locked("progress")
+            return self._snapshot_locked()
+
+    def finish_run(self) -> dict[str, Any]:
+        with self._cond:
+            if not self._run_active:
+                return self._snapshot_locked()
+            final_total = max(0, int(self._run_total))
+            final_processed = final_total if self._state != STATE_ERROR else max(0, int(self._run_processed))
+            self._total = final_total
+            self._processed = final_processed
+            self._active_folder = self._run_active_folder
+            self._clear_run_locked()
+            if self._state != STATE_ERROR:
+                self._state = STATE_IDLE
+                self._phase = "idle"
+            self._current_file = None
+            self._active_items.clear()
+            self._started_at = None
+            self._started_wall = None
+            self._paused_at = None
+            self._paused_total = 0.0
+            self._emit_locked("error" if self._state == STATE_ERROR else "progress")
+            self._cond.notify_all()
+            return self._snapshot_locked()
+
+    def _clear_run_locked(self) -> None:
+        self._run_active = False
+        self._run_phase = "idle"
+        self._run_total = 0
+        self._run_processed = 0
+        self._run_discovered = 0
+        self._run_active_folder = ""
+        self._run_current_file = None
+        self._run_started_mono = None
+        self._run_started_wall = None
+        self._run_paused_at = None
+        self._run_paused_total = 0.0
 
     def _snapshot_locked(self) -> dict[str, Any]:
-        total = int(self._total)
-        processed = int(self._processed)
-        if self._pass_active:
-            total = max(0, int(self._pass_total))
-            processed = max(0, int(self._pass_processed_offset) + int(self._processed))
+        if self._run_active:
+            status = self._state
+            if status == STATE_IDLE:
+                status = STATE_INDEXING
+            phase = self._run_phase
+            total = max(0, int(self._run_total))
+            processing = phase == "processing"
+            if processing:
+                active_files = self._active_snapshot_locked()
+                processed = max(0, int(self._processed))
+                current_file = self._current_file
+                active_folder = (
+                    active_files[0].get("folder")
+                    if active_files and active_files[0].get("folder")
+                    else self._run_active_folder
+                )
+            elif phase == "finalizing":
+                active_files = []
+                processed = max(0, int(self._run_processed))
+                current_file = None
+                active_folder = self._run_active_folder
+            else:
+                active_files = []
+                processed = max(0, int(self._run_processed))
+                current_file = self._run_current_file
+                active_folder = self._run_active_folder
             if total > 0:
                 processed = min(processed, total)
-            percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
-            eta_seconds = 0
-            if self._state == STATE_INDEXING and processed > 0 and total > processed:
-                elapsed = self._pass_elapsed_locked()
-                eta_seconds = int(round((elapsed / processed) * (total - processed)))
+            elapsed = self._run_elapsed_locked() if status in (STATE_INDEXING, STATE_PAUSED, STATE_ERROR) else 0.0
+            discovered = max(0, int(self._run_discovered))
+            queued = len(self._queue)
+            started_wall = self._run_started_wall
         else:
-            percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
-            eta_seconds = 0
-            if self._state == STATE_INDEXING and processed > 0 and total > processed:
-                elapsed = self._elapsed_locked()
-                eta_seconds = int(round((elapsed / processed) * (total - processed)))
+            status = self._state
+            phase = self._phase
+            total = max(0, int(self._total))
+            processed = max(0, int(self._processed))
+            active_files = self._active_snapshot_locked()
+            current_file = self._current_file
+            active_folder = self._active_folder
+            elapsed = self._elapsed_locked() if status in (STATE_INDEXING, STATE_PAUSED, STATE_ERROR) else 0.0
+            discovered = 0
+            queued = len(self._queue)
+            started_wall = self._started_wall
+        percent = round((processed / total) * 100.0, 2) if total > 0 else 0.0
+        eta_seconds = 0
+        if status == STATE_INDEXING and processed > 0 and total > processed and elapsed > 0:
+            eta_seconds = int(round((elapsed / processed) * (total - processed)))
         return {
-            "status": self._state,
-            "phase": self._phase,
+            "status": status,
+            "phase": phase,
             "total_files": total,
             "processed_files": processed,
-            "current_file": self._current_file,
+            "current_file": current_file,
+            "active_files": active_files,
             "percent": percent,
             "eta_seconds": eta_seconds,
-            "active_folder": self._active_folder,
+            "elapsed_seconds": round(elapsed, 2),
+            "discovered_files": discovered,
+            "queued_files": queued,
+            "active_folder": active_folder,
+            "revision": self._revision,
+            "run_id": self._run_id,
+            "started_at": started_wall,
+            "updated_at": self._updated_wall,
         }
 
     def _emit_locked(self, event_type: str = "progress") -> None:
+        self._revision += 1
+        self._updated_wall = time.time()
         self._publish(event_type, self._snapshot_locked())
 
     def status(self) -> dict[str, Any]:
@@ -226,7 +360,9 @@ class IngestionController:
             if processor is not None:
                 self._processor = processor
             worker_alive = self._gen_active.get(self._batch_id, 0) > 0
-            if worker_alive and self._state in (STATE_INDEXING, STATE_PAUSED):
+            if worker_alive and self._state in (STATE_INDEXING, STATE_PAUSED) and not (
+                self._run_active and self._run_phase != "processing"
+            ):
                 if items:
                     self._queue.extend(items)
                     self._total += len(items)
@@ -242,20 +378,22 @@ class IngestionController:
                 self._queue = deque(items)
                 self._total = len(items)
                 self._processed = 0
+                self._active_items.clear()
                 self._current_file = None
-                self._active_folder = items[0][2] if items else ""
+                self._active_folder = items[0][2] if items else active_folder
                 self._error = None
                 self._state = STATE_INDEXING if items else STATE_IDLE
                 self._phase = "processing" if items else "idle"
                 self._cancel_event = threading.Event()
                 cancel_event = self._cancel_event
                 self._started_at = time.monotonic()
+                self._started_wall = time.time()
                 self._paused_at = None
                 self._paused_total = 0.0
                 proc = self._processor
                 self._finalizer = finalizer
-                snapshot = self._snapshot_locked()
                 self._emit_locked("progress")
+                snapshot = self._snapshot_locked()
                 start_worker = self._spawn_workers_locked(gen, proc, cancel_event, finalizer) if items else None
         if start_worker:
             for thread in start_worker:
@@ -266,22 +404,26 @@ class IngestionController:
 
     def begin_scan(self, folder: str = "", *, progress_offset: int | None = None) -> int:
         with self._cond:
+            if not self._run_active:
+                self.begin_run("scanning", total_files=0, active_folder=folder)
             self._batch_id += 1
             scan_id = self._batch_id
             self._queue = deque()
             self._total = 0
             self._processed = 0
-            self._current_file = None
+            self._active_items.clear()
             self._active_folder = folder
+            self._run_active_folder = folder
+            self._run_current_file = None
+            self._run_phase = "scanning"
             self._error = None
             self._state = STATE_INDEXING
             self._phase = "scanning"
             self._cancel_event = threading.Event()
-            self._started_at = time.monotonic()
-            self._paused_at = None
-            self._paused_total = 0.0
-            if self._pass_active and progress_offset is not None:
-                self._pass_processed_offset = max(0, int(progress_offset))
+            if progress_offset is not None:
+                self._run_processed = max(0, int(progress_offset))
+            elif self._run_phase != "scanning":
+                self._run_processed = 0
             self._emit_locked("progress")
             self._cond.notify_all()
             return scan_id
@@ -300,35 +442,49 @@ class IngestionController:
         phase: str | None = None,
     ) -> None:
         with self._cond:
-            if self._batch_id != scan_id:
+            if self._batch_id != scan_id or not self._run_active:
                 return
-            if phase is not None:
-                self._phase = phase
-            if total_files is not None:
-                self._total = max(0, int(total_files))
-            if processed_files is not None:
-                self._processed = max(0, int(processed_files))
-            self._current_file = current_file
-            self._emit_locked("progress")
-
-    def abort_scan(self, scan_id: int, *, progress_offset: int | None = None, emit: bool = True) -> dict[str, Any]:
-        with self._cond:
-            if self._batch_id != scan_id or self._phase != "scanning":
-                return self._snapshot_locked()
-            self._queue.clear()
-            self._state = STATE_IDLE
-            self._phase = "idle"
-            self._total = 0
-            self._processed = 0
-            self._current_file = None
-            self._active_folder = ""
-            self._started_at = None
-            self._paused_at = None
-            self._paused_total = 0.0
-            if self._pass_active and progress_offset is not None:
-                self._pass_processed_offset = max(0, int(progress_offset))
-            if emit:
+            changed = False
+            new_phase = phase or self._run_phase
+            if new_phase == "discovering":
+                if self._run_phase != "discovering":
+                    self._run_phase = "discovering"
+                    self._phase = "discovering"
+                    changed = True
+                if total_files is not None:
+                    discovered = max(self._run_discovered, max(0, int(total_files)))
+                    if discovered != self._run_discovered:
+                        self._run_discovered = discovered
+                        changed = True
+            else:
+                if self._run_phase != "scanning":
+                    self._run_phase = "scanning"
+                    self._phase = "scanning"
+                    changed = True
+                if processed_files is not None:
+                    processed = max(self._run_processed, int(processed_files))
+                    if processed != self._run_processed:
+                        self._run_processed = processed
+                        changed = True
+            if current_file != self._run_current_file:
+                self._run_current_file = current_file
+                changed = True
+            if changed:
                 self._emit_locked("progress")
+
+    def finish_scan(self, scan_id: int, *, processed_files: int | None = None) -> dict[str, Any]:
+        with self._cond:
+            if self._batch_id != scan_id or not self._run_active:
+                return self._snapshot_locked()
+            was_paused = self._state == STATE_PAUSED
+            if processed_files is not None:
+                self._run_processed = max(self._run_processed, max(0, int(processed_files)))
+            self._run_current_file = None
+            self._queue.clear()
+            self._current_file = None
+            self._state = STATE_PAUSED if was_paused else STATE_INDEXING
+            self._phase = self._run_phase
+            self._emit_locked("progress")
             self._cond.notify_all()
             return self._snapshot_locked()
 
@@ -426,33 +582,50 @@ class IngestionController:
                         if self._gen_active.get(gen, 0) <= 1:
                             self._state = STATE_IDLE
                             self._phase = "idle"
+                            self._active_items.clear()
                             self._current_file = None
                             self._emit_locked("progress")
                             self._cond.notify_all()
                         break
                     path, action, folder = self._queue.popleft()
-                    self._current_file = path
+                    self._active_seq += 1
+                    token = self._active_seq
+                    self._active_items[token] = {
+                        "path": path,
+                        "folder": folder,
+                        "started_at": time.time(),
+                    }
                     if folder:
                         self._active_folder = folder
+                    self._sync_current_from_active_locked()
                     self._emit_locked("progress")
+                result = None
                 try:
-                    self._invoke(processor, path, action)
+                    result = self._invoke(processor, path, action)
                 except Exception as exc:
                     with self._cond:
+                        self._active_items.pop(token, None)
+                        self._sync_current_from_active_locked()
                         if self._batch_id != gen or cancel_event.is_set():
                             break
                         self._error = str(exc)
                         self._state = STATE_ERROR
                         self._phase = "idle"
-                        self._current_file = None
                         self._emit_locked("error")
                         self._cond.notify_all()
                     break
                 with self._cond:
+                    self._active_items.pop(token, None)
+                    self._sync_current_from_active_locked()
                     if self._batch_id != gen or cancel_event.is_set():
                         break
-                    self._processed += 1
-                    self._current_file = None
+                    retry = isinstance(result, dict) and str(result.get("status") or "") == "retry"
+                    if retry:
+                        self._total = max(self._processed, self._total - 1)
+                        if self._run_active and self._run_phase == "processing":
+                            self._run_total = max(self._run_processed, self._run_total - 1)
+                    else:
+                        self._processed += 1
                     self._emit_locked("progress")
                     self._cond.notify_all()
         finally:
@@ -474,6 +647,8 @@ class IngestionController:
             if removed:
                 self._queue = kept
                 self._total = max(self._processed, self._total - removed)
+                if self._run_active and self._run_phase == "processing":
+                    self._run_total = max(self._processed, self._run_total - removed)
                 self._emit_locked("progress")
                 self._cond.notify_all()
         return removed
@@ -484,8 +659,8 @@ class IngestionController:
                 now = time.monotonic()
                 self._state = STATE_PAUSED
                 self._paused_at = now
-                if self._pass_active and self._pass_paused_at is None:
-                    self._pass_paused_at = now
+                if self._run_active and self._run_paused_at is None:
+                    self._run_paused_at = now
                 self._emit_locked("progress")
                 self._cond.notify_all()
             return self._snapshot_locked()
@@ -497,9 +672,9 @@ class IngestionController:
                 if self._paused_at is not None:
                     self._paused_total += now - self._paused_at
                     self._paused_at = None
-                if self._pass_active and self._pass_paused_at is not None:
-                    self._pass_paused_total += now - self._pass_paused_at
-                    self._pass_paused_at = None
+                if self._run_active and self._run_paused_at is not None:
+                    self._run_paused_total += now - self._run_paused_at
+                    self._run_paused_at = None
                 self._state = STATE_INDEXING
                 self._emit_locked("progress")
                 self._cond.notify_all()
@@ -512,15 +687,17 @@ class IngestionController:
             self._batch_id += 1
             self._state = STATE_IDLE
             self._phase = "idle"
+            self._active_items.clear()
             self._current_file = None
             self._total = 0
             self._processed = 0
             self._active_folder = ""
             self._error = None
             self._started_at = None
+            self._started_wall = None
             self._paused_at = None
             self._paused_total = 0.0
-            self._clear_pass_locked()
+            self._clear_run_locked()
             self._emit_locked("progress")
             self._cond.notify_all()
             return self._snapshot_locked()

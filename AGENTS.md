@@ -119,7 +119,8 @@ _ctx from {8192,16384,32768,65536} to fit Safe_VRAM.
    - Returns exact rows/columns plus SQL for citation/verification.
 
 6. **Domain presets + citations (/backend/rag/prompts.py, /backend/rag/service.py, /backend/api/chat.py)**
-   - 6 presets: legal_compliance, healthcare, government_compliance, ccounting_finance, eal_estate_trades, general_business (distinct temps/rules/disclaimer where applicable).
+   - 6 presets: legal_compliance, healthcare, government_compliance, ccounting_finance, 
+eal_estate_trades, general_business (distinct temps/rules/disclaimer where applicable).
    - Inline citation tag format: [[cite:FILE_ID:PAGE:CHUNK_ID]].
    - Streaming chat endpoint POST /api/chat emits SSE status/route/token/thinking/citations/sql/done events.
 
@@ -321,6 +322,11 @@ _ctx:
 - **Embedding profile versioning**: deferred; the active embedder is 1024-dim and embedding/extractor version changes already trigger reindexing via `file_inventory` version columns.
 - **Legacy cleanup** (`backend/storage/*`, `backend/rag/*`, `backend/ingestion/*`, `backend/config.py`): removed the files mirror table, `chat_sessions.domain_profile`, DuckDB `catalog_version`, legacy tabular/LanceDB schema-card fallbacks, `legacy_table_name`, `chunk_format_version`, `recreate_chunks_table`, `run_lancedb_migrations`, service compatibility re-exports and `select_tabular_schema_cards` wrapper, SSE string coercion (`coerce_event`/`parse_sse_frame`), router legacy label mappings, filter aliases and `utils.is_ignored_path`, `IngestionManager._broadcast`, and `BRIEFCASE_MODE` env fallback. Tests were updated to import helpers from owning modules and yield typed RagEvent fakes.
 
+## Phase 26 Scope (implemented)
+- **Phase-scoped ingestion progress** (`backend/ingestion/controller.py`, `watcher.py`, `manager.py`, `backend/api/ingestion.py`): top-level scans now own a `run_id` and an explicit `discovering` / `scanning` / `processing` / `finalizing` phase with its own frozen total and processed count; scan totals come from a fresh folder count and per-folder corrections only update tracker/folder cards. Scans and changed-file processing are separate labelled phases instead of a 100%-then-0% aggregate, and the run stays active through finalisation. `start_batch`/live events, resumed jobs, and retries do not replace active scan counters: the watcher defers live events while a run is active, waits for in-flight live batches before starting a scan, and retries are not counted as completed files. Snapshots include a monotonic `revision`, stable `active_files` (multiple workers no longer clear/share one filename), `elapsed_seconds`, `discovered_files`, `queued_files`, `started_at`, and `updated_at`; progress SSE emits a heartbeat every 2 seconds. Pause/resume/cancel return the same merged progress snapshot.
+- **Frontend progress consumer and UI** (`src/lib/ingestionProgress.ts`, `src/hooks/useBackendOverview.ts`, `src/components/ingestion/IndexingProgress.tsx`, `StatusPill.tsx`, `FolderList.tsx`, `FoldersStep.tsx`, `OnboardingFlow.tsx`, `SettingsDrawer.tsx`): one shared hook/context consumes progress, merges snapshots only when the backend revision is not older, uses polling only as an SSE-quiet fallback, and passes progress/actions into onboarding instead of opening a second progress stream. The UI shows the current phase label and phase-scoped counts (indeterminate ?Finding files?/?Finishing up?, ?Checking library N of M?, ?Updating files N of M?), active files as `name and N more`, elapsed time instead of ETA/`0:00`, and a reconnecting notice after missed heartbeats. Progress renders once per surface rather than replacing an individual folder card; `StatusPill` and folder rows handle `error` states. Onboarding folders refresh through the shared overview.
+- **Tests**: `backend/tests/test_controller.py` and `test_ingestion_progress.py` cover frozen phase totals, phase transitions, revision ordering, stable multi-worker active files, retry non-counting, cancellation, deferred live events, and scan-to-processing integration.
+
 ## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
@@ -337,7 +343,7 @@ _ctx:
 - GET /api/system/settings / POST /api/system/settings -> app settings (onboarding, model source dir, user profile, indexing mode). Workspace/domain profile is no longer a setting; tuning is derived per question by the intent router.
 - POST /api/system/cache/clear -> clear chat sessions/messages/summaries and local warning cache.
 - GET /api/folders / POST /api/folders / POST /api/folders/batch / DELETE /api/folders/{id} / POST /api/folders/{id}/rescan -> watched folder management (folders include `file_count`; rescan resets errored files and schedules a rescan).
-- GET /api/ingestion/status / GET /api/ingestion/warnings / GET /api/ingestion/events / GET /api/ingestion/progress -> ingestion progress, per-folder counts, and warnings. Progress SSE emits `status`, `total_files`, `processed_files`, `current_file`, `percent`, `eta_seconds`, `active_folder`.
+- GET /api/ingestion/status / GET /api/ingestion/warnings / GET /api/ingestion/events / GET /api/ingestion/progress -> ingestion progress, per-folder counts, and warnings. Progress SSE emits revisioned phase-scoped snapshots (`status`, `phase`, `total_files`, `processed_files`, `current_file`, `active_files`, `discovered_files`, `queued_files`, `elapsed_seconds`, `percent`, `active_folder`, `revision`, `run_id`) plus a heartbeat event every 2 seconds while the stream is open.
 - POST /api/ingestion/pause / POST /api/ingestion/resume / POST /api/ingestion/cancel -> lifecycle controls for the active indexing batch.
 - POST /api/folders/remove body { "path": "..." } -> purge watched folder by path (same cascade as DELETE /api/folders/{id}).
 - GET /api/files/content / GET /api/files/preview -> local file content/preview for citation viewer.

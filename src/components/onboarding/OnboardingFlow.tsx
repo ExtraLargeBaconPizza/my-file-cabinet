@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { saveSettings } from "../../lib/api";
+import { saveSettings, type Folder, type IngestionProgress } from "../../lib/api";
 import { useApp } from "../../store";
 import { cx } from "../ui";
 import { FoldersStep } from "./FoldersStep";
@@ -8,7 +8,17 @@ import { WelcomeStep } from "./WelcomeStep";
 
 type Step = 1 | 2 | 3;
 
-export function OnboardingFlow() {
+type Props = {
+  folders: Folder[];
+  progress: IngestionProgress | null;
+  progressStale?: boolean;
+  onRefresh: () => void | Promise<void>;
+  onPause: () => void | Promise<void>;
+  onResume: () => void | Promise<void>;
+  onCancel: () => void | Promise<void>;
+};
+
+export function OnboardingFlow({ folders, progress, progressStale = false, onRefresh, onPause, onResume, onCancel }: Props) {
   const { settings, setSettingsLocal } = useApp();
   const [step, setStep] = useState<Step>(1);
 
@@ -36,7 +46,19 @@ export function OnboardingFlow() {
         <div key={step} className="fade-in">
           {step === 1 ? <WelcomeStep onNext={() => setStep(2)} /> : null}
           {step === 2 ? <ModelDownloadStep onContinue={() => setStep(3)} /> : null}
-          {step === 3 ? <FoldersStep onFinish={complete} onSkip={complete} /> : null}
+          {step === 3 ? (
+            <FoldersStep
+              folders={folders}
+              progress={progress}
+              progressStale={progressStale}
+              onRefresh={onRefresh}
+              onPause={onPause}
+              onResume={onResume}
+              onCancel={onCancel}
+              onFinish={complete}
+              onSkip={complete}
+            />
+          ) : null}
         </div>
       </div>
     </main>
