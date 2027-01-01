@@ -84,8 +84,54 @@ export function friendlyStatus(message: string): string {
   return message;
 }
 
-export function thoughtLine(_thinking: string, _fallback: string): string {
-  return "Thinking...";
+const THOUGHT_FILLER = /^(?:(?:okay|ok|alright|so|now|well|hmm+|uh|let me|let's|i(?:'ll| will| need to| should| want to| am going to)|we(?:'ll| will| need to| should| want to| are going to))\b[\s,:;-]*)+/i;
+
+function compactLine(value: string, limit = 90): string {
+  const clean = value.replace(/\s+/g, " ").trim();
+  if (clean.length <= limit) return clean;
+  return `${clean.slice(0, limit - 3).trimEnd()}...`;
+}
+
+export function thoughtLine(thinking: string, fallback: string): string {
+  let raw = String(thinking || "").slice(-4000);
+  raw = raw.replace(/```[\s\S]*?```/g, "\n");
+  const openFence = raw.lastIndexOf("```");
+  if (openFence >= 0) raw = raw.slice(0, openFence);
+  raw = raw.replace(/\[\[cite:[^\]]+\]\]/g, " ");
+
+  const lines = raw.split(/\r?\n/);
+  const chunks: string[] = [];
+  lines.forEach((line, index) => {
+    const cleaned = line.replace(/^\s*(?:[-*+>]+|\d+[.)])\s*/, "").replace(/[`*_#]/g, "").trim();
+    if (!cleaned) return;
+    const sentences = cleaned.match(/.*?[.!?](?=\s|$)|.+$/g) || [cleaned];
+    sentences.forEach((sentence) => {
+      const complete = index < lines.length - 1 || /[.!?]$/.test(sentence.trim());
+      if (complete && sentence.trim()) chunks.push(sentence);
+    });
+  });
+
+  for (let index = chunks.length - 1; index >= 0; index -= 1) {
+    let candidate = chunks[index].trim().replace(THOUGHT_FILLER, "").trim();
+    candidate = candidate.replace(/^(?:thinking|thought)\s*:\s*/i, "").trim();
+    if (candidate.length < 12) continue;
+    return `Thinking: ${compactLine(candidate)}`;
+  }
+  return fallback || "Thinking...";
+}
+
+export function spreadsheetScopeLine(data: any): string {
+  const tables = Array.isArray(data?.tables)
+    ? data.tables.map((table: unknown) => String(table || "").trim()).filter(Boolean)
+    : [];
+  if (tables.length) {
+    const shown = tables.slice(0, 2).join(", ");
+    const extra = tables.length > 2 ? ` +${tables.length - 2} more` : "";
+    return `Checking tables: ${compactLine(shown, 68)}${extra}`;
+  }
+  const label = String(data?.dataset_label || "").trim();
+  if (label) return `Checking ${compactLine(label, 68)}...`;
+  return "Selecting tables...";
 }
 
 export function resolveCitation(content: string, citations: Citation[]): Citation {
