@@ -81,7 +81,7 @@ REFUSAL_PATTERNS = [
     r"\bcouldn'?t find\b",
     r"\bnot mentioned\b",
     r"\bno such clause\b",
-    r"\bdoes not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include|describe|identify|indicate|confirm|refer to)\b",
+    r"\b(?:does|do|did) not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include|describe|identify|indicate|confirm|refer to)\b",
     r"\bunable to (?:answer|determine|find)\b",
     r"\bno information\b",
     r"\bno evidence\b",
@@ -91,6 +91,7 @@ REFUSAL_PATTERNS = [
     r"\bcould not (?:compute|calculate|determine)\b",
     r"\bnot found in the (?:provided )?evidence\b",
     r"\bno (?:passage|document|documents|evidence|source|sources|text|record|records|section|excerpt)\s+(?:states?|says?|mentions?|addresses?|identifies?|specifies?|indicates?|contains?|provides?|shows?|confirms?|describes?|references?)\b",
+    r"\b(?:documents?|sources?|records?)\s+(?:do|does) not (?:(?:directly|explicitly|specifically|expressly)\s+)*(?:contain|mention|state|specify|address|provide|include|describe|identify|indicate|confirm|refer to)\b",
     r"\bnone (?:of the [a-z][a-z ]{0,40}\s?)?(?:address|addresses|mention|mentions|state|states|indicate|indicates|contain|contains|provide|provides|specify|specifies)\b",
 ]
 

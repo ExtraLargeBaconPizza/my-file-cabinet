@@ -727,6 +727,8 @@ def test_question_fidelity_keeps_general_period_check_only():
 def test_refusal_detection_handles_adverbs():
     assert is_refusal_answer("The contract does not explicitly contain a clause about notice periods.")
     assert is_refusal_answer("The document does not specifically mention that term.")
+    assert is_refusal_answer("The provided documents do not contain information regarding the topic.")
+    assert is_refusal_answer("The sources do not mention that requirement.")
     assert is_refusal_answer("No such clause found.")
     assert is_refusal_answer("France is not described as a region of another entity in the provided evidence.")
     assert is_refusal_answer("France is a country, and the evidence provided does not describe France as a region of another entity.")

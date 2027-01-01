@@ -128,6 +128,8 @@ _COMMON_POLICY = (
     "Answer rules for this question:\n"
     "- Use only facts explicitly stated in the evidence. Do not substitute a different entity, date, period, position, direction, attribute, or related fact; if the requested detail is not explicitly stated, say so instead of answering a nearby fact.\n"
     "- Answer the exact question asked. If the question names a specific person, document, period, or relation, use the passage that addresses that exact thing, not a different statement by the same speaker or a nearby fact.\n"
+    "- For relationship questions, keep the direction of the relation exactly as stated: do not swap subject and object or infer the inverse relation; if only the reversed relation is stated, say the requested relation is not stated.\n"
+    "- Do not substitute a near-miss attribute or similar-sounding term for the exact one requested; if the evidence states a related but different attribute, say the requested detail is not explicitly stated.\n"
     "- Do not use outside knowledge or invent details, numbers, citations, or sources."
 )
 

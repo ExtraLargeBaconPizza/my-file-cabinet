@@ -73,6 +73,15 @@ def test_refusal_detection_accepts_could_not_be_determined():
     assert mod.is_refusal("The percentage distribution could not be determined from the provided evidence.")
 
 
+def test_refusal_detection_accepts_plural_denials():
+    mod = _load_benchmark_module()
+    assert mod.is_refusal(
+        "The provided documents do not contain information regarding when the Frankish identity emerged."
+    )
+    assert mod.is_refusal("The sources do not mention that policy.")
+    assert mod.is_refusal("Records did not provide information about the requested detail.")
+
+
 def test_build_fresh_eval_stores_ingests_only_selected_domains(tmp_path: Path):
     from backend.storage.duckdb_store import open_duckdb
 

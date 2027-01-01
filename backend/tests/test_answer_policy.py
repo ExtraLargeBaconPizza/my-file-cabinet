@@ -23,6 +23,12 @@ def test_constrained_labels_parsed_from_question():
     assert labels == ["Entailment", "Contradiction", "NotMentioned"]
 
 
+def test_common_policy_requires_relation_direction_and_exact_attributes():
+    policy = build_answer_policy("Who swore fealty to whom?")
+    assert "direction of the relation" in policy
+    assert "near-miss attribute" in policy
+
+
 def test_answer_policy_composition_by_shape():
     polar = build_answer_policy("Is the policy optional for all staff?")
     assert "yes/no question" in polar.lower()
