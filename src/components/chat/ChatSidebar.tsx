@@ -63,7 +63,7 @@ export function ChatSidebar({
           aria-label="New chat"
           title="New chat"
           className={cx(
-            "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand px-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+            "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand pl-[9px] pr-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
             collapsed ? "w-9" : "w-full"
           )}
         >
@@ -128,7 +128,7 @@ export function ChatSidebar({
           aria-label="Folders"
           title="Folders"
           className={cx(
-            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
+            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl pl-2.5 pr-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
             collapsed ? "w-9" : "w-full"
           )}
         >
@@ -141,7 +141,7 @@ export function ChatSidebar({
           aria-label="Settings"
           title="Settings"
           className={cx(
-            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
+            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl pl-2.5 pr-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
             collapsed ? "w-9" : "w-full"
           )}
         >
