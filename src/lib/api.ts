@@ -32,6 +32,13 @@ export type TestCaseDomain = {
   cases: TestCase[];
 };
 
+export type DevGradeResult = {
+  correct: boolean;
+  reason?: string;
+  expected_answer?: string | null;
+  scoring?: string | null;
+};
+
 export type ModelInfo = {
   id?: string;
   name?: string;
@@ -236,6 +243,8 @@ async function j<T>(r: Response): Promise<T> {
 
 export const getRuntimeConfig = () => fetch(`${BASE}/api/system/config`).then(j<RuntimeConfig>);
 export const getTestCaseDomains = () => fetch(`${BASE}/api/dev/test-cases`).then(j<{ enabled: boolean; domains: TestCaseDomain[] }>);
+export const gradeDevTestCase = (caseId: string, answer: string) =>
+  fetch(`${BASE}/api/dev/grade`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case_id: caseId, answer }) }).then(j<DevGradeResult>);
 export const getSettings = (signal?: AbortSignal) => fetch(`${BASE}/api/system/settings`, { signal }).then(j<Settings>);
 export const saveSettings = (payload: Partial<Settings>) => fetch(`${BASE}/api/system/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(j<Settings & { ok: boolean }>);
 export const getHardware = () => fetch(`${BASE}/api/system/hardware`).then(j<HardwareResponse>);

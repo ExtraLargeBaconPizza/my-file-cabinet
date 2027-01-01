@@ -163,6 +163,57 @@ def test_test_case_endpoint_respects_profile_flag(tmp_path, monkeypatch):
     assert res.json() == {"enabled": True, "domains": []}
 
 
+def test_grade_test_case_endpoint(tmp_path, monkeypatch):
+    alpha = tmp_path / "alpha"
+    alpha.mkdir()
+    (alpha / "test_cases.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "alpha-001",
+                    "domain": "alpha",
+                    "question": "What is alpha?",
+                    "expected_answer": "First",
+                    "scoring": "contains",
+                },
+                {
+                    "id": "alpha-002",
+                    "domain": "alpha",
+                    "question": "What is missing?",
+                    "expected_answer": "I don't know",
+                    "scoring": "abstain",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    app = FastAPI()
+    app.include_router(dev_api.router)
+    client = TestClient(app)
+
+    monkeypatch.setattr(dev_api, "effective_config", lambda: {"test_case_selection": False})
+    monkeypatch.setattr(dev_api, "EVAL_DIR", tmp_path)
+    res = client.post("/api/dev/grade", json={"case_id": "alpha-001", "answer": "First"})
+    assert res.status_code == 404
+
+    monkeypatch.setattr(dev_api, "effective_config", lambda: {"test_case_selection": True})
+    res = client.post("/api/dev/grade", json={"case_id": "alpha-001", "answer": "The answer is First."})
+    assert res.status_code == 200
+    assert res.json()["correct"] is True
+    assert res.json()["expected_answer"] == "First"
+
+    res = client.post("/api/dev/grade", json={"case_id": "alpha-001", "answer": "Second"})
+    assert res.status_code == 200
+    assert res.json()["correct"] is False
+
+    res = client.post("/api/dev/grade", json={"case_id": "alpha-002", "answer": "The files do not mention it."})
+    assert res.status_code == 200
+    assert res.json()["correct"] is True
+
+    res = client.post("/api/dev/grade", json={"case_id": "missing", "answer": "First"})
+    assert res.status_code == 404
+
+
 def test_system_config_endpoint(monkeypatch):
     app = FastAPI()
     app.include_router(system_api.router)

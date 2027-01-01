@@ -4,15 +4,18 @@ import {
   deleteChatSession,
   getChatSession,
   getChatSessions,
+  gradeDevTestCase,
   streamChat,
   type ChatSession,
   type Citation,
+  type TestCase,
 } from "../lib/api";
 import {
   friendlyStatus,
   thoughtLine,
   type ChatMessage,
   type ConfidenceInfo,
+  type DevGrade,
   type RouteMeta,
 } from "../lib/chat";
 
@@ -30,7 +33,7 @@ export function useChatController(backendOk: boolean) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
   const chatRequestIdRef = useRef<string | null>(null);
-  const devExpectedAnswersRef = useRef<Record<string, string | null>>({});
+  const devCasesRef = useRef<Record<string, TestCase>>({});
 
   const refreshSessions = async () => {
     try { setSessions((await getChatSessions()).sessions || []); } catch { /* backend starting */ }
@@ -51,14 +54,23 @@ export function useChatController(backendOk: boolean) {
     const cleanText = text.trim();
     if (!cleanText || busy) return;
     const effort = options?.effort || "standard";
-    const isDevQuestion = Object.prototype.hasOwnProperty.call(devExpectedAnswersRef.current, cleanText);
-    const devExpectedAnswer = isDevQuestion ? devExpectedAnswersRef.current[cleanText] : undefined;
+    const devCase = devCasesRef.current[cleanText];
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: cleanText };
     const assistantId = crypto.randomUUID();
     setMessages((current) => [
       ...current,
       userMsg,
-      { id: assistantId, role: "assistant", text: "", citations: [], thinking: "", streaming: true, question: cleanText, devExpectedAnswer },
+      {
+        id: assistantId,
+        role: "assistant",
+        text: "",
+        citations: [],
+        thinking: "",
+        streaming: true,
+        question: cleanText,
+        devCaseId: devCase?.id,
+        devExpectedAnswer: devCase ? devCase.expected_answer ?? null : undefined,
+      },
     ]);
     const controller = new AbortController();
     chatAbortRef.current = controller;
@@ -76,6 +88,7 @@ export function useChatController(backendOk: boolean) {
     let cancelled = false;
     let failed = false;
     let failureError = "";
+    let devGrade: DevGrade | null | undefined;
     try {
       for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId, effort }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
@@ -118,6 +131,14 @@ export function useChatController(backendOk: boolean) {
         const streaming = event.type !== "done" && !event.data?.cancelled;
         setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta, durationSeconds } : message));
       }
+      if (!cancelled && !failed && devCase && answer.trim()) {
+        try {
+          const graded = await gradeDevTestCase(devCase.id, answer);
+          devGrade = { correct: graded.correct, reason: graded.reason };
+        } catch {
+          devGrade = null;
+        }
+      }
     } catch (e: any) {
       if (e?.name === "AbortError" || controller.signal.aborted) {
         cancelled = true;
@@ -144,6 +165,7 @@ export function useChatController(backendOk: boolean) {
           ...message,
           text: message.text || (cancelled ? "Stopped." : message.text),
           streaming: false,
+          devGrade: devGrade ?? message.devGrade,
           durationSeconds: cancelled ? undefined : (durationSeconds ?? message.durationSeconds),
         };
       }));
@@ -165,9 +187,9 @@ export function useChatController(backendOk: boolean) {
     await runChat(text);
   };
 
-  const handleTestCaseSelect = (question: string, expectedAnswer?: string | null) => {
-    devExpectedAnswersRef.current[question] = expectedAnswer ?? null;
-    setInput(question);
+  const handleTestCaseSelect = (testCase: TestCase) => {
+    devCasesRef.current[testCase.question] = testCase;
+    setInput(testCase.question);
     window.requestAnimationFrame(() => composerRef.current?.focus());
   };
 
@@ -201,21 +223,33 @@ export function useChatController(backendOk: boolean) {
       setSessionId(detail.session.id);
       setChatTitle(detail.session.title || "");
       let lastQuestion = "";
-      setMessages((detail.messages || []).map((message, index) => {
+      const historyMessages: ChatMessage[] = (detail.messages || []).map((message, index) => {
         if (message.role === "user") lastQuestion = message.content || "";
-        const hasDevExpected = message.role === "assistant" && Object.prototype.hasOwnProperty.call(devExpectedAnswersRef.current, lastQuestion);
+        const devCase = message.role === "assistant" ? devCasesRef.current[lastQuestion] : undefined;
         return {
           id: `history-${message.id ?? index}`,
           role: message.role === "assistant" ? "assistant" : "user",
           text: message.content || "",
           citations: message.citations || [],
           confidence: message.metadata?.confidence,
-          devExpectedAnswer: hasDevExpected ? devExpectedAnswersRef.current[lastQuestion] : undefined,
+          devCaseId: devCase?.id,
+          devExpectedAnswer: devCase ? devCase.expected_answer ?? null : undefined,
           route: message.metadata?.route,
           durationSeconds: typeof message.metadata?.duration_seconds === "number" ? message.metadata.duration_seconds : undefined,
           question: message.role === "assistant" ? lastQuestion : undefined,
         };
-      }));
+      });
+      setMessages(historyMessages);
+      for (const message of historyMessages) {
+        if (message.role !== "assistant" || !message.devCaseId || !message.text.trim()) continue;
+        try {
+          const graded = await gradeDevTestCase(message.devCaseId, message.text);
+          const grade: DevGrade = { correct: graded.correct, reason: graded.reason };
+          setMessages((current) => current.map((item) => item.id === message.id ? { ...item, devGrade: grade } : item));
+        } catch {
+          /* dev grading is optional */
+        }
+      }
     } catch {
       /* keep current chat if history could not be loaded */
     }

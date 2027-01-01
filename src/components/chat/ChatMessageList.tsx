@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
+import { confidenceDotClass, confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
 import { CitationText } from "./CitationText";
-import { LoaderIcon, MyFileCabiNetMark, RefreshIcon, cx } from "../ui";
+import { CheckIcon, LoaderIcon, MyFileCabiNetMark, RefreshIcon, XIcon, cx } from "../ui";
 
 type Props = {
   messages: ChatMessage[];
@@ -47,15 +47,31 @@ export function ChatMessageList({ messages, busy, statusLine, devMode, onOpenCit
                     ) : (
                       <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
                     )}
-                    {!message.failed && (message.confidence || typeof message.durationSeconds === "number") ? (
+                    {!message.failed && (message.confidence || typeof message.durationSeconds === "number" || (devMode && !message.streaming && message.devExpectedAnswer)) ? (
                       <div className="mt-2 flex w-full flex-nowrap items-center gap-2 overflow-x-auto">
                         {message.confidence ? (
-                          <div
-                            className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded border border-line px-2 font-mono text-[0.625rem] leading-none text-muted"
-                            title={devMode && message.devExpectedAnswer ? message.devExpectedAnswer : undefined}
+                          <span
+                            className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[0.625rem] leading-none text-muted"
+                            title={confidenceLabel(message.confidence)}
                           >
+                            <span aria-hidden="true" className={cx("h-1.5 w-1.5 rounded-full", confidenceDotClass(message.confidence))} />
                             {confidenceLabel(message.confidence)}
-                          </div>
+                          </span>
+                        ) : null}
+                        {devMode && !message.streaming && message.devExpectedAnswer ? (
+                          <span
+                            className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[0.625rem] leading-none text-muted"
+                            title={`Expected: ${message.devExpectedAnswer}${message.devGrade?.reason ? `\n${message.devGrade.reason}` : ""}`}
+                          >
+                            <span className="max-w-[32rem] truncate">Expected: {message.devExpectedAnswer}</span>
+                            {message.devGrade ? (
+                              message.devGrade.correct ? (
+                                <CheckIcon className="h-3.5 w-3.5 text-emerald-500" aria-label="Answer correct" />
+                              ) : (
+                                <XIcon className="h-3.5 w-3.5 text-red-500" aria-label="Answer incorrect" />
+                              )
+                            ) : null}
+                          </span>
                         ) : null}
                         {!busy && !message.streaming && needsDeeperSearch(message.confidence) ? (
                           <button

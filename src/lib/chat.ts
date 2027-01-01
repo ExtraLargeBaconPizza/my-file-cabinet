@@ -28,6 +28,11 @@ export type ConfidenceInfo = {
   signals?: ConfidenceSignals;
 };
 
+export type DevGrade = {
+  correct: boolean;
+  reason?: string;
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -37,7 +42,9 @@ export type ChatMessage = {
   thinking?: string;
   streaming?: boolean;
   confidence?: ConfidenceInfo;
+  devCaseId?: string;
   devExpectedAnswer?: string | null;
+  devGrade?: DevGrade | null;
   route?: RouteMeta;
   durationSeconds?: number;
   failed?: boolean;
@@ -67,6 +74,14 @@ export function confidenceLabel(confidence: ConfidenceInfo): string {
   if (confidence.abstained) return "Insufficient Evidence";
   const level = String(confidence.level || "low").toLowerCase();
   return `${level.charAt(0).toUpperCase()}${level.slice(1)} confidence`;
+}
+
+export function confidenceDotClass(confidence: ConfidenceInfo): string {
+  if (confidence.abstained) return "bg-subtle";
+  const level = String(confidence.level || "low").toLowerCase();
+  if (level === "high") return "bg-emerald-500";
+  if (level === "medium") return "bg-amber-500";
+  return "bg-red-500";
 }
 
 export function friendlyStatus(message: string): string {
