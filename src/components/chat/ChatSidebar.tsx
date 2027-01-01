@@ -63,8 +63,8 @@ export function ChatSidebar({
           aria-label="New chat"
           title="New chat"
           className={cx(
-            "inline-flex items-center overflow-hidden rounded-xl border border-brand bg-brand text-sm font-medium text-onbrand transition-all duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
-            collapsed ? "mx-auto h-8 w-8 justify-center" : "h-10 w-full justify-start gap-2 px-3"
+            "inline-flex h-9 items-center justify-start gap-2 overflow-hidden rounded-xl border border-brand bg-brand px-2 text-sm font-medium text-onbrand transition-[width] duration-200 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+            collapsed ? "w-8" : "w-full"
           )}
         >
           <PlusIcon className="h-4 w-4 shrink-0" />
@@ -128,8 +128,8 @@ export function ChatSidebar({
           aria-label="Folders"
           title="Folders"
           className={cx(
-            "flex items-center overflow-hidden rounded-xl text-sm text-muted transition-all duration-200 ease-out hover:bg-hover hover:text-ink",
-            collapsed ? "mx-auto h-8 w-8 justify-center" : "h-9 w-full gap-2.5 px-3"
+            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
+            collapsed ? "w-8" : "w-full"
           )}
         >
           <FolderIcon className="h-4 w-4 shrink-0" />
@@ -141,8 +141,8 @@ export function ChatSidebar({
           aria-label="Settings"
           title="Settings"
           className={cx(
-            "flex items-center overflow-hidden rounded-xl text-sm text-muted transition-all duration-200 ease-out hover:bg-hover hover:text-ink",
-            collapsed ? "mx-auto h-8 w-8 justify-center" : "h-9 w-full gap-2.5 px-3"
+            "flex h-9 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2 text-sm text-muted transition-[width] duration-200 ease-out hover:bg-hover hover:text-ink",
+            collapsed ? "w-8" : "w-full"
           )}
         >
           <SettingsIcon className="h-4 w-4 shrink-0" />
