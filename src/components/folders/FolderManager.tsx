@@ -137,7 +137,7 @@ export function FolderManager({
             <h1 className="text-sm font-medium">Folders</h1>
             <p className="mt-0.5 text-xs text-muted">
               {activeTab === "folders"
-                ? "Add folders and manage the files this assistant can search."
+                ? "Add and manage the folders this assistant can search."
                 : "Search and open the files this assistant answers from."}
             </p>
           </div>
