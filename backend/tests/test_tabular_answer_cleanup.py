@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend.rag import tabular_answerer as tabular_answerer_module
 from backend.rag.prompts import get_domain_preset
@@ -63,23 +64,14 @@ def test_format_sql_result_lists_multiple_rows_without_sql_scaffolding():
     assert "SQL result for" not in text
 
 
-def test_cleanup_pass_uses_llm_natural_answer_and_appends_citation():
+MULTI_ROWS = [
+    {"year": 2020, "diagnoses": 5},
+    {"year": 2022, "diagnoses": 3},
+]
+
+
+def test_cleanup_skips_llm_for_single_row_result():
     llm = _FakeCleanupLLM("There were 5 new diagnoses started in 2020 and 2022 in conditions.csv.")
-    answer = asyncio.run(cleanup_sql_answer(
-        question="How many new Essential hypertension (disorder) diagnoses started in 2020 and 2022?",
-        columns=["new_diagnoses_count"],
-        rows=[{"new_diagnoses_count": 5}],
-        citations=CITATIONS,
-        llm=llm,
-    ))
-    assert answer == f"There were 5 new diagnoses started in 2020 and 2022 in conditions.csv. {MARKER}"
-    assert llm.messages[0]["role"] == "system"
-    assert "Result values:" in llm.messages[1]["content"]
-    assert "new diagnoses count [new_diagnoses_count]: 5" in llm.messages[1]["content"]
-
-
-def test_cleanup_pass_rejects_invented_values_and_falls_back():
-    llm = _FakeCleanupLLM("There were 7 new diagnoses in conditions.csv.")
     answer = asyncio.run(cleanup_sql_answer(
         question="How many new diagnoses started in 2020 and 2022?",
         columns=["new_diagnoses_count"],
@@ -88,6 +80,40 @@ def test_cleanup_pass_rejects_invented_values_and_falls_back():
         llm=llm,
     ))
     assert answer == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
+    assert llm.messages == []
+
+
+def test_cleanup_pass_uses_llm_natural_answer_and_appends_citation():
+    llm = _FakeCleanupLLM("In 2020 there were 5 diagnoses and in 2022 there were 3 in conditions.csv.")
+    answer = asyncio.run(cleanup_sql_answer(
+        question="How many new diagnoses started in 2020 and 2022?",
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
+        citations=CITATIONS,
+        llm=llm,
+    ))
+    assert answer == f"In 2020 there were 5 diagnoses and in 2022 there were 3 in conditions.csv. {MARKER}"
+    assert llm.messages[0]["role"] == "system"
+    assert "Result values:" in llm.messages[1]["content"]
+    assert "diagnoses [diagnoses]: 5" in llm.messages[1]["content"]
+
+
+def test_cleanup_pass_rejects_invented_values_and_falls_back():
+    llm = _FakeCleanupLLM("In 2020 there were 7 diagnoses and in 2022 there were 3 in conditions.csv.")
+    answer = asyncio.run(cleanup_sql_answer(
+        question="How many new diagnoses started in 2020 and 2022?",
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
+        citations=CITATIONS,
+        llm=llm,
+    ))
+    expected = format_sql_result(
+        question="How many new diagnoses started in 2020 and 2022?",
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
+        citations=CITATIONS,
+    )
+    assert answer == expected
     assert "There were 7" not in answer
 
 
@@ -98,24 +124,30 @@ def test_cleanup_pass_falls_back_when_llm_fails_or_changes_citation():
         async def chat_completion(self, messages, **kwargs):
             raise RuntimeError("local model failed")
 
+    expected = format_sql_result(
+        question="How many new diagnoses started in 2020 and 2022?",
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
+        citations=CITATIONS,
+    )
     answer = asyncio.run(cleanup_sql_answer(
         question="How many new diagnoses started in 2020 and 2022?",
-        columns=["new_diagnoses_count"],
-        rows=[{"new_diagnoses_count": 5}],
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
         citations=CITATIONS,
         llm=FailingLLM(),
     ))
-    assert answer == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
+    assert answer == expected
 
-    wrong_cite = _FakeCleanupLLM("There were 5 new diagnoses in conditions.csv. [[cite:99:0:other]]")
+    wrong_cite = _FakeCleanupLLM("In 2020 there were 5 diagnoses and in 2022 there were 3 in conditions.csv. [[cite:99:0:other]]")
     answer = asyncio.run(cleanup_sql_answer(
         question="How many new diagnoses started in 2020 and 2022?",
-        columns=["new_diagnoses_count"],
-        rows=[{"new_diagnoses_count": 5}],
+        columns=["year", "diagnoses"],
+        rows=MULTI_ROWS,
         citations=CITATIONS,
         llm=wrong_cite,
     ))
-    assert answer == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
+    assert answer == expected
 
 
 def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
@@ -149,15 +181,8 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
 
         async def chat_completion(self, messages, **kwargs):
             self.calls += 1
-            content = (
-                "SELECT new_diagnoses_count FROM tbl_1_conditions"
-                if self.calls == 1
-                else "There were 5 new diagnoses started in 2020 and 2022 in conditions.csv."
-            )
-            class Response:
-                pass
-            response = Response()
-            response.content = content
+            assert self.calls == 1
+            response = SimpleNamespace(content="SELECT new_diagnoses_count FROM tbl_1_conditions")
             return response
 
     class FakeContext:
@@ -169,7 +194,8 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
     async def fake_build(**kwargs):
         return FakeContext()
 
-    svc = RAGService(llm=SequencedLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
+    llm = SequencedLLM()
+    svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
     svc.context_manager.build_prompt_messages = fake_build
     svc.context_manager.persist_turn = lambda **kwargs: None
 
@@ -186,6 +212,8 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
 
     events = asyncio.run(run())
     token = next(event for event in events if event.name == "token")
-    assert "There were 5 new diagnoses started in 2020 and 2022 in conditions.csv." in token.data["text"]
+    assert token.data["text"] == f"New diagnoses count is 5 in conditions.csv. {MARKER}"
     assert "SQL result for" not in token.data["text"]
-    assert token.data["text"].endswith("[[cite:7:0:schema:tbl_1_conditions]]")
+    assert llm.calls == 1
+    done = next(event for event in events if event.name == "done")
+    assert isinstance(done.data.get("cleanup_seconds"), float)

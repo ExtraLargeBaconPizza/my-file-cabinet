@@ -51,7 +51,7 @@ def test_answer_stream_resolves_preset_from_route_domain_hint():
 
     events = _parse_sse(asyncio.run(collect()))
     assert captured["preset"].key == "healthcare"
-    assert captured["thinking_level"] == "brief"
+    assert captured["thinking_level"] == "off"
     route_events = [data for name, data in events if name == "route"]
     assert route_events and route_events[0]["domain_hint"] == "healthcare"
 
@@ -116,4 +116,4 @@ def test_tabular_fallback_preserves_thinking_flag(monkeypatch):
         ]
 
     asyncio.run(collect())
-    assert captured["thinking_level"] == "brief"
+    assert captured["thinking_level"] == "off"

@@ -32,12 +32,12 @@ def test_thinking_level_scales_to_question_type_and_difficulty():
     assert thinking_level_for_question("What is the total by vendor?", "TABULAR_ANALYTICS") == "off"
     assert thinking_level_for_question("this is just a statement", "DIRECT_LOOKUP", reason="heuristic: non-question request (grounded lookup)") == "off"
     assert thinking_level_for_question("Who is the spouse of the Green performer?", "MULTIHOP_REASONING") == "full"
-    assert thinking_level_for_question("What is our clinic's copay policy?", "DIRECT_LOOKUP") == "brief"
-    assert thinking_level_for_question("Summarize the meeting", "DIRECT_LOOKUP") == "full"
+    assert thinking_level_for_question("What is our clinic's copay policy?", "DIRECT_LOOKUP") == "off"
+    assert thinking_level_for_question("Summarize the meeting", "DIRECT_LOOKUP") == "off"
     assert thinking_level_for_question(
         "Compare the payment terms in the Vendor A agreement and the Vendor B agreement and flag differences",
         "DIRECT_LOOKUP",
-    ) == "full"
+    ) == "off"
 
 
 def test_route_decision_derives_level_from_boolean():
@@ -62,9 +62,9 @@ def test_router_sets_three_levels_on_heuristic_paths():
     router = IntentRouter(llm_client=None)
     assert asyncio.run(router.route("hello there", use_llm=False)).thinking_level == "off"
     simple = asyncio.run(router.route("What is the notice period?", use_llm=False))
-    assert simple.intent == "DIRECT_LOOKUP" and simple.thinking_level == "brief"
+    assert simple.intent == "DIRECT_LOOKUP" and simple.thinking_level == "off"
     summary = asyncio.run(router.route("Summarize the contract", use_llm=False))
-    assert summary.thinking_level == "full"
+    assert summary.thinking_level == "off"
     multi = asyncio.run(router.route("Who is the spouse of the Green performer?", use_llm=False))
     assert multi.intent == "MULTIHOP_REASONING" and multi.thinking_level == "full"
 
@@ -196,7 +196,7 @@ def _service_with_retrieval(score: float, threshold: float, llm: _RecordingLLM, 
     return svc
 
 
-def test_direct_lookup_uses_brief_thinking_with_scaled_tokens():
+def test_direct_lookup_disables_thinking_with_off_tokens():
     llm = _RecordingLLM()
     svc = _service_with_retrieval(0.95, 0.1, llm)
     preset = get_domain_preset("general_business")
@@ -205,18 +205,18 @@ def test_direct_lookup_uses_brief_thinking_with_scaled_tokens():
         return [
             chunk
             async for chunk in svc._stream_direct_lookup(
-                "What is the notice period?", preset, {}, session_id=None, thinking_level="brief"
+                "What is the notice period?", preset, {}, session_id=None, thinking_level="full"
             )
         ]
 
     events = _parse_sse(asyncio.run(collect()))
     retrieval = next(data for name, data in events if name == "retrieval")
-    assert retrieval["thinking_level"] == "brief"
-    assert llm.stream_kwargs[0]["enable_thinking"] is True
-    assert llm.stream_kwargs[0]["max_tokens"] == 1600
+    assert retrieval["thinking_level"] == "off"
+    assert llm.stream_kwargs[0]["enable_thinking"] is False
+    assert llm.stream_kwargs[0]["max_tokens"] == 1024
 
 
-def test_direct_lookup_bumps_to_full_thinking_for_marginal_evidence():
+def test_direct_lookup_does_not_enable_thinking_for_marginal_evidence():
     llm = _RecordingLLM()
     svc = _service_with_retrieval(0.2, 0.1, llm)
     preset = get_domain_preset("general_business")
@@ -231,8 +231,9 @@ def test_direct_lookup_bumps_to_full_thinking_for_marginal_evidence():
 
     events = _parse_sse(asyncio.run(collect()))
     retrieval = next(data for name, data in events if name == "retrieval")
-    assert retrieval["thinking_level"] == "full"
-    assert llm.stream_kwargs[0]["max_tokens"] == 2400
+    assert retrieval["thinking_level"] == "off"
+    assert llm.stream_kwargs[0]["enable_thinking"] is False
+    assert llm.stream_kwargs[0]["max_tokens"] == 1024
 
 
 def test_answer_stream_done_event_reports_duration():

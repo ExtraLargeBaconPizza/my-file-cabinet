@@ -212,6 +212,9 @@ class RAGService:
             if deep and route.intent not in {"META", "TABULAR_ANALYTICS"}:
                 route.thinking_level = "full"
                 route.thinking_enabled = True
+            elif route.intent == "DIRECT_LOOKUP":
+                route.thinking_level = "off"
+                route.thinking_enabled = False
             preset = get_domain_preset(route.domain_hint)
             if filters:
                 route.filters = {**route.filters, **filters}

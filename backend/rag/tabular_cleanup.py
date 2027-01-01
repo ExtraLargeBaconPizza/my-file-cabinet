@@ -268,6 +268,9 @@ async def cleanup_sql_answer(
     )
     if not rows or not columns or llm is None or not getattr(llm, "enabled", False):
         return fallback
+    preview, total = _preview_rows(columns, rows)
+    if total <= 1:
+        return fallback
     if cancel_check():
         return fallback
     messages = [

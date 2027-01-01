@@ -10,7 +10,7 @@ from backend.rag.grounding import compute_answer_confidence, trim_citations
 from backend.rag.llm_client import LlamaCppClient
 from backend.rag.prompts import build_system_prompt, grounded_refusal
 from backend.rag.retriever import reranker_backend
-from backend.rag.thinking import bump_thinking_level, level_enables_thinking, max_tokens_for_level
+from backend.rag.thinking import level_enables_thinking, max_tokens_for_level
 from backend.storage.sqlite_store import get_connection
 
 
@@ -424,6 +424,8 @@ async def _stream_context_answer(
         return
     temperature = 0.0 if deep else preset.temperature
     answer_parts: list[str] = []
+    thinking_chars = 0
+    finish_reason = ""
     was_cancelled = False
     try:
         async for ev in svc.llm.stream_chat(
@@ -441,8 +443,10 @@ async def _stream_context_answer(
                 answer_parts.append(ev["text"])
                 yield RagEvent("token", {"text": ev["text"]})
             elif ev["type"] == "thinking":
+                thinking_chars += len(str(ev.get("text") or ""))
                 yield RagEvent("thinking", {"text": ev["text"]})
             elif ev["type"] == "done":
+                finish_reason = str((ev.get("meta") or {}).get("finish_reason") or ev.get("finish_reason") or "")
                 if first_done_status:
                     yield RagEvent("status", {"message": first_done_status})
                 elif thinking_fallback_status and ev.get("meta", {}).get("thinking_fallback"):
@@ -455,7 +459,8 @@ async def _stream_context_answer(
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": citations, **extra, "session_id": ctx.session_id})
         return
     answer = "".join(answer_parts).strip()
-    if not answer:
+    empty_answer = not bool(answer)
+    if empty_answer:
         answer = grounded_refusal()
     answer, citations, final_events = await svc._finalize_document_answer(
         question=message,
@@ -471,7 +476,15 @@ async def _stream_context_answer(
     for event in final_events:
         yield event
     await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=message, assistant_message=answer, citations=citations)
-    yield RagEvent("done", {"ok": True, "citations": citations, **extra, "session_id": ctx.session_id})
+    yield RagEvent("done", {
+        "ok": True,
+        "citations": citations,
+        **extra,
+        "session_id": ctx.session_id,
+        "finish_reason": finish_reason,
+        "thinking_chars": thinking_chars,
+        "empty_answer": empty_answer,
+    })
 
 
 async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:
@@ -511,13 +524,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
     if best_rerank is None and hits:
         best_rerank = max(float(getattr(h, "rerank_score", 0.0) or 0.0) for h in hits)
     rerank_threshold = result.get("threshold", getattr(preset, "refusal_threshold", 0.18))
-    distinct_files = len({str(getattr(h, "file_path", "") or "") for h in hits if getattr(h, "file_path", "")})
-    effective_level = "full" if deep else bump_thinking_level(
-        thinking_level,
-        best_rerank_score=best_rerank,
-        threshold=rerank_threshold,
-        distinct_files=distinct_files,
-    )
+    effective_level = "full" if deep else "off"
     enable_thinking = level_enables_thinking(effective_level)
     answer_limit = max_tokens_for_level(effective_level, standard=1024)
     yield RagEvent("retrieval", svc._retrieval_payload(

@@ -17,12 +17,12 @@ def test_router_heuristics_all_paths():
         ("What folders do you have access to?", "META", "off"),
         ("What can you do?", "META", "off"),
         ("How do citations work?", "META", "off"),
-        ("hello, what is our clinic's copay policy?", "DIRECT_LOOKUP", "brief"),
-        ("write a poem about our company", "DIRECT_LOOKUP", "off"),
-        ("summarize that", "DIRECT_LOOKUP", "full"),
-        ("What files mention the copayment policy?", "DIRECT_LOOKUP", "brief"),
-        ("What is our clinic's copay policy?", "DIRECT_LOOKUP", "brief"),
-        ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", "brief"),
+            ("hello, what is our clinic's copay policy?", "DIRECT_LOOKUP", "off"),
+            ("write a poem about our company", "DIRECT_LOOKUP", "off"),
+            ("summarize that", "DIRECT_LOOKUP", "off"),
+            ("What files mention the copayment policy?", "DIRECT_LOOKUP", "off"),
+            ("What is our clinic's copay policy?", "DIRECT_LOOKUP", "off"),
+            ("in 2010 what was the net change in net revenue in millions", "DIRECT_LOOKUP", "off"),
         ("Who is the spouse of the Green performer?", "MULTIHOP_REASONING", "full"),
         ("Who founded the company that distributed the film UHF?", "MULTIHOP_REASONING", "full"),
         ("Compare the indemnification clauses across Vendor A and Vendor B and flag discrepancies", "MULTIHOP_REASONING", "full"),
@@ -127,8 +127,8 @@ def test_router_heuristic_lookup_overrides_llm_meta():
     router = IntentRouter(llm_client=MetaLLM())
     d = asyncio.run(router.route("in 2010 what was the net change in net revenue in millions", use_llm=True))
     assert d.intent == "DIRECT_LOOKUP"
-    assert d.thinking_level == "brief"
-    assert d.thinking_enabled is True
+    assert d.thinking_level == "off"
+    assert d.thinking_enabled is False
     assert d.domain_hint == "accounting_finance"
 
 

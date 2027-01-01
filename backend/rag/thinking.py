@@ -36,7 +36,7 @@ def thinking_level_for_question(
     reason: str = "",
 ) -> str:
     """Pick a thinking level from the question's intent, shape and difficulty cues."""
-    if intent in {"META", "TABULAR_ANALYTICS"}:
+    if intent in {"META", "TABULAR_ANALYTICS", "DIRECT_LOOKUP"}:
         return "off"
     if reason == "heuristic: non-question request (grounded lookup)":
         return "off"

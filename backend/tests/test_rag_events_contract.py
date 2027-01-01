@@ -203,7 +203,7 @@ def test_direct_lookup_success_event_contract(tmp_path: Path):
         ("token", ["text"]),
         ("verification", ["escalated", "llm_reason", "llm_verdict", "mode", "reasons", "stage", "supporting_chunk_ids", "verdict"]),
         ("confidence", ["abstained", "level", "score", "signals"]),
-        ("done", ["citations", "duration_seconds", "ok", "session_id"]),
+        ("done", ["citations", "duration_seconds", "empty_answer", "finish_reason", "ok", "session_id", "thinking_chars"]),
     ]
     retrieval = events[2][1]
     assert retrieval["refused"] is False and retrieval["chunk_ids"] == ["c1"]
@@ -288,7 +288,7 @@ def test_tabular_success_event_contract(tmp_path: Path, monkeypatch):
         ("token", ["text"]),
         ("verification", ["escalated", "llm_verdict", "mode", "reasons", "stage", "supporting_chunk_ids", "verdict"]),
         ("confidence", ["abstained", "level", "score", "signals"]),
-        ("done", ["citations", "dataset_id", "dataset_label", "ok", "session_id", "sql"]),
+        ("done", ["citations", "cleanup_seconds", "dataset_id", "dataset_label", "ok", "session_id", "sql"]),
     ]
     done = _done(events)
     assert done["ok"] is True and done.get("refused") is not True
