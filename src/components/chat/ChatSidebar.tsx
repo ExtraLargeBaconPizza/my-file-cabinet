@@ -1,5 +1,5 @@
 import type { Alert, ChatSession } from "../../lib/api";
-import { AlertIcon, Button, FolderIcon, IconButton, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
+import { AlertIcon, Button, FolderIcon, IconButton, PanelLeftIcon, PlusIcon, SettingsIcon, TrashIcon, cx } from "../ui";
 
 type Props = {
   sessions: ChatSession[];
@@ -11,6 +11,8 @@ type Props = {
   onDeleteSession: (id: number) => void;
   onOpenSettings: () => void;
   onOptimizeMemory: () => void | Promise<void>;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 };
 
 export function ChatSidebar({
@@ -23,9 +25,42 @@ export function ChatSidebar({
   onDeleteSession,
   onOpenSettings,
   onOptimizeMemory,
+  collapsed = false,
+  onToggleCollapsed,
 }: Props) {
+  if (collapsed) {
+    return (
+      <aside className="flex w-12 shrink-0 flex-col border-r border-line bg-panel">
+        <div className="flex h-12 shrink-0 items-center justify-center border-b border-line">
+          {onToggleCollapsed ? (
+            <IconButton
+              size="sm"
+              onClick={onToggleCollapsed}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+            >
+              <PanelLeftIcon className="h-4 w-4" />
+            </IconButton>
+          ) : null}
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel">
+      <div className="flex h-12 shrink-0 items-center justify-end border-b border-line px-3">
+        {onToggleCollapsed ? (
+          <IconButton
+            size="sm"
+            onClick={onToggleCollapsed}
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+          >
+            <PanelLeftIcon className="h-4 w-4" />
+          </IconButton>
+        ) : null}
+      </div>
       <div className="px-3 py-4">
         <Button className="w-full" onClick={onNewChat}>
           <PlusIcon />

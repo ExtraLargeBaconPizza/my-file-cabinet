@@ -36,6 +36,7 @@ function AppInner() {
   const chat = useChatController(backendOk);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const devMode = runtimeConfig?.profile === "dev";
   const chatDuringIndexing = hardware?.hardware_plan?.residency?.chat_during_indexing;
   const blockChatForIndexing = Boolean(indexingBusy && chatDuringIndexing === false);
@@ -112,6 +113,8 @@ function AppInner() {
           onDeleteSession={chat.setDeleteSessionId}
           onOpenSettings={() => setDrawerOpen(true)}
           onOptimizeMemory={handleOptimizeMemory}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         />
 
         <main className="flex min-w-0 flex-1 flex-col">
