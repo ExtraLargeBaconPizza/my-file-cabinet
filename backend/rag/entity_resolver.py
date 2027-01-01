@@ -555,6 +555,16 @@ def _duration_measure_hints(query: str, schema_cards: list[dict[str, Any]]) -> l
     return lines[:3]
 
 
+def _available_table_names(duckdb_path) -> set[str] | None:
+    try:
+        from backend.storage.duckdb_store import open_duckdb
+
+        with open_duckdb(duckdb_path, read_only=True) as conn:
+            return {str(row[0]).lower() for row in conn.execute("SHOW TABLES").fetchall()}
+    except Exception:
+        return None
+
+
 def _mention_score(conditions: list[dict[str, Any]]) -> float:
     score = 0.0
     for cond in conditions:
@@ -607,8 +617,18 @@ def build_entity_hints(
         return ""
     tool = DuckDBSQLTool(duckdb_path)
     allowed_tables = {str(c.get("table_name")) for c in schema_cards if c.get("table_name")}
+    available_tables = _available_table_names(duckdb_path)
+    if available_tables is not None:
+        probe_cards = [
+            card for card in schema_cards
+            if str(card.get("table_name") or "").lower() in available_tables
+        ]
+    else:
+        probe_cards = list(schema_cards)
+    if not probe_cards and available_tables is not None:
+        return ""
     hints: list[dict[str, Any]] = []
-    for card in schema_cards[:20]:
+    for card in probe_cards[:20]:
         table_name = str(card.get("table_name") or "")
         if not table_name:
             continue

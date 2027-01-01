@@ -113,23 +113,27 @@ def list_indexed_table_cards(*, duckdb_path=None, limit: int = 500, include_samp
                 column_names: list[str] = []
                 column_headers: list[str] = []
                 column_types: dict[str, str] = {}
+                def _append_column(name: str, col_type: str) -> None:
+                    column_names.append(name)
+                    column_types[name] = col_type
+                    original = header_map.get(name) if isinstance(header_map, dict) else None
+                    if original is not None and str(original).strip():
+                        column_headers.append(str(original))
+                    label = f"{original} [{name}]" if original and str(original) != name else name
+                    display_cols.append(
+                        f"{label} ({col_type}){_profile_summary(profiles.get(name) or {})}"
+                    )
+
                 try:
                     safe_table = table_name.replace('"', '""')
                     col_rows = conn.execute(f'PRAGMA table_info("{safe_table}")').fetchall()
                     for col in col_rows[:200]:
                         name = str(col[1])
                         col_type = str(col[2] or stored_column_types.get(name) or "VARCHAR").upper()
-                        column_names.append(name)
-                        column_types[name] = col_type
-                        original = header_map.get(name) if isinstance(header_map, dict) else None
-                        if original is not None and str(original).strip():
-                            column_headers.append(str(original))
-                        label = f"{original} [{name}]" if original and str(original) != name else name
-                        display_cols.append(
-                            f"{label} ({col_type}){_profile_summary(profiles.get(name) or {})}"
-                        )
+                        _append_column(name, col_type)
                 except Exception:
-                    pass
+                    for name, col_type in list(stored_column_types.items())[:200]:
+                        _append_column(str(name), str(col_type or "VARCHAR").upper())
                 sample_lines: list[str] = []
                 if include_samples:
                     try:

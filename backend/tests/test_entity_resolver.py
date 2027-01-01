@@ -77,3 +77,33 @@ def test_entity_hints_handle_separate_name_tokens_and_entity_alternatives(tmp_pa
     assert "'Diabetes mellitus type 2 (disorder)'" in condition_hints
     assert "'Prediabetes (finding)'" in condition_hints
     assert "conditions.description" in condition_hints
+
+
+def test_entity_hints_avoid_false_no_match_when_tables_are_missing(tmp_path: Path):
+    from backend.storage.duckdb_store import open_duckdb
+    from backend.storage.tabular_catalog import reconcile_tabular_catalog
+
+    duck_path, cards = _seed_dataset(tmp_path)
+    sqlite_path = tmp_path / "state.db"
+    with open_duckdb(duck_path) as conn:
+        for card in cards:
+            table_name = str(card.get("table_name") or "").replace('"', '""')
+            conn.execute(f'DROP TABLE IF EXISTS "{table_name}"')
+    hints = build_entity_hints(
+        duckdb_path=duck_path,
+        schema_cards=cards,
+        query="How many active medications are documented for Adelaide981 Blick895?",
+        entity_names=["Adelaide981 Blick895"],
+    )
+    assert "No stored value or column match" not in hints
+
+    result = reconcile_tabular_catalog(duckdb_path=duck_path, sqlite_path=sqlite_path)
+    assert len(result["rebuilt_tables"]) == 2
+    rebuilt_cards = list_indexed_table_cards(duckdb_path=duck_path, include_samples=False)
+    rebuilt_hints = build_entity_hints(
+        duckdb_path=duck_path,
+        schema_cards=rebuilt_cards,
+        query="How many active medications are documented for Adelaide981 Blick895?",
+        entity_names=["Adelaide981 Blick895"],
+    )
+    assert "patients.first = 'Adelaide981'" in rebuilt_hints

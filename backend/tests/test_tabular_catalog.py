@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from backend.ingestion.service import ingest_file
+from backend.ingestion.service import _purge_file_duckdb_rows, _store_tabular_in_duckdb, ingest_file
 from backend.rag.tabular_planner import list_indexed_table_cards
 from backend.storage.duckdb_store import get_duckdb_connection, init_duckdb, open_duckdb
 from backend.storage.lancedb_store import init_lancedb
@@ -135,3 +135,96 @@ def test_sheet_name_collisions_and_reingest_leave_no_orphan_tables(tmp_path: Pat
         remaining = [r[0] for r in conn.execute("SHOW TABLES").fetchall() if str(r[0]).startswith("tbl_")]
     assert "tbl_999_orphan" not in remaining
     assert len(remaining) == 2
+
+def _simple_table(sheet_name: str, rows: list[dict]) -> dict:
+    return {
+        "sheet_name": sheet_name,
+        "columns": ["id", "name"],
+        "rows": rows,
+        "row_count": len(rows),
+        "original_columns": {"id": "Id", "name": "Name"},
+        "column_types": {"id": "int", "name": "str"},
+        "source_kind": "native",
+    }
+
+
+def test_reingest_and_purge_do_not_drop_prefixed_file_id_tables(tmp_path: Path):
+    _, duck_path, _ = _init_stores(tmp_path)
+    root = tmp_path / "dataset"
+    root.mkdir()
+    _store_tabular_in_duckdb(
+        duckdb_path=duck_path,
+        file_id=358,
+        file_path=str(root / "allergies.csv"),
+        tables=[_simple_table("allergies", [{"id": 1, "name": "peanut"}])],
+    )
+    _store_tabular_in_duckdb(
+        duckdb_path=duck_path,
+        file_id=52,
+        file_path=str(root / "conditions.csv"),
+        tables=[_simple_table("conditions", [{"id": 2, "name": "asthma"}])],
+    )
+    _store_tabular_in_duckdb(
+        duckdb_path=duck_path,
+        file_id=3,
+        file_path=str(root / "permits.csv"),
+        tables=[_simple_table("permits", [{"id": 3, "name": "permit"}])],
+    )
+    with open_duckdb(duck_path) as conn:
+        tables = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
+        assert any(t.startswith("tbl_358_") for t in tables)
+        assert any(t.startswith("tbl_52_") for t in tables)
+        assert any(t.startswith("tbl_3_") for t in tables)
+        _purge_file_duckdb_rows(conn, 5)
+        tables_after_purge = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
+        assert any(t.startswith("tbl_52_") for t in tables_after_purge)
+        assert any(t.startswith("tbl_358_") for t in tables_after_purge)
+        rows = conn.execute('SELECT name FROM "tbl_358_allergies"').fetchall()
+        assert rows == [("peanut",)]
+
+
+def test_reconcile_rebuilds_missing_physical_tables_from_catalog_rows(tmp_path: Path):
+    sqlite_path, duck_path, lance_dir = _init_stores(tmp_path)
+    root = tmp_path / "clinic"
+    root.mkdir()
+    (root / "patients.csv").write_text(
+        "Id,First,Last\np1,Adelaide981,Blick895\np2,Domingo513,Hayes766\n",
+        encoding="utf-8",
+    )
+    (root / "conditions.csv").write_text(
+        "Start,Stop,Patient,Description\n"
+        "2024-01-01,,p1,Diabetes mellitus type 2 (disorder)\n",
+        encoding="utf-8",
+    )
+    for name in ("patients.csv", "conditions.csv"):
+        res = ingest_file(
+            root / name,
+            sqlite_path=sqlite_path,
+            duckdb_path=duck_path,
+            lancedb_dir=lance_dir,
+            watched_roots=[str(root)],
+        )
+        assert res["status"] in {"indexed", "warning"}, res
+
+    cards = list_indexed_table_cards(duckdb_path=duck_path, include_samples=False)
+    patients = next(c for c in cards if c["sheet_name"] == "patients")
+    patients_table = patients["table_name"]
+    with open_duckdb(duck_path) as conn:
+        assert patients["column_names"]
+        conn.execute(f'DROP TABLE "{patients_table}"')
+        conn.execute("DELETE FROM tabular_relationships")
+
+    # Metadata fallback keeps schema cards usable even while a table is absent.
+    cards_missing = list_indexed_table_cards(duckdb_path=duck_path, include_samples=False)
+    missing_patients = next(c for c in cards_missing if c["table_name"] == patients_table)
+    assert "first" in missing_patients["column_names"]
+
+    result = reconcile_tabular_catalog(duckdb_path=duck_path, sqlite_path=sqlite_path)
+    assert patients_table in result["rebuilt_tables"]
+    with open_duckdb(duck_path) as conn:
+        tables = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
+        assert patients_table in tables
+        rows = conn.execute(f'SELECT first, last FROM "{patients_table}" ORDER BY id').fetchall()
+        assert rows == [("Adelaide981", "Blick895"), ("Domingo513", "Hayes766")]
+        rels = conn.execute("SELECT COUNT(*) FROM tabular_relationships").fetchone()[0]
+        assert rels > 0

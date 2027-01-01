@@ -335,7 +335,13 @@ _ctx:
 - **Debug-only memory warning**: the sidebar memory-pressure card and alert polling are shown only in the `dev` profile; release builds hide the card and skip alert polling. Backend alert and optimize endpoints remain available for diagnostics.
 - **Tests**: updated `test_hardware_planner.py`, `test_watchdog.py`, `test_inference.py`, and `test_setup_pipeline.py`; `npm run build` passes.
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27)
+## Phase 28 Scope (implemented, tabular catalog integrity fix)
+- **Prefix-safe table cleanup** (`backend/ingestion/service.py`): `_file_table_names()` matches `tbl_<file_id>_` with an exact Python prefix instead of SQL `LIKE 'tbl_{id}_%'`, whose unescaped underscores matched unrelated table IDs (`tbl_3_%` matched `tbl_358_*`, `tbl_5_%` matched `tbl_52_*`, `tbl_7_%` matched `tbl_74_*`). Re-ingesting a file no longer drops tables belonging to longer file IDs.
+- **Startup table repair** (`backend/storage/tabular_catalog.py`): `reconcile_tabular_catalog()` now detects catalog rows whose physical DuckDB table is missing and rebuilds them from `columns_json` + `tabular_rows` (typed insert with VARCHAR fallback), then regenerates same-dataset relationships. Unrecoverable tables mark their files pending for reindex.
+- **Missing-table resilience** (`backend/rag/tabular_planner.py`, `backend/rag/entity_resolver.py`): schema cards fall back to stored column metadata when `PRAGMA table_info` fails, and entity hints skip missing tables instead of emitting a misleading “No stored value or column match” instruction.
+- **Tests**: `test_tabular_catalog.py` (prefixed-ID reingest/purge isolation, rebuild from catalog rows, relationship recovery) and `test_entity_resolver.py` (missing-table hint guard and repair recovery).
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).

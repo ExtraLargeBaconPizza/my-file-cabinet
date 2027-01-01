@@ -108,6 +108,16 @@ def _folder_tag_for(path: str, watched_roots: list[str]) -> str:
     return Path(best).name if best else ""
 
 
+def _file_table_names(conn, file_id: int) -> list[str]:
+    prefix = f"tbl_{int(file_id)}_"
+    try:
+        rows = conn.execute("SELECT table_name FROM information_schema.tables").fetchall()
+    except Exception:
+        rows = []
+    names = [str(row[0]) for row in rows if row and row[0] is not None]
+    return [name for name in names if name.startswith(prefix)]
+
+
 def _purge_file_duckdb_rows(conn, file_id: int) -> None:
     old_rows = []
     try:
@@ -123,12 +133,8 @@ def _purge_file_duckdb_rows(conn, file_id: int) -> None:
             old_names.add(str(stored_name))
         elif sheet_name is not None:
             old_names.add(make_table_name(file_id, str(sheet_name), 0))
-    rows = conn.execute(
-        "SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?",
-        (f"tbl_{file_id}_%",),
-    ).fetchall()
-    for (tname,) in rows:
-        old_names.add(str(tname))
+    for tname in _file_table_names(conn, file_id):
+        old_names.add(tname)
         safe = str(tname).replace('"', '""')
         conn.execute(f'DROP TABLE IF EXISTS "{safe}"')
     existing = {str(r[0]) for r in conn.execute("SHOW TABLES").fetchall()}
@@ -245,11 +251,8 @@ def _store_tabular_in_duckdb(
             if sheet_name is None and stored_name is None:
                 continue
             old_names.add(str(stored_name or make_table_name(file_id, str(sheet_name or ""), 0)))
-        for (tname,) in conn.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_name LIKE ?",
-            (f"tbl_{file_id}_%",),
-        ).fetchall():
-            old_names.add(str(tname))
+        for tname in _file_table_names(conn, file_id):
+            old_names.add(tname)
 
         staged: list[dict[str, Any]] = []
         try:
