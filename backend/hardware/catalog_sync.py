@@ -17,19 +17,9 @@ SITE_MODEL_URL = "https://studiotvai.com/api/models/{model_id}.json"
 HF_TREE_URL = "https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
 
 CURATED_MODEL_IDS = [
-    "qwen4-35b-a3b",
     "qwen3.8-27b",
-    "qwen3.6-27b",
-    "qwen3.5-27b",
-    "qwen3.6-35b-a3b",
-    "qwen3.5-35b-a3b",
-    "qwen3-32b",
-    "qwen3-30b-a3b",
     "qwen3.5-9b",
-    "qwen3-14b",
-    "qwen3-8b",
     "qwen3.5-4b",
-    "qwen3-4b",
     "qwen3.5-2b",
     "qwen3.5-0.8b",
 ]
@@ -39,22 +29,6 @@ REPRESENTATIVE_QUANTS = {
     5: ["Q5_K_M", "UD-Q5_K_XL", "UD-Q5_K_M", "Q5_K_S"],
     6: ["Q6_K", "UD-Q6_K_XL", "UD-Q6_K", "Q6_K_S"],
     8: ["Q8_0", "UD-Q8_K_XL", "UD-Q8_K_XL"],
-}
-
-# Qwen4 carries an n-gram/engram lookup table inside the GGUF files. llama.cpp
-# reads that table from disk instead of keeping it in RAM, so keep it out of
-# the runtime weight estimate while still reporting the full download size.
-MODEL_OVERRIDES: dict[str, dict[str, Any]] = {
-    "qwen4-35b-a3b": {
-        "moe": {
-            "enabled": True,
-            "moe_layers": 40,
-            "expert_fraction": 0.78,
-            "runtime_weight_fraction": 0.6227,
-            "disk_table": True,
-            "mtp": True,
-        },
-    },
 }
 
 
@@ -222,25 +196,6 @@ def _repo_gib_map(model_payload: dict[str, Any], repo: str) -> dict[str, Any]:
 def _select_quant_names(model_id: str, model_payload: dict[str, Any], max_download_gib: float) -> list[tuple[str, str, float]]:
     repos = _candidate_repos(model_payload)
     candidates: list[tuple[str, str, float]] = []
-    if model_id == "qwen4-35b-a3b":
-        for repo in repos:
-            for quant, gib in _repo_gib_map(model_payload, repo).items():
-                bits = _quant_bits(str(quant))
-                if bits is None or not (4 <= bits <= 8):
-                    continue
-                if float(gib or 0) > max_download_gib:
-                    continue
-                candidates.append((str(quant), repo, float(gib)))
-        seen: set[str] = set()
-        result: list[tuple[str, str, float]] = []
-        for quant, repo, gib in candidates:
-            key = quant.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            result.append((quant, repo, gib))
-        return result
-
     for bits in (4, 5, 6, 8):
         for preferred in REPRESENTATIVE_QUANTS[bits]:
             chosen: tuple[str, str, float] | None = None
@@ -284,22 +239,8 @@ def _normalize_model(
     parameters = _round(model_payload.get("parameters"), 2)
     active = model_payload.get("activeParameters")
     active_parameters = _round(active, 2) if active is not None else None
-    is_moe = active_parameters is not None and parameters > 0 and active_parameters < parameters * 0.5
     architecture = str(model_payload.get("architecture") or "")
     layers = _architecture_layers(architecture)
-    override = dict(MODEL_OVERRIDES.get(model_id) or {})
-    moe_cfg = dict(override.get("moe") or {})
-    if is_moe and not moe_cfg.get("enabled"):
-        moe_cfg = {
-            "enabled": True,
-            "moe_layers": layers or 32,
-            "expert_fraction": 0.75,
-            "runtime_weight_fraction": 1.0,
-            "disk_table": False,
-            "mtp": False,
-        }
-    if not is_moe:
-        moe_cfg = {"enabled": False}
 
     entry = {
         "id": model_id,
@@ -319,7 +260,6 @@ def _normalize_model(
         "page": str(model_payload.get("page") or ""),
         "calculator": str(model_payload.get("calculator") or ""),
         "updated": str(model_payload.get("updated") or ""),
-        "moe": moe_cfg,
         "quantizations": variants,
     }
     return entry

@@ -16,6 +16,7 @@ from backend.storage.lancedb_store import (
 )
 from backend.storage.sqlite_store import (
     get_connection,
+    get_setting,
     init_sqlite,
     reset_inventory_for_reindex,
     set_setting,
@@ -23,6 +24,18 @@ from backend.storage.sqlite_store import (
 from backend.storage.tabular_catalog import reconcile_tabular_catalog
 
 logger = logging.getLogger(__name__)
+
+
+def _planned_chat_model_missing() -> bool:
+    try:
+        from backend.hardware.planner import cached_hardware_plan
+
+        llm = (cached_hardware_plan() or {}).get("llm") or {}
+        filename = str(llm.get("filename") or "")
+        return bool(filename and not llm.get("local_path"))
+    except Exception:
+        logger.exception("Could not check planned chat model availability")
+        return False
 
 
 class CancelRegistry:
@@ -176,6 +189,14 @@ class AppRuntime:
             conn = get_connection()
             try:
                 set_setting(conn, "onboarding_complete", False)
+            finally:
+                conn.close()
+        else:
+            conn = get_connection()
+            try:
+                if get_setting(conn, "onboarding_complete", False) and _planned_chat_model_missing():
+                    set_setting(conn, "onboarding_complete", False)
+                    logger.warning("Planned chat model file is missing; returning to model setup")
             finally:
                 conn.close()
 

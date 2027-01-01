@@ -50,8 +50,6 @@ export type ModelInfo = {
   max_context?: number;
   n_ctx?: number;
   n_gpu_layers?: number;
-  n_cpu_moe?: number;
-  moe_cache_mib?: number;
   cache_type_k?: string;
   cache_type_v?: string;
   gpu_memory_gb?: number;

@@ -35,7 +35,7 @@ class FakeInferenceManager:
             "llm_target": {
                 "resolved_path": "C:/models/model.gguf",
                 "n_gpu_layers": 999,
-                "target": "hybrid",
+                "target": "gpu",
             },
         }
         self.restart_calls: list[int] = []
@@ -74,8 +74,8 @@ def _plan(*, policy="low_memory", gpu_mem=13.4, ram_mem=11.2, safe=13.65, aux=Fa
         "budget_basis": "vram",
         "estimated_baseline_tps": 37.6,
         "llm": {
-            "id": "qwen4-35b-a3b",
-            "target": "hybrid",
+            "id": "qwen3.8-27b",
+            "target": "gpu",
             "gpu_memory_gb": gpu_mem,
             "ram_memory_gb": ram_mem,
             "n_ctx": 16384,
@@ -110,7 +110,7 @@ def _run(wd, monkeypatch, manager, *, gpu=None, vm=None, indexing=""):
     return asyncio.run(wd.check_once())
 
 
-def test_hybrid_plan_at_normal_high_gpu_usage_does_not_alert(monkeypatch):
+def test_dense_plan_at_normal_high_gpu_usage_does_not_alert(monkeypatch):
     wd = SpilloverWatchdog()
     manager = FakeInferenceManager(plan=_plan())
     sample = _run(wd, monkeypatch, manager, gpu=_gpu(total=16.0, free=0.8), vm=_VM(total_gb=32.0, available_gb=12.0))
@@ -216,7 +216,7 @@ def test_optimize_memory_pauses_indexing_shuts_down_aux_and_reduces_context(monk
     assert res["paused_indexing"] is True
     assert res["shutdown_aux_models"] is True
     assert res["restarted_llama_server"] is True
-    assert manager.restart_calls == [16384]
+    assert manager.restart_calls == [24576]
     assert "pause_indexing" in calls
     assert "shutdown_embedding" in calls
     assert "shutdown_reranker" in calls

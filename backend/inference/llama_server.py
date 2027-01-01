@@ -32,8 +32,6 @@ class ServerLaunchConfig:
     fit_off: bool = False
     no_mmap: bool = False
     load_mode: str | None = None
-    n_cpu_moe: int | None = None
-    moe_cache_mib: int | None = None
     extra_args: list[str] = field(default_factory=list)
 
 
@@ -144,10 +142,6 @@ def build_llama_server_command(exe_path: Path, cfg: ServerLaunchConfig) -> list[
         cmd.append("--no-mmap")
     if cfg.load_mode:
         cmd.extend(["--load-mode", str(cfg.load_mode)])
-    if cfg.n_cpu_moe is not None and cfg.n_cpu_moe >= 0:
-        cmd.extend(["--n-cpu-moe", str(cfg.n_cpu_moe)])
-    if cfg.moe_cache_mib is not None and cfg.moe_cache_mib > 0:
-        cmd.extend(["--moe-cache-mib", str(cfg.moe_cache_mib)])
     cmd.extend(cfg.extra_args)
     return cmd
 

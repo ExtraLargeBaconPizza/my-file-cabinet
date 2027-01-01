@@ -168,7 +168,7 @@ class SpilloverWatchdog:
             and observed > 0
             and count >= 2
         ):
-            ratio = 0.40 if sample.get("llm_target") == "hybrid" else 0.45
+            ratio = 0.45
             if toks < observed * ratio:
                 reasons.append(
                     f"Response speed dropped to {toks:.1f} tok/s (below {int(ratio * 100)}% of observed {observed:.1f} tok/s)"
@@ -365,7 +365,7 @@ class SpilloverWatchdog:
         if running:
             current_ctx = int(st.get("n_ctx") or SMALL_CONTEXT_TARGET)
             min_ctx = 4096 if str(plan.get("budget_basis") or "") == "cpu_ram" else SMALL_CONTEXT_TARGET
-            ladder = [4096, 8192, 16384, 32768, 65536, 131072]
+            ladder = [4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144]
             lower_candidates = [value for value in ladder if min_ctx <= value < current_ctx]
             lower = max(lower_candidates) if lower_candidates else None
             if lower is not None:

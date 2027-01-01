@@ -75,9 +75,9 @@ def test_setup_plan_includes_every_split_llm_file():
 
     selection = _selection()
     selection["llm"] = {
-        "name": "Qwen4 35B-A3B",
+        "name": "Qwen3.8 27B",
         "filename": "part-00001-of-00002.gguf",
-        "repo_id": "org/qwen4",
+        "repo_id": "org/qwen3.8",
         "size_bytes": 300,
         "files": [
             {"filename": "part-00001-of-00002.gguf", "source_filename": "Q4/part-00001-of-00002.gguf", "size_bytes": 200},

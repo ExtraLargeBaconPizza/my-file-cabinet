@@ -153,3 +153,13 @@ def test_create_app_accepts_injected_runtime():
     runtime = AppRuntime()
     app = main_module.create_app(runtime)
     assert app.state.runtime is runtime
+
+
+def test_planned_chat_model_missing_detects_absent_file(monkeypatch):
+    from backend import runtime as runtime_module
+    from backend.hardware import planner
+
+    monkeypatch.setattr(planner, "cached_hardware_plan", lambda: {"llm": {"filename": "planned.gguf", "local_path": None}})
+    assert runtime_module._planned_chat_model_missing() is True
+    monkeypatch.setattr(planner, "cached_hardware_plan", lambda: {"llm": {"filename": "planned.gguf", "local_path": "C:/models/planned.gguf"}})
+    assert runtime_module._planned_chat_model_missing() is False

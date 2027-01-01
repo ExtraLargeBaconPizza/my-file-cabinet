@@ -238,15 +238,13 @@ class InferenceManager:
             plan["llm"] = llm
         n_gpu_layers = int(llm.get("n_gpu_layers") or 0)
         target = str(llm.get("target") or "gpu")
-        has_gpu = target in {"gpu", "hybrid"} and n_gpu_layers > 0
+        has_gpu = target == "gpu" and n_gpu_layers > 0
         exe = self.supervisor.exe_path
         load_mode = None
-        if has_gpu and target == "gpu" and llama_server_supports_flag(exe, "--load-mode"):
+        if has_gpu and llama_server_supports_flag(exe, "--load-mode"):
             # Avoid keeping the memory-mapped GGUF resident in host RAM when all
             # layers are offloaded to VRAM (newer llama.cpp builds only).
             load_mode = "none"
-        n_cpu_moe = int(llm.get("n_cpu_moe") or 0) if target == "hybrid" else None
-        moe_cache_mib = int(llm.get("moe_cache_mib") or 0) if target == "hybrid" else None
         cfg = ServerLaunchConfig(
             model_path=model_path,
             host=LLAMA_SERVER_HOST,
@@ -258,13 +256,10 @@ class InferenceManager:
             fit_off=llama_server_supports_flag(exe, "--fit"),
             no_mmap=False,
             load_mode=load_mode,
-            n_cpu_moe=n_cpu_moe,
-            moe_cache_mib=moe_cache_mib,
         )
         llm_target = dict(llm)
         llm_target["resolved_path"] = str(model_path)
         llm_target["n_gpu_layers"] = cfg.n_gpu_layers
-        llm_target["n_cpu_moe"] = cfg.n_cpu_moe
         meta = {
             "plan": plan,
             "n_ctx": n_ctx,

@@ -49,11 +49,18 @@ def _plan(**kwargs):
     return build_hardware_plan(_report(**kwargs), load_model_catalog())
 
 
-def test_catalog_is_qwen_only_and_covers_the_requested_gpu_families():
+def test_catalog_is_dense_qwen_only_and_covers_the_requested_gpu_families():
     catalog = load_model_catalog()
     chat = catalog["models"]["chat"]
-    assert chat and all(model["family"] == "qwen" for model in chat)
-    assert chat[0]["id"] == "qwen4-35b-a3b"
+    assert [model["id"] for model in chat] == [
+        "qwen3.8-27b",
+        "qwen3.5-9b",
+        "qwen3.5-4b",
+        "qwen3.5-2b",
+        "qwen3.5-0.8b",
+    ]
+    assert all(model["family"] == "qwen" for model in chat)
+    assert all(not model.get("moe", {}).get("enabled") for model in chat)
     assert len(catalog["gpus"]) == 136
     families = {gpu["family"] for gpu in catalog["gpus"]}
     assert families == {"geforce", "geforce_laptop", "mac"}
@@ -63,32 +70,22 @@ def test_catalog_is_qwen_only_and_covers_the_requested_gpu_families():
     assert catalog["source"]["download_cap_gib"] == 60.0
 
 
-def test_qwen4_catalog_has_reasonable_quants_and_split_files():
-    catalog = load_model_catalog()
-    qwen4 = next(model for model in catalog["models"]["chat"] if model["id"] == "qwen4-35b-a3b")
-    quants = {variant["quant"]: variant for variant in qwen4["quantizations"]}
-    for quant in ("UD-Q4_K_XL", "IQ4_NL", "UD-IQ4_NL", "Q6_K", "UD-Q8_K_XL"):
-        assert quant in quants
-    assert all(4 <= int(variant["bits"] or 0) <= 8 for variant in qwen4["quantizations"])
-    assert all(float(variant["size_gib"] or 0) <= 60.0 for variant in qwen4["quantizations"])
-    assert any(len(variant["files"]) > 1 for variant in qwen4["quantizations"])
-    assert qwen4["moe"]["enabled"] is True
-    assert qwen4["moe"]["disk_table"] is True
-
-
-def test_16gb_geforce_prefers_qwen4_hybrid_at_16k_context():
+def test_16gb_geforce_uses_qwen35_9b_q8_at_64k_context():
     plan = _plan()
     assert "tier" not in plan
     assert plan["device"]["id"] == "rtx-5060-ti"
-    assert plan["llm"]["id"] == "qwen4-35b-a3b"
-    assert plan["llm"]["quant"] == "Q5_K_S"
-    assert plan["llm"]["target"] == "hybrid"
-    assert plan["llm"]["n_ctx"] == 16384
-    assert plan["llm"]["n_cpu_moe"] > 0
+    assert plan["llm"]["id"] == "qwen3.5-9b"
+    assert plan["llm"]["quant"] == "Q8_0"
+    assert plan["llm"]["target"] == "gpu"
+    assert plan["llm"]["placement"] == "gpu"
+    assert plan["llm"]["n_ctx"] == 65536
+    assert plan["llm"]["context_cap"] == 65536
     assert plan["llm"]["n_gpu_layers"] == 999
     assert plan["llm"]["cache_type_k"] == "q8_0"
+    assert plan["llm"]["gpu_memory_gb"] == 9.98
     assert plan["llm"]["gpu_memory_gb"] <= plan["safe_budget_gb"]
-    assert plan["llm"]["ram_memory_gb"] <= 24.0
+    assert plan["safe_budget_gb"] == 12.37
+    assert plan["memory_headroom_gb"] == 1.28
     residency = plan["residency"]
     assert residency["policy"] == "low_memory"
     assert residency["chat_during_indexing"] is False
@@ -99,47 +96,63 @@ def test_16gb_geforce_prefers_qwen4_hybrid_at_16k_context():
     assert plan["reranker"]["target"] == "cpu"
 
 
-def test_8gb_and_12gb_upgrade_to_qwen35_9b_with_16k_context():
+def test_8gb_and_12gb_tiers_use_dense_models_and_fit_context():
     eight = _plan(gpu_name="NVIDIA GeForce RTX 5060", vram=8.0, ram_total=32.0)
-    assert eight["llm"]["id"] == "qwen3.5-9b"
-    assert eight["llm"]["quant"] == "Q4_K_M"
-    assert eight["llm"]["n_ctx"] == 16384
+    assert eight["llm"]["id"] == "qwen3.5-4b"
+    assert eight["llm"]["quant"] == "Q8_0"
+    assert eight["llm"]["n_ctx"] == 32768
     assert eight["llm"]["target"] == "gpu"
     assert eight["llm"]["gpu_memory_gb"] <= eight["safe_budget_gb"]
 
     twelve = _plan(gpu_name="NVIDIA GeForce RTX 3060", vram=12.0, ram_total=32.0)
     assert twelve["llm"]["id"] == "qwen3.5-9b"
-    assert twelve["llm"]["quant"] == "Q8_0"
-    assert twelve["llm"]["n_ctx"] == 16384
+    assert twelve["llm"]["quant"] == "Q6_K"
+    assert twelve["llm"]["n_ctx"] == 32768
+    assert twelve["llm"]["context_cap"] == 32768
     assert twelve["llm"]["target"] == "gpu"
+    assert twelve["llm"]["gpu_memory_gb"] == 7.53
     assert twelve["llm"]["gpu_memory_gb"] <= twelve["safe_budget_gb"]
 
 
-def test_smaller_gpus_also_plan_16k_with_smaller_models():
+def test_smaller_gpus_use_the_smaller_dense_models():
     six = _plan(gpu_name="NVIDIA GeForce GTX 1660", vram=6.0, ram_total=32.0)
     assert six["llm"]["id"] == "qwen3.5-4b"
+    assert six["llm"]["quant"] == "Q5_K_M"
     assert six["llm"]["n_ctx"] == 16384
     assert six["llm"]["target"] == "gpu"
     assert six["llm"]["gpu_memory_gb"] <= six["safe_budget_gb"]
 
     four = _plan(gpu_name="NVIDIA GeForce RTX 3050 Ti Laptop GPU", vram=4.0, ram_total=32.0)
     assert four["llm"]["id"] == "qwen3.5-2b"
+    assert four["llm"]["quant"] == "Q4_K_M"
     assert four["llm"]["n_ctx"] == 16384
     assert four["llm"]["target"] == "gpu"
     assert four["llm"]["gpu_memory_gb"] <= four["safe_budget_gb"]
 
 
-def test_23gb_and_above_uses_32k_context():
-    plan = _plan(gpu_name="NVIDIA GeForce RTX 4090", vram=24.0, ram_total=32.0)
-    assert plan["llm"]["id"] == "qwen4-35b-a3b"
-    assert plan["llm"]["n_ctx"] == 32768
-    assert plan["llm"]["gpu_memory_gb"] <= plan["safe_budget_gb"]
+def test_24gb_and_32gb_use_qwen38_with_tier_context_caps():
+    plan24 = _plan(gpu_name="NVIDIA GeForce RTX 4090", vram=24.0, ram_total=32.0)
+    assert plan24["llm"]["id"] == "qwen3.8-27b"
+    assert plan24["llm"]["quant"] == "Q4_K_M"
+    assert plan24["llm"]["n_ctx"] == 98304
+    assert plan24["llm"]["gpu_memory_gb"] == 19.57
+    assert plan24["llm"]["gpu_memory_gb"] <= plan24["safe_budget_gb"]
+
+    plan32 = _plan(gpu_name="NVIDIA GeForce RTX 5090", vram=32.0, ram_total=64.0, ram_available=48.0)
+    assert plan32["llm"]["id"] == "qwen3.8-27b"
+    assert plan32["llm"]["quant"] == "Q6_K"
+    assert plan32["llm"]["n_ctx"] == 65536
+    assert plan32["llm"]["context_cap"] == 65536
+    assert plan32["llm"]["gpu_memory_gb"] == 24.49
+    assert plan32["llm"]["gpu_memory_gb"] <= plan32["safe_budget_gb"]
 
 
-def test_high_memory_gpu_keeps_aux_models_on_gpu_when_they_fit():
-    plan = _plan(gpu_name="NVIDIA GeForce RTX 5090", vram=32.0, ram_total=64.0, ram_available=48.0)
-    assert plan["device"]["id"] == "rtx-5090"
-    assert plan["llm"]["id"] == "qwen4-35b-a3b"
+def test_48gb_tier_uses_qwen38_q8_at_256k_and_keeps_aux_models_on_gpu():
+    plan = _plan(gpu_name="NVIDIA GeForce RTX 4090 48 GB (modified)", vram=48.0, ram_total=64.0, ram_available=48.0)
+    assert plan["llm"]["id"] == "qwen3.8-27b"
+    assert plan["llm"]["quant"] == "Q8_0"
+    assert plan["llm"]["n_ctx"] == 262144
+    assert plan["llm"]["gpu_memory_gb"] == 35.76
     assert plan["llm"]["target"] == "gpu"
     assert plan["residency"]["aux_resident_on_gpu"] is True
     assert plan["residency"]["policy"] == "high_memory"
@@ -153,13 +166,13 @@ def test_24gb_high_memory_device_falls_back_to_low_policy_when_aux_does_not_fit(
     plan = _plan(gpu_name="NVIDIA GeForce RTX 4090", vram=24.0, ram_total=32.0, ram_available=24.0)
     assert plan["device"]["id"] == "rtx-4090"
     assert plan["residency"]["high_memory_device"] is True
-    if plan["llm"]["id"] == "qwen4-35b-a3b" and plan["llm"]["target"] == "hybrid":
-        assert plan["residency"]["aux_resident_on_gpu"] is False
-        assert plan["residency"]["policy"] == "low_memory"
-        assert plan["reranker"]["engine"] == "onnx"
+    assert plan["llm"]["id"] == "qwen3.8-27b"
+    assert plan["residency"]["aux_resident_on_gpu"] is False
+    assert plan["residency"]["policy"] == "low_memory"
+    assert plan["reranker"]["engine"] == "onnx"
 
 
-def test_mac_unified_memory_uses_catalog_usable_memory_and_selects_qwen4():
+def test_mac_unified_memory_uses_live_available_ram_headroom():
     plan = _plan(
         gpu_name="Apple M4 Max",
         vram=64.0,
@@ -171,14 +184,16 @@ def test_mac_unified_memory_uses_catalog_usable_memory_and_selects_qwen4():
     )
     assert plan["device"]["kind"] == "unified"
     assert plan["device"]["id"] == "mac-m4-max-64"
-    assert plan["llm"]["id"] == "qwen4-35b-a3b"
+    assert plan["llm"]["id"] == "qwen3.8-27b"
+    assert plan["llm"]["quant"] == "Q8_0"
+    assert plan["llm"]["n_ctx"] == 262144
     assert plan["llm"]["target"] == "gpu"
     assert plan["llm"]["placement"] == "unified"
-    assert plan["llm"]["n_cpu_moe"] == 0
-    assert plan["safe_budget_gb"] > 40
+    assert plan["safe_budget_gb"] == 44.16
+    assert plan["memory_headroom_gb"] == 3.84
 
 
-def test_small_mac_falls_back_to_next_qwen_when_qwen4_does_not_fit():
+def test_small_mac_uses_qwen35_9b_q8_with_fit_context():
     plan = _plan(
         gpu_name="Apple M4",
         vram=16.0,
@@ -189,25 +204,32 @@ def test_small_mac_falls_back_to_next_qwen_when_qwen4_does_not_fit():
         unified=True,
     )
     assert plan["device"]["kind"] == "unified"
-    assert plan["llm"]["id"] != "qwen4-35b-a3b"
+    assert plan["llm"]["id"] == "qwen3.5-9b"
+    assert plan["llm"]["quant"] == "Q8_0"
+    assert plan["llm"]["n_ctx"] == 16384
     assert plan["llm"]["target"] == "gpu"
     assert plan["llm"]["n_gpu_layers"] == 999
 
 
-def test_cpu_only_picks_a_small_qwen_for_ram_budget():
+def test_cpu_only_uses_fixed_qwen35_4b_tier():
     plan = _plan(gpu_name=None, vram=0.0, ram_total=16.0, ram_available=10.0, display=False)
     assert plan["device"]["kind"] == "cpu"
     assert plan["budget_basis"] == "cpu_ram"
+    assert plan["llm"]["id"] == "qwen3.5-4b"
+    assert plan["llm"]["quant"] == "Q8_0"
+    assert plan["llm"]["n_ctx"] == 32768
     assert plan["llm"]["target"] == "cpu"
     assert plan["llm"]["n_gpu_layers"] == 0
-    assert plan["llm"]["id"].startswith("qwen")
+    assert plan["llm"]["ram_memory_gb"] == 4.76
+    assert plan["safe_budget_gb"] == 5.2
+    assert plan["memory_headroom_gb"] == 0.8
 
 
 def test_kv_cache_scales_from_catalog_reference_table():
     catalog = load_model_catalog()
-    qwen3_14b = next(model for model in catalog["models"]["chat"] if model["id"] == "qwen3-14b")
-    assert estimate_kv_cache_gib(qwen3_14b, 8192, "q8_0") < estimate_kv_cache_gib(qwen3_14b, 32768, "q8_0")
-    assert estimate_kv_cache_gib(qwen3_14b, 32768, "q4_0") < estimate_kv_cache_gib(qwen3_14b, 32768, "q8_0")
+    qwen3_8 = next(model for model in catalog["models"]["chat"] if model["id"] == "qwen3.8-27b")
+    assert estimate_kv_cache_gib(qwen3_8, 8192, "q8_0") < estimate_kv_cache_gib(qwen3_8, 32768, "q8_0")
+    assert estimate_kv_cache_gib(qwen3_8, 32768, "q4_0") < estimate_kv_cache_gib(qwen3_8, 32768, "q8_0")
 
 
 def test_low_memory_policy_blocks_chat_while_indexing(monkeypatch):

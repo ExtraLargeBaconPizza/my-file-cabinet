@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import math
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -10,21 +9,36 @@ from typing import Any
 from backend.config import BIN_DIR, MODELS_DIR
 
 GB = 1024 ** 3
-CONTEXT_LADDER = [4096, 8192, 16384, 32768, 65536, 131072]
-HYBRID_RUNTIME_OVERHEAD_GB = 1.5
+CONTEXT_LADDER = [
+    4096,
+    8192,
+    16384,
+    24576,
+    32768,
+    49152,
+    65536,
+    98304,
+    131072,
+    196608,
+    262144,
+]
 HIGH_MEMORY_THRESHOLD_GB = 24.0
 MIN_CONTEXT = 4096
 SMALL_CONTEXT_TARGET = 16384
 LARGE_CONTEXT_TARGET = 32768
+LARGE_CONTEXT_THRESHOLD_GB = 23.0
+CPU_ONLY_CONTEXT_CAP = 32768
+DEFAULT_HEADROOM_FRACTION = 0.08
+SMALL_HEADROOM_FRACTION = 0.05
+SMALL_HEADROOM_THRESHOLD_GB = 8.0
 EMBEDDING_VRAM_GB = 0.75
 RERANKER_VRAM_GB = 0.75
 AUX_HEADROOM_GB = 0.25
 KV_CACHE_FACTOR = {"bf16": 1.0, "fp8": 0.5, "q8_0": 0.53125, "q4_0": 0.28125}
-MAX_HYBRID_CPU_FRACTION = 0.45
 QUANT_PREFERENCE = [
     "Q4_K_M", "UD-Q4_K_XL", "UD-Q4_K_M", "IQ4_NL", "UD-IQ4_NL", "UD-IQ4_XS", "IQ4_XS",
     "Q4_K_S", "UD-Q4_K_S", "Q4_0", "Q4_1", "Q4_K_L",
-    "Q5_K_M", "UD-Q5_K_XL", "UD-Q5_K_M", "Q5_K_S", "UD-Q5_K_S", "UD-Q5_K_S",
+    "Q5_K_M", "UD-Q5_K_XL", "UD-Q5_K_M", "Q5_K_S", "UD-Q5_K_S",
     "Q6_K", "UD-Q6_K_XL", "UD-Q6_K", "Q6_K_S",
     "Q8_0", "UD-Q8_K_XL",
 ]
@@ -120,7 +134,6 @@ def estimate_kv_cache_gib(model: dict[str, Any], n_ctx: int, kv_quant: str = "q8
             points.append((context, bf16 * factor))
     points.sort()
     if not points:
-        # Conservative fallback for unknown architectures.
         per_token_kv = 2 * 36 * 8 * 128 * 1.0625
         return round((per_token_kv * n_ctx) / GB + 0.05, 3)
     ctx = max(1, int(n_ctx))
@@ -143,38 +156,78 @@ def estimate_kv_cache_gib(model: dict[str, Any], n_ctx: int, kv_quant: str = "q8
     return round(max(0.0, scaled), 3)
 
 
+def _headroom_fraction(capacity_gb: float) -> float:
+    return DEFAULT_HEADROOM_FRACTION if capacity_gb >= SMALL_HEADROOM_THRESHOLD_GB else SMALL_HEADROOM_FRACTION
+
+
+def _headroom_gb(reference_gb: float, capacity_gb: float) -> float:
+    return round(max(0.0, reference_gb) * _headroom_fraction(capacity_gb), 2)
+
+
 def _target_context_for_capacity(device_capacity_gb: float) -> int:
-    if device_capacity_gb < 23.0:
+    if device_capacity_gb < LARGE_CONTEXT_THRESHOLD_GB:
         return SMALL_CONTEXT_TARGET
     return LARGE_CONTEXT_TARGET
 
 
-def _context_candidates(model: dict[str, Any], target_context: int) -> list[int]:
-    max_context = min(int(model.get("max_context") or 32768), int(target_context or LARGE_CONTEXT_TARGET))
+def _context_cap_for_capacity(device_capacity_gb: float, budget_basis: str) -> int:
+    if budget_basis == "cpu_ram":
+        return CPU_ONLY_CONTEXT_CAP
+    if device_capacity_gb >= 48.0:
+        return 262144
+    if device_capacity_gb >= 32.0:
+        return 65536
+    if device_capacity_gb >= 24.0:
+        return 98304
+    if device_capacity_gb >= 14.0:
+        return 65536
+    if device_capacity_gb >= 7.0:
+        return 32768
+    return 16384
+
+
+def _auto_model_ids(device_capacity_gb: float, budget_basis: str) -> list[str]:
+    fallback = ["qwen3.5-4b", "qwen3.5-2b", "qwen3.5-0.8b"]
+    if budget_basis == "cpu_ram":
+        return fallback
+    if device_capacity_gb >= HIGH_MEMORY_THRESHOLD_GB:
+        return ["qwen3.8-27b", "qwen3.5-9b", *fallback]
+    if device_capacity_gb >= 11.0:
+        return ["qwen3.5-9b", *fallback]
+    return fallback
+
+
+def _minimum_context_for(device_capacity_gb: float, budget_basis: str) -> int:
+    if budget_basis == "cpu_ram":
+        return MIN_CONTEXT
+    return _target_context_for_capacity(device_capacity_gb)
+
+
+def _context_candidates(model: dict[str, Any], context_cap: int) -> list[int]:
+    max_context = min(int(model.get("max_context") or 32768), int(context_cap))
     ladder = [value for value in CONTEXT_LADDER if value <= max_context]
     if not ladder:
         ladder = [min(MIN_CONTEXT, max_context)]
     return ladder
 
 
-def _runtime_weights_gib(model: dict[str, Any], variant: dict[str, Any]) -> tuple[float, float]:
-    file_gib = float(variant.get("size_bytes") or 0) / GB
-    moe = model.get("moe") or {}
-    fraction = float(moe.get("runtime_weight_fraction") or 1.0) if moe.get("enabled") else 1.0
-    runtime = round(file_gib * max(0.1, min(1.0, fraction)), 3)
-    return runtime, round(max(0.0, file_gib - runtime), 3)
+def _runtime_weights_gib(variant: dict[str, Any]) -> float:
+    size_bytes = float(variant.get("size_bytes") or 0.0)
+    if size_bytes > 0:
+        return round(size_bytes / GB, 3)
+    return round(float(variant.get("size_gib") or 0.0), 3)
 
 
 def _model_source_dirs() -> list[Path]:
     return [MODELS_DIR, BIN_DIR]
 
 
-def _resolve_local(first_filename: str | None, extra_dirs: list[Path] | None = None) -> str | None:
-    if not first_filename:
+def _resolve_local(filename: str | None, extra_dirs: list[Path] | None = None) -> str | None:
+    if not filename:
         return None
     dirs = list(extra_dirs or []) + _model_source_dirs()
     for directory in dirs:
-        candidate = Path(directory) / first_filename
+        candidate = Path(directory) / filename
         if candidate.exists():
             return str(candidate)
     return None
@@ -197,184 +250,85 @@ def _quant_bits(name: str) -> int:
     return int(match.group(1)) if match else 4
 
 
-def _ram_budget_gb(report: Any) -> float:
-    total = float(getattr(report, "ram_total_gb", 0.0) or 0.0)
-    if total <= 0:
-        return 0.0
-    return round(max(0.0, total - max(4.0, total * 0.25)), 2)
-
-
-def _estimate_decode_tps(*, model: dict[str, Any], device: dict[str, Any] | None, hybrid_cpu_fraction: float = 0.0) -> float:
-    bandwidth = float((device or {}).get("bandwidth_tbs") or 0.6)
-    gpu_bytes_per_sec = max(1.0, bandwidth * 1000.0 * GB)  # bytes/sec
-    cpu_bytes_per_sec = 50.0 * GB
+def _estimate_decode_tps(*, model: dict[str, Any], device: dict[str, Any] | None, target: str) -> float:
     active_b = float(model.get("active_parameters_b") or model.get("parameters_b") or 0.0)
     if active_b <= 0:
         return 10.0
-    quant_bytes = 0.56
-    active_bytes = active_b * 1e9 * quant_bytes
-    gpu_fraction = max(0.0, 1.0 - hybrid_cpu_fraction)
-    seconds = active_bytes * gpu_fraction / gpu_bytes_per_sec + active_bytes * hybrid_cpu_fraction / cpu_bytes_per_sec
+    active_bytes = active_b * 1e9 * 0.56
+    if target == "cpu":
+        bytes_per_sec = 50.0 * GB
+    else:
+        bandwidth = float((device or {}).get("bandwidth_tbs") or 0.6)
+        bytes_per_sec = max(1.0, bandwidth * 1000.0 * GB)
+    seconds = active_bytes / bytes_per_sec
     if seconds <= 0:
         return 10.0
-    efficiency = 0.60 if model.get("moe", {}).get("enabled") else 0.75
-    return round(max(2.0, min(250.0, (1.0 / seconds) * efficiency)), 1)
+    return round(max(2.0, min(250.0, (1.0 / seconds) * 0.75)), 1)
 
 
-def _candidate_rank(candidate: dict[str, Any], target_context: int) -> tuple[int, int, int, int, int]:
-    quant = candidate.get("quant") or {}
-    quant_name = str(quant.get("quant") or "")
-    bits = int(quant.get("bits") or _quant_bits(quant_name))
-    full = 1 if candidate.get("target") != "hybrid" else 0
-    n_ctx = int(candidate.get("n_ctx") or 0)
-    return (1 if n_ctx >= target_context else 0, n_ctx, full, bits, -_quant_preference(quant_name))
-
-
-def _evaluate_variant(
+def _build_candidate_plan(
     *,
-    report: Any,
     model: dict[str, Any],
     variant: dict[str, Any],
-    device: dict[str, Any] | None,
+    n_ctx: int,
     safe_budget_gb: float,
     budget_basis: str,
-    allow_hybrid: bool,
-    target_context: int,
-    min_context: int,
+    device: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    runtime_weights, disk_table = _runtime_weights_gib(model, variant)
-    moe = model.get("moe") or {}
+    weights = _runtime_weights_gib(variant)
+    kv_gb = estimate_kv_cache_gib(model, n_ctx, "q8_0")
     recurrent = float(model.get("recurrent_state_gib_per_request") or 0.0)
-    ram_budget = _ram_budget_gb(report)
-    candidates = [value for value in reversed(_context_candidates(model, target_context)) if value >= min_context]
-    best_full: dict[str, Any] | None = None
-    best_hybrid: dict[str, Any] | None = None
-
-    def full_plan(n_ctx: int, kv_quant: str) -> dict[str, Any] | None:
-        kv_gb = estimate_kv_cache_gib(model, n_ctx, kv_quant)
-        total = round(runtime_weights + kv_gb + recurrent, 2)
-        if total > safe_budget_gb:
-            return None
-        if budget_basis == "cpu_ram":
-            target = "cpu"
-            n_gpu_layers = 0
-            n_cpu_moe = 0
-            placement = "cpu"
-        else:
-            target = "gpu"
-            n_gpu_layers = 999
-            n_cpu_moe = 0
-            placement = "unified" if device and device.get("unified_memory") else "gpu"
-        return {
-            "quant": variant,
-            "n_ctx": n_ctx,
-            "kv_quant": kv_quant,
-            "kv_cache_gb": kv_gb,
-            "recurrent_state_gb": recurrent,
-            "runtime_weights_gb": runtime_weights,
-            "disk_table_gb": disk_table,
-            "gpu_memory_gb": total if target == "gpu" else 0.0,
-            "ram_memory_gb": total if target == "cpu" else 0.0,
-            "total_memory_gb": total,
-            "target": target,
-            "placement": placement,
-            "n_gpu_layers": n_gpu_layers,
-            "n_cpu_moe": n_cpu_moe,
-            "moe_cache_mib": 0,
-            "hybrid_cpu_fraction": 0.0,
-            "estimated_tps": _estimate_decode_tps(model=model, device=device),
-        }
-
-    def hybrid_plan(n_ctx: int, kv_quant: str) -> dict[str, Any] | None:
-        if budget_basis != "vram" or not device or device.get("unified_memory"):
-            return None
-        if not moe.get("enabled"):
-            return None
-        moe_layers = max(1, int(moe.get("moe_layers") or model.get("layers") or 32))
-        expert_fraction = max(0.05, min(0.95, float(moe.get("expert_fraction") or 0.75)))
-        expert_total = runtime_weights * expert_fraction
-        non_expert = runtime_weights - expert_total
-        per_layer_expert = expert_total / moe_layers
-        kv_gb = estimate_kv_cache_gib(model, n_ctx, kv_quant)
-        gpu_weight_budget = safe_budget_gb - kv_gb - recurrent
-        if gpu_weight_budget <= 0:
-            return None
-        cpu_experts_needed = max(0.0, runtime_weights - gpu_weight_budget)
-        n_cpu_moe = int(math.ceil(cpu_experts_needed / per_layer_expert)) if cpu_experts_needed > 0 else 0
-        n_cpu_moe = max(0, min(moe_layers, n_cpu_moe))
-        if n_cpu_moe <= 0:
-            return None
-        cpu_weights = round(n_cpu_moe * per_layer_expert, 3)
-        gpu_weights = max(non_expert, runtime_weights - cpu_weights)
-        if gpu_weights > gpu_weight_budget + 0.05:
-            # Non-expert weights alone do not fit the GPU budget.
-            return None
-        gpu_total = round(gpu_weights + kv_gb + recurrent, 2)
-        if gpu_total > safe_budget_gb:
-            return None
-        cpu_fraction = cpu_weights / runtime_weights if runtime_weights > 0 else 1.0
-        if cpu_fraction > MAX_HYBRID_CPU_FRACTION:
-            return None
-        ram_required = round(cpu_weights + HYBRID_RUNTIME_OVERHEAD_GB, 2)
-        if ram_required > ram_budget:
-            return None
-        leftover = max(0.0, safe_budget_gb - gpu_total)
-        cache_mib = int(min(2048.0, max(0.0, leftover * 1024.0 * 0.75)))
-        return {
-            "quant": variant,
-            "n_ctx": n_ctx,
-            "kv_quant": kv_quant,
-            "kv_cache_gb": kv_gb,
-            "recurrent_state_gb": recurrent,
-            "runtime_weights_gb": runtime_weights,
-            "disk_table_gb": disk_table,
-            "gpu_memory_gb": gpu_total,
-            "ram_memory_gb": ram_required,
-            "total_memory_gb": round(gpu_total + ram_required, 2),
-            "target": "hybrid",
-            "placement": "hybrid",
-            "n_gpu_layers": 999,
-            "n_cpu_moe": n_cpu_moe,
-            "moe_cache_mib": cache_mib,
-            "hybrid_cpu_fraction": round(cpu_fraction, 3),
-            "estimated_tps": _estimate_decode_tps(model=model, device=device, hybrid_cpu_fraction=cpu_fraction),
-        }
-
-    for kv_quant in ("q8_0", "q4_0"):
-        for n_ctx in candidates:
-            plan = full_plan(n_ctx, kv_quant)
-            if plan is not None and (best_full is None or _candidate_rank(plan, target_context) > _candidate_rank(best_full, target_context)):
-                best_full = plan
-            if allow_hybrid and best_hybrid is None:
-                candidate = hybrid_plan(n_ctx, kv_quant)
-                if candidate is not None:
-                    best_hybrid = candidate
-        if best_full is not None or best_hybrid is not None:
-            break
-    if best_full is not None and best_hybrid is not None:
-        if _candidate_rank(best_hybrid, target_context) > _candidate_rank(best_full, target_context):
-            return best_hybrid
-        return best_full
-    return best_full or best_hybrid
+    total = round(weights + kv_gb + recurrent, 2)
+    if total > safe_budget_gb:
+        return None
+    if budget_basis == "cpu_ram":
+        target = "cpu"
+        placement = "cpu"
+        n_gpu_layers = 0
+        gpu_memory = 0.0
+        ram_memory = total
+    else:
+        target = "gpu"
+        placement = "unified" if device and device.get("unified_memory") else "gpu"
+        n_gpu_layers = 999
+        gpu_memory = total
+        ram_memory = 0.0
+    return {
+        "quant": variant,
+        "n_ctx": n_ctx,
+        "kv_quant": "q8_0",
+        "kv_cache_gb": kv_gb,
+        "recurrent_state_gb": recurrent,
+        "runtime_weights_gb": weights,
+        "gpu_memory_gb": gpu_memory,
+        "ram_memory_gb": ram_memory,
+        "total_memory_gb": total,
+        "target": target,
+        "placement": placement,
+        "n_gpu_layers": n_gpu_layers,
+        "estimated_tps": _estimate_decode_tps(model=model, device=device, target=target),
+    }
 
 
 def _select_llm(
-    report: Any,
     catalog: dict[str, Any],
     *,
     device: dict[str, Any] | None,
     safe_budget_gb: float,
     budget_basis: str,
-    target_context: int,
-    extra_dirs: list[Path] | None = None,
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[str]]:
-    chat_models = (catalog.get("models") or {}).get("chat") or []
-    notes: list[str] = []
-    min_context = MIN_CONTEXT if budget_basis == "cpu_ram" else SMALL_CONTEXT_TARGET
-    fallback_model: dict[str, Any] | None = None
-    fallback_choice: dict[str, Any] | None = None
-    fallback_rank: tuple[int, int, int, int, int] | None = None
-    for model in chat_models:
+    device_capacity_gb: float,
+    context_cap: int,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    chat_models = {
+        str(model.get("id") or ""): model
+        for model in ((catalog.get("models") or {}).get("chat") or [])
+        if isinstance(model, dict)
+    }
+    minimum_context = _minimum_context_for(device_capacity_gb, budget_basis)
+    for model_id in _auto_model_ids(device_capacity_gb, budget_basis):
+        model = chat_models.get(model_id)
+        if model is None:
+            continue
         variants = list(model.get("quantizations") or [])
         variants.sort(
             key=lambda item: (
@@ -384,36 +338,22 @@ def _select_llm(
             ),
             reverse=True,
         )
-        model_choice: dict[str, Any] | None = None
-        model_rank: tuple[int, int, int, int, int] | None = None
+        candidates = [value for value in _context_candidates(model, context_cap) if value >= minimum_context]
+        if not candidates:
+            candidates = [minimum_context]
         for variant in variants:
-            evaluated = _evaluate_variant(
-                report=report,
-                model=model,
-                variant=variant,
-                device=device,
-                safe_budget_gb=safe_budget_gb,
-                budget_basis=budget_basis,
-                allow_hybrid=True,
-                target_context=target_context,
-                min_context=min_context,
-            )
-            if evaluated is None:
-                continue
-            rank = _candidate_rank(evaluated, target_context)
-            if model_rank is None or rank > model_rank:
-                model_choice = evaluated
-                model_rank = rank
-        if model_choice is not None and model_rank is not None:
-            if model_rank[0] == 1:
-                return model, model_choice, notes
-            if fallback_rank is None or model_rank > fallback_rank:
-                fallback_model = model
-                fallback_choice = model_choice
-                fallback_rank = model_rank
-    if fallback_model is not None and fallback_choice is not None:
-        return fallback_model, fallback_choice, notes
-    return None, None, notes
+            for n_ctx in reversed(candidates):
+                plan = _build_candidate_plan(
+                    model=model,
+                    variant=variant,
+                    n_ctx=n_ctx,
+                    safe_budget_gb=safe_budget_gb,
+                    budget_basis=budget_basis,
+                    device=device,
+                )
+                if plan is not None:
+                    return model, plan
+    return None, None
 
 
 def build_hardware_plan(
@@ -430,34 +370,41 @@ def build_hardware_plan(
     if unified:
         budget_basis = "unified"
         total_memory = float((device or {}).get("memory_gb") or getattr(report, "ram_total_gb", 0.0) or 0.0)
-        safe_budget = round(total_memory, 2)
+        available = float(getattr(report, "ram_available_gb", 0.0) or total_memory)
+        headroom = _headroom_gb(available, total_memory)
+        safe_budget = round(max(0.0, available - headroom), 2)
         display_attached = bool(getattr(report, "display_attached", True))
-        device_capacity = safe_budget
+        device_capacity = total_memory
     elif has_gpu:
         budget_basis = "vram"
         vram_total = float(getattr(gpu, "vram_total_gb", 0.0) or 0.0)
         display_attached = bool(getattr(gpu, "is_display_active", False)) or bool(getattr(report, "display_attached", False))
         from backend.hardware.probe import compute_safe_vram_budget_gb
 
-        safe_budget = compute_safe_vram_budget_gb(total_vram_gb=vram_total, display_attached=display_attached)
+        headroom = _headroom_gb(vram_total, vram_total)
+        base_budget = compute_safe_vram_budget_gb(total_vram_gb=vram_total, display_attached=display_attached)
+        safe_budget = round(max(0.0, base_budget - headroom), 2)
         device_capacity = vram_total
     else:
         budget_basis = "cpu_ram"
+        ram_total = float(getattr(report, "ram_total_gb", 0.0) or 0.0)
+        available = float(getattr(report, "ram_available_gb", 0.0) or 0.0)
         from backend.hardware.probe import compute_cpu_ram_budget_gb
 
-        safe_budget = compute_cpu_ram_budget_gb(float(getattr(report, "ram_available_gb", 0.0) or 0.0))
+        headroom = _headroom_gb(available, ram_total)
+        base_budget = compute_cpu_ram_budget_gb(available)
+        safe_budget = round(max(0.0, base_budget - headroom), 2)
         display_attached = bool(getattr(report, "display_attached", False))
-        device_capacity = safe_budget
+        device_capacity = ram_total
 
-    target_context = _target_context_for_capacity(device_capacity)
-    model, evaluated, notes = _select_llm(
-        report,
+    context_cap = _context_cap_for_capacity(device_capacity, budget_basis)
+    model, evaluated = _select_llm(
         catalog,
         device=device,
         safe_budget_gb=safe_budget,
         budget_basis=budget_basis,
-        target_context=target_context,
-        extra_dirs=model_source_dirs,
+        device_capacity_gb=device_capacity,
+        context_cap=context_cap,
     )
     if model is None or evaluated is None:
         raise RuntimeError("No Qwen model in the catalog fits this machine")
@@ -479,35 +426,30 @@ def build_hardware_plan(
         "architecture": model.get("architecture"),
         "parameters_b": model.get("parameters_b"),
         "active_parameters_b": model.get("active_parameters_b"),
-        "moe": model.get("moe") or {"enabled": False},
         "files": copy.deepcopy(variant.get("files") or []),
         "local_path": _resolve_local(first_filename, model_source_dirs),
         "target": evaluated["target"],
         "placement": evaluated["placement"],
         "n_ctx": evaluated["n_ctx"],
+        "context_cap": context_cap,
         "n_gpu_layers": evaluated["n_gpu_layers"],
-        "n_cpu_moe": evaluated["n_cpu_moe"],
-        "moe_cache_mib": evaluated["moe_cache_mib"],
         "cache_type_k": evaluated["kv_quant"],
         "cache_type_v": evaluated["kv_quant"],
         "kv_cache_gb": evaluated["kv_cache_gb"],
         "recurrent_state_gb": evaluated["recurrent_state_gb"],
         "runtime_weights_gb": evaluated["runtime_weights_gb"],
-        "disk_table_gb": evaluated["disk_table_gb"],
         "gpu_memory_gb": evaluated["gpu_memory_gb"],
         "ram_memory_gb": evaluated["ram_memory_gb"],
         "total_memory_gb": evaluated["total_memory_gb"],
-        "hybrid_cpu_fraction": evaluated["hybrid_cpu_fraction"],
         "estimated_tps": evaluated["estimated_tps"],
         "context_candidates": [
             {
                 "n_ctx": n_ctx,
                 "kv_cache_gb": estimate_kv_cache_gib(model, n_ctx, evaluated["kv_quant"]),
             }
-            for n_ctx in _context_candidates(model, target_context)
+            for n_ctx in _context_candidates(model, context_cap)
         ],
     })
-    # Keep the launch-critical filename first for split GGUFs.
     files = llm_entry.get("files") or []
     if files and str(files[0].get("filename") or "") != first_filename:
         llm_entry["filename"] = first_filename
@@ -545,21 +487,22 @@ def build_hardware_plan(
     vlm_raw = vlm_entries[0] if vlm_entries else {}
     vlm = _enrich_role(vlm_raw, "gpu" if has_gpu else "cpu", model_source_dirs)
 
-    if evaluated["target"] == "hybrid":
-        notes.append(
-            f"Qwen4 hybrid plan: {evaluated['n_cpu_moe']} MoE layers on CPU, "
-            f"{evaluated['gpu_memory_gb']} GB GPU + {evaluated['ram_memory_gb']} GB system RAM at {evaluated['n_ctx']} context."
-        )
-        if float(evaluated.get("disk_table_gb") or 0.0) > 0:
-            notes.append(f"About {evaluated['disk_table_gb']} GB of lookup tables stay on disk; keep the model on an SSD.")
+    notes: list[str] = [
+        f"Reserved {headroom:.2f} GB extra memory headroom ({int(_headroom_fraction(device_capacity) * 100)}% of capacity).",
+        f"Context {evaluated['n_ctx']} is the largest fitting step up to the {context_cap} tier cap.",
+    ]
     if policy == "low_memory":
         notes.append("Low-memory policy: indexing uses the GPU for embeddings while the chat model is unloaded; chat is paused during indexing.")
         if device_capacity < HIGH_MEMORY_THRESHOLD_GB:
             notes.append("GPU reranking is disabled below 24 GB VRAM; the CPU reranker is used.")
+        else:
+            notes.append("Auxiliary embedding and reranking models run on CPU to preserve GPU headroom.")
     else:
         notes.append("High-memory policy: the GPU embedding and reranking models stay resident alongside the chat model.")
     if device is None and has_gpu:
         notes.append("No exact GPU catalog match; using detected VRAM only.")
+    if budget_basis == "cpu_ram":
+        notes.append("CPU-only plan: the selected dense model runs without GPU offload.")
 
     return {
         "device": {
@@ -573,6 +516,7 @@ def build_hardware_plan(
         },
         "budget_basis": budget_basis,
         "safe_budget_gb": safe_budget,
+        "memory_headroom_gb": headroom,
         "display_attached": display_attached,
         "selected_gpu_name": getattr(gpu, "name", None),
         "llm": llm_entry,
