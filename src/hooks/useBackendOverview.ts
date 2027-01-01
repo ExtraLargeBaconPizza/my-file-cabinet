@@ -29,6 +29,7 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
   const [testCaseDomains, setTestCaseDomains] = useState<TestCaseDomain[]>([]);
   const [progressStale, setProgressStale] = useState(false);
   const lastSseAtRef = useRef(Date.now());
+  const devModeRef = useRef(false);
 
   const indexingBusy = indexingProgress?.status === "indexing" || indexingProgress?.status === "paused";
   const indexingPaused = indexingProgress?.status === "paused";
@@ -53,7 +54,11 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
         }
       } catch { /* backend starting */ }
       try { setWarnings((await getIngestionWarnings()).warnings || []); } catch { /* backend starting */ }
-      try { setAlerts((await getAlerts()).alerts || []); } catch { /* backend starting */ }
+      if (devModeRef.current) {
+        try { setAlerts((await getAlerts()).alerts || []); } catch { /* backend starting */ }
+      } else {
+        setAlerts([]);
+      }
     }
   };
 
@@ -82,6 +87,11 @@ export function useBackendOverview(refreshHardware: () => Promise<void>) {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [backendOk, runtimeConfig]);
+
+  useEffect(() => {
+    devModeRef.current = runtimeConfig?.profile === "dev";
+    if (!devModeRef.current) setAlerts([]);
+  }, [runtimeConfig?.profile]);
 
   useEffect(() => {
     if (!runtimeConfig?.test_case_selection) {

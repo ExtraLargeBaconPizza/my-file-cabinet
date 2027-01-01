@@ -107,6 +107,7 @@ function AppInner() {
           sessions={chat.sessions}
           activeSessionId={chat.sessionId}
           alerts={alerts}
+          showMemoryWarning={devMode}
           onNewChat={chat.startNewChat}
           onOpenFolders={() => setFoldersOpen(true)}
           onOpenSession={chat.openChat}
