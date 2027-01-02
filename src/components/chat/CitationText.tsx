@@ -10,6 +10,10 @@ type Props = {
   onOpen: (citation: Citation, context?: CitationContext) => void;
 };
 
+type TextPart = { kind: "text"; value: string; bold: boolean };
+type CitePart = { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number };
+type Part = TextPart | CitePart;
+
 function sentenceAroundMarker(text: string, marker: string, index: number): string {
   if (index < 0) return "";
   let start = 0;
@@ -45,38 +49,68 @@ function sentenceAroundMarker(text: string, marker: string, index: number): stri
     .slice(0, 500);
 }
 
+function citationEvidenceKey(citation: Citation): string {
+  const file = citation.file_path
+    ? citation.file_path.toLowerCase()
+    : citation.file_id != null ? `id:${citation.file_id}` : "unknown";
+  const page = citation.page_number ?? 0;
+  const evidence = (citation.chunk_text || citation.snippet || "").replace(/\s+/g, " ").trim().toLowerCase();
+  if (evidence) return `${file}|${page}|text:${evidence}`;
+  if (citation.chunk_id) return `${file}|${page}|chunk:${citation.chunk_id}`;
+  return `${file}|${page}`;
+}
+
 export function CitationText({ text, citations, question, onOpen }: Props) {
   const parts = useMemo(() => {
     const re = /\[\[cite:([^\]]+)\]\]|\*\*/g;
-    const out: Array<
-      | { kind: "text"; value: string; bold: boolean }
-      | { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number; bold: boolean }
-    > = [];
+    const rawParts: Part[] = [];
+    const numbers = new Map<string, number>();
     let last = 0;
-    let number = 0;
+    let nextNumber = 0;
     let bold = false;
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
-      if (match.index > last) out.push({ kind: "text", value: text.slice(last, match.index), bold });
+      if (match.index > last) rawParts.push({ kind: "text", value: text.slice(last, match.index), bold });
       if (match[0] === "**") {
         bold = !bold;
         last = match.index + 2;
         continue;
       }
       const [raw, content] = match;
-      number += 1;
-      out.push({
-        kind: "cite",
-        value: raw,
-        citation: resolveCitation(content, citations),
-        markerIndex: match.index,
-        number,
-        bold,
-      });
+      const citation = resolveCitation(content, citations);
+      const key = citationEvidenceKey(citation);
+      let number = numbers.get(key);
+      if (number === undefined) {
+        nextNumber += 1;
+        number = nextNumber;
+        numbers.set(key, number);
+      }
+      rawParts.push({ kind: "cite", value: raw, citation, markerIndex: match.index, number });
       last = match.index + raw.length;
     }
-    if (last < text.length) out.push({ kind: "text", value: text.slice(last), bold });
-    return out;
+    if (last < text.length) rawParts.push({ kind: "text", value: text.slice(last), bold });
+
+    const collapsed: Part[] = [];
+    for (const part of rawParts) {
+      if (part.kind === "cite") {
+        let previousCite = -1;
+        for (let index = collapsed.length - 1; index >= 0; index--) {
+          const candidate = collapsed[index];
+          if (candidate.kind === "text" && !/\S/.test(candidate.value)) continue;
+          if (candidate.kind === "cite") previousCite = index;
+          break;
+        }
+        if (previousCite >= 0) {
+          const previous = collapsed[previousCite];
+          if (previous.kind === "cite" && previous.number === part.number) {
+            collapsed.splice(previousCite + 1);
+            continue;
+          }
+        }
+      }
+      collapsed.push(part);
+    }
+    return collapsed;
   }, [text, citations]);
 
   return (
