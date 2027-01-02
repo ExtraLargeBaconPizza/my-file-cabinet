@@ -39,6 +39,7 @@ function sentenceAroundMarker(text: string, marker: string, index: number): stri
   return text
     .slice(start, end)
     .replace(/\[\[cite:[^\]]+\]\]/g, " ")
+    .replace(/\*\*/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 500);
@@ -46,39 +47,59 @@ function sentenceAroundMarker(text: string, marker: string, index: number): stri
 
 export function CitationText({ text, citations, question, onOpen }: Props) {
   const parts = useMemo(() => {
-    const re = /\[\[cite:([^\]]+)\]\]/g;
+    const re = /\[\[cite:([^\]]+)\]\]|\*\*/g;
     const out: Array<
-      | { kind: "text"; value: string }
-      | { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number }
+      | { kind: "text"; value: string; bold: boolean }
+      | { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number; bold: boolean }
     > = [];
     let last = 0;
     let number = 0;
+    let bold = false;
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
-      if (match.index > last) out.push({ kind: "text", value: text.slice(last, match.index) });
+      if (match.index > last) out.push({ kind: "text", value: text.slice(last, match.index), bold });
+      if (match[0] === "**") {
+        bold = !bold;
+        last = match.index + 2;
+        continue;
+      }
       const [raw, content] = match;
       number += 1;
-      out.push({ kind: "cite", value: raw, citation: resolveCitation(content, citations), markerIndex: match.index, number });
+      out.push({
+        kind: "cite",
+        value: raw,
+        citation: resolveCitation(content, citations),
+        markerIndex: match.index,
+        number,
+        bold,
+      });
       last = match.index + raw.length;
     }
-    if (last < text.length) out.push({ kind: "text", value: text.slice(last) });
+    if (last < text.length) out.push({ kind: "text", value: text.slice(last), bold });
     return out;
   }, [text, citations]);
 
   return (
     <div className="whitespace-pre-wrap text-[0.9375rem] leading-7 text-ink">
-      {parts.map((part, index) => part.kind === "text" ? <span key={index}>{part.value}</span> : (
-        <button
-          key={index}
-          type="button"
-          onClick={() => onOpen(part.citation, { question, answerSentence: sentenceAroundMarker(text, part.value, part.markerIndex) })}
-          title={baseName(part.citation.file_path || "") || "Open source"}
-          aria-label={`Open source ${part.number}`}
-          className="mx-0.5 inline-flex items-center rounded px-0.5 align-baseline text-[0.875rem] leading-none text-muted transition-colors hover:bg-hover hover:text-ink"
-        >
-          [{part.number}]
-        </button>
-      ))}
+      {parts.map((part, index) => {
+        if (part.kind === "text") {
+          return part.bold
+            ? <strong key={index} className="font-semibold text-ink">{part.value}</strong>
+            : <span key={index}>{part.value}</span>;
+        }
+        return (
+          <button
+            key={index}
+            type="button"
+            onClick={() => onOpen(part.citation, { question, answerSentence: sentenceAroundMarker(text, part.value, part.markerIndex) })}
+            title={baseName(part.citation.file_path || "") || "Open source"}
+            aria-label={`Open source ${part.number}`}
+            className="mx-0.5 inline-flex items-center rounded-md border border-line bg-panel px-1 py-0.5 align-baseline font-mono text-[0.6875rem] leading-none text-muted transition-colors hover:border-subtle hover:bg-hover hover:text-ink"
+          >
+            [{part.number}]
+          </button>
+        );
+      })}
     </div>
   );
 }
