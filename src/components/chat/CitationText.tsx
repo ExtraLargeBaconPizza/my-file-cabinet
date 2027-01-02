@@ -14,6 +14,20 @@ type TextPart = { kind: "text"; value: string; bold: boolean };
 type CitePart = { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number };
 type Part = TextPart | CitePart;
 
+type Block = { text: string; start: number };
+
+type CitationMatch = {
+  raw: string;
+  localIndex: number;
+  start: number;
+  citation: Citation;
+  number: number;
+};
+
+const CITATION_SOURCE = "\\[\\[cite:([^\\]]+)\\]\\]";
+const TOKEN_SOURCE = `${CITATION_SOURCE}|\\*\\*`;
+const LIST_LINE_RE = /^\s*(?:[*+-]|\d+[.)])\s+/;
+
 function sentenceAroundMarker(text: string, marker: string, index: number): string {
   if (index < 0) return "";
   let start = 0;
@@ -60,57 +74,151 @@ function citationEvidenceKey(citation: Citation): string {
   return `${file}|${page}`;
 }
 
+function splitBlocks(text: string): Block[] {
+  const lines = text.split("\n");
+  const blocks: Block[] = [];
+  let current: string[] = [];
+  let currentStart = 0;
+  let offset = 0;
+  const flush = () => {
+    if (!current.length) return;
+    blocks.push({ text: current.join("\n"), start: currentStart });
+    current = [];
+  };
+  for (const line of lines) {
+    const lineStart = offset;
+    offset += line.length + 1;
+    if (!line.trim()) {
+      flush();
+      blocks.push({ text: line, start: lineStart });
+      continue;
+    }
+    if (LIST_LINE_RE.test(line)) {
+      flush();
+      blocks.push({ text: line, start: lineStart });
+      continue;
+    }
+    if (!current.length) currentStart = lineStart;
+    current.push(line);
+  }
+  flush();
+  return blocks;
+}
+
+function collapseAdjacentCitations(parts: Part[]): Part[] {
+  const collapsed: Part[] = [];
+  for (const part of parts) {
+    if (part.kind === "cite") {
+      let previousCite = -1;
+      for (let index = collapsed.length - 1; index >= 0; index--) {
+        const candidate = collapsed[index];
+        if (candidate.kind === "text" && !/\S/.test(candidate.value)) continue;
+        if (candidate.kind === "cite") previousCite = index;
+        break;
+      }
+      if (previousCite >= 0) {
+        const previous = collapsed[previousCite];
+        if (previous.kind === "cite" && previous.number === part.number) {
+          collapsed.splice(previousCite + 1);
+          continue;
+        }
+      }
+    }
+    collapsed.push(part);
+  }
+  return collapsed;
+}
+
 export function CitationText({ text, citations, question, onOpen }: Props) {
   const parts = useMemo(() => {
-    const re = /\[\[cite:([^\]]+)\]\]|\*\*/g;
-    const rawParts: Part[] = [];
+    const blocks = splitBlocks(text);
     const numbers = new Map<string, number>();
-    let last = 0;
     let nextNumber = 0;
-    let bold = false;
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(text)) !== null) {
-      if (match.index > last) rawParts.push({ kind: "text", value: text.slice(last, match.index), bold });
-      if (match[0] === "**") {
-        bold = !bold;
-        last = match.index + 2;
-        continue;
-      }
-      const [raw, content] = match;
-      const citation = resolveCitation(content, citations);
-      const key = citationEvidenceKey(citation);
-      let number = numbers.get(key);
-      if (number === undefined) {
-        nextNumber += 1;
-        number = nextNumber;
-        numbers.set(key, number);
-      }
-      rawParts.push({ kind: "cite", value: raw, citation, markerIndex: match.index, number });
-      last = match.index + raw.length;
-    }
-    if (last < text.length) rawParts.push({ kind: "text", value: text.slice(last), bold });
+    const allParts: Part[] = [];
 
-    const collapsed: Part[] = [];
-    for (const part of rawParts) {
-      if (part.kind === "cite") {
-        let previousCite = -1;
-        for (let index = collapsed.length - 1; index >= 0; index--) {
-          const candidate = collapsed[index];
-          if (candidate.kind === "text" && !/\S/.test(candidate.value)) continue;
-          if (candidate.kind === "cite") previousCite = index;
-          break;
-        }
-        if (previousCite >= 0) {
-          const previous = collapsed[previousCite];
-          if (previous.kind === "cite" && previous.number === part.number) {
-            collapsed.splice(previousCite + 1);
-            continue;
+    const parseBlock = (block: Block, matches: CitationMatch[], keepOnlyLast: boolean): Part[] => {
+      let content = block.text;
+      let queue = matches;
+      if (keepOnlyLast && matches.length > 1) {
+        for (let index = matches.length - 2; index >= 0; index--) {
+          const match = matches[index];
+          let start = match.localIndex;
+          let end = start + match.raw.length;
+          const previous = content[start - 1] ?? "";
+          const next = content[end] ?? "";
+          if (/[A-Za-z0-9]/.test(previous) && /[A-Za-z0-9]/.test(next)) {
+            content = `${content.slice(0, start)} ${content.slice(end)}`;
+          } else if ((previous === " " || previous === "\t") && (/[.,;:!?]/.test(next) || next === " " || next === "\t" || next === "")) {
+            start -= 1;
+            content = content.slice(0, start) + content.slice(end);
+          } else if ((next === " " || next === "\t") && (start === 0 || /\s/.test(previous))) {
+            end += 1;
+            content = content.slice(0, start) + content.slice(end);
+          } else {
+            content = content.slice(0, start) + content.slice(end);
           }
         }
+        queue = [matches[matches.length - 1]];
       }
-      collapsed.push(part);
-    }
-    return collapsed;
+
+      const blockParts: Part[] = [];
+      const re = new RegExp(TOKEN_SOURCE, "g");
+      let last = 0;
+      let bold = false;
+      let citeCursor = 0;
+      let token: RegExpExecArray | null;
+      while ((token = re.exec(content)) !== null) {
+        if (token.index > last) blockParts.push({ kind: "text", value: content.slice(last, token.index), bold });
+        if (token[0] === "**") {
+          bold = !bold;
+          last = token.index + 2;
+          continue;
+        }
+        const info = queue[citeCursor];
+        citeCursor += 1;
+        if (info) {
+          blockParts.push({
+            kind: "cite",
+            value: token[0],
+            citation: info.citation,
+            markerIndex: info.start,
+            number: info.number,
+          });
+        }
+        last = token.index + token[0].length;
+      }
+      if (last < content.length) blockParts.push({ kind: "text", value: content.slice(last), bold });
+      return blockParts;
+    };
+
+    blocks.forEach((block, blockIndex) => {
+      if (blockIndex > 0) allParts.push({ kind: "text", value: "\n", bold: false });
+      const matches: CitationMatch[] = [];
+      const citeRe = new RegExp(CITATION_SOURCE, "g");
+      let match: RegExpExecArray | null;
+      while ((match = citeRe.exec(block.text)) !== null) {
+        const citation = resolveCitation(match[1], citations);
+        const key = citationEvidenceKey(citation);
+        let number = numbers.get(key);
+        if (number === undefined) {
+          nextNumber += 1;
+          number = nextNumber;
+          numbers.set(key, number);
+        }
+        matches.push({
+          raw: match[0],
+          localIndex: match.index,
+          start: block.start + match.index,
+          citation,
+          number,
+        });
+      }
+      const uniqueNumbers = new Set(matches.map((item) => item.number));
+      const blockParts = parseBlock(block, matches, uniqueNumbers.size === 1);
+      allParts.push(...collapseAdjacentCitations(blockParts));
+    });
+
+    return allParts;
   }, [text, citations]);
 
   return (
