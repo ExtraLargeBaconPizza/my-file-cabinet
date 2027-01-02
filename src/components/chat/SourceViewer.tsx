@@ -98,19 +98,14 @@ export function SourceViewer({ source, onClose }: Props) {
         </div>
         {evidenceText ? (
           <div className="mb-4 rounded-xl border border-line bg-panel p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-              {excerpt.matched ? <div className="text-[10px] text-muted">Highlighted where this answer was sourced</div> : null}
-            </div>
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
             <div className="whitespace-pre-wrap text-sm leading-6 text-ink">
               {excerpt.segments.map((segment, index) => {
-                if (!segment.sentence && !segment.term) return <span key={index}>{segment.text}</span>;
+                if (!segment.sentence) return <span key={index}>{segment.text}</span>;
                 return (
                   <mark
                     key={index}
-                    className={segment.term
-                      ? "rounded-sm bg-brand/20 px-0.5 font-medium text-ink"
-                      : "rounded-sm bg-brand/10 px-0.5 text-ink"}
+                    className={segment.term ? "bg-brand font-semibold text-onbrand box-decoration-clone" : "bg-brand text-onbrand box-decoration-clone"}
                   >
                     {segment.text}
                   </mark>
