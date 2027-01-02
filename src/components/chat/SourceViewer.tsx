@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { previewFile } from "../../lib/api";
 import type { ActiveSource } from "../../lib/chat";
 import { baseName } from "../../lib/constants";
@@ -30,6 +30,68 @@ function renderSegments(segments: EvidenceSegment[]) {
       </mark>
     );
   });
+}
+
+function AnimatedEvidence({
+  canExpand,
+  collapsed,
+  expanded,
+}: {
+  canExpand: boolean;
+  collapsed: ReactNode;
+  expanded: ReactNode;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const previousExpanded = useRef(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [height, setHeight] = useState<number | "auto">("auto");
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const content = contentRef.current;
+    if (!frame || !content || previousExpanded.current === isExpanded) return;
+    previousExpanded.current = isExpanded;
+    const targetHeight = Math.ceil(content.getBoundingClientRect().height);
+    if (Math.abs(targetHeight - frame.getBoundingClientRect().height) < 0.5) {
+      setHeight("auto");
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => setHeight(targetHeight));
+    return () => window.cancelAnimationFrame(raf);
+  }, [isExpanded]);
+
+  const toggle = () => {
+    if (!canExpand) return;
+    const frame = frameRef.current;
+    if (!frame) return;
+    setHeight(frame.getBoundingClientRect().height);
+    setIsExpanded((value) => !value);
+  };
+
+  return (
+    <div>
+      <div
+        ref={frameRef}
+        className="overflow-hidden transition-[height] duration-300 ease-out"
+        style={{ height: height === "auto" ? "auto" : `${height}px` }}
+        onTransitionEnd={(event) => {
+          if (event.target === frameRef.current && event.propertyName === "height") setHeight("auto");
+        }}
+      >
+        <div ref={contentRef}>{isExpanded ? expanded : collapsed}</div>
+      </div>
+      {canExpand ? (
+        <button
+          type="button"
+          onClick={toggle}
+          className="mt-2 rounded text-[11px] font-medium text-muted underline underline-offset-4 transition-colors hover:text-ink focus:outline-none focus-visible:ring-1 focus-visible:ring-line"
+        >
+          {isExpanded ? "Show less" : "Show more"}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function SourceViewer({ source, onClose }: Props) {
@@ -86,12 +148,10 @@ export function SourceViewer({ source, onClose }: Props) {
 function SourceViewerContent({ source, width, onClose }: { source: ActiveSource; width: number | null; onClose: () => void }) {
   const { citation, context } = source;
   const [preview, setPreview] = useState<any>(null);
-  const [expandedEvidence, setExpandedEvidence] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setExpandedEvidence(false);
     setOpenError(null);
     setPreview(null);
     if (citation.chunk_text) return () => { cancelled = true; };
@@ -178,26 +238,12 @@ function SourceViewerContent({ source, width, onClose }: { source: ActiveSource;
         {evidenceText ? (
           <div className="mb-4 rounded-xl border border-line bg-panel p-3">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-            <div
-              className="grid transition-[grid-template-rows] duration-300 ease-out"
-              style={{ gridTemplateRows: expandedEvidence ? "0fr 1fr" : "1fr 0fr" }}
-            >
-              <div className={expandedEvidence ? "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200" : "min-h-0 overflow-hidden opacity-100 transition-opacity duration-200"} aria-hidden={expandedEvidence}>
-                <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(collapsedExcerpt.segments)}</div>
-              </div>
-              <div className={expandedEvidence ? "min-h-0 overflow-hidden opacity-100 transition-opacity duration-200" : "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200"} aria-hidden={!expandedEvidence}>
-                <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(expandedExcerpt.segments)}</div>
-              </div>
-            </div>
-            {canExpand ? (
-              <button
-                type="button"
-                onClick={() => setExpandedEvidence((value) => !value)}
-                className="mt-2 rounded text-[11px] font-medium text-muted underline underline-offset-4 transition-colors hover:text-ink focus:outline-none focus-visible:ring-1 focus-visible:ring-line"
-              >
-                {expandedEvidence ? "Show less" : "Show more"}
-              </button>
-            ) : null}
+            <AnimatedEvidence
+              key={`${citation.file_id ?? ""}:${citation.chunk_id ?? ""}:${citation.file_path ?? ""}`}
+              canExpand={canExpand}
+              collapsed={<div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(collapsedExcerpt.segments)}</div>}
+              expanded={<div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(expandedExcerpt.segments)}</div>}
+            />
           </div>
         ) : !preview ? (
           <div className="text-xs text-muted">Loading matched evidence...</div>
