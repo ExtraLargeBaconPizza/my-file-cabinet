@@ -52,28 +52,50 @@ export function useChatController(backendOk: boolean) {
     chatAbortRef.current?.abort();
   };
 
-  const runChat = async (text: string, options?: { effort?: "standard" | "deep" }) => {
+  const runChat = async (text: string, options?: { effort?: "standard" | "deep"; replaceAssistantId?: string }) => {
     const cleanText = text.trim();
     if (!cleanText || busy) return;
     const effort = options?.effort || "standard";
+    const replaceTarget = options?.replaceAssistantId
+      ? messages.find((message) => message.id === options.replaceAssistantId)
+      : undefined;
+    const replaceAssistantId = replaceTarget?.id;
+    const replacePersistedId = replaceTarget?.persistedId;
     const devCase = devCasesRef.current[cleanText];
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", text: cleanText };
-    const assistantId = crypto.randomUUID();
-    setMessages((current) => [
-      ...current,
-      userMsg,
-      {
-        id: assistantId,
-        role: "assistant",
+    const assistantId = replaceAssistantId || crypto.randomUUID();
+    if (replaceAssistantId) {
+      setMessages((current) => current.map((message) => message.id === replaceAssistantId ? {
+        ...message,
         text: "",
         citations: [],
         thinking: "",
         streaming: true,
-        question: cleanText,
-        devCaseId: devCase?.id,
-        devExpectedAnswer: devCase ? devCase.expected_answer ?? null : undefined,
-      },
-    ]);
+        question: message.question || cleanText,
+        confidence: undefined,
+        route: undefined,
+        durationSeconds: undefined,
+        devGrade: undefined,
+        failed: false,
+        error: undefined,
+      } : message));
+    } else {
+      setMessages((current) => [
+        ...current,
+        userMsg,
+        {
+          id: assistantId,
+          role: "assistant",
+          text: "",
+          citations: [],
+          thinking: "",
+          streaming: true,
+          question: cleanText,
+          devCaseId: devCase?.id,
+          devExpectedAnswer: devCase ? devCase.expected_answer ?? null : undefined,
+        },
+      ]);
+    }
     const controller = new AbortController();
     chatAbortRef.current = controller;
     const requestId = crypto.randomUUID();
@@ -87,12 +109,13 @@ export function useChatController(backendOk: boolean) {
     let routeMeta: RouteMeta | undefined;
     let confidence: ConfidenceInfo | undefined;
     let durationSeconds: number | undefined;
+    let persistedId: number | undefined = replacePersistedId;
     let cancelled = false;
     let failed = false;
     let failureError = "";
     let devGrade: DevGrade | null | undefined;
     try {
-      for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId, effort }, controller.signal)) {
+      for await (const event of streamChat({ message: cleanText, session_id: sessionId, request_id: requestId, effort, replace_message_id: replacePersistedId }, controller.signal)) {
         if (chatAbortRef.current !== controller) {
           cancelled = true;
           break;
@@ -123,6 +146,7 @@ export function useChatController(backendOk: boolean) {
           if (event.data?.session_id) setSessionId(event.data.session_id);
           if (event.data?.title) setChatTitle(String(event.data.title));
           if (typeof event.data?.duration_seconds === "number") durationSeconds = event.data.duration_seconds;
+          if (typeof event.data?.assistant_message_id === "number") persistedId = event.data.assistant_message_id;
           if (event.data?.cancelled) cancelled = true;
           if (event.data?.ok === false && !event.data?.cancelled) {
             failed = true;
@@ -131,7 +155,7 @@ export function useChatController(backendOk: boolean) {
           if (!event.data?.cancelled) void refreshSessions();
         }
         const streaming = event.type !== "done" && !event.data?.cancelled;
-        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, text: answer, thinking, citations, streaming, confidence, route: routeMeta, durationSeconds } : message));
+        setMessages((current) => current.map((message) => message.id === assistantId ? { ...message, persistedId: persistedId ?? message.persistedId, text: answer, thinking, citations, streaming, confidence, route: routeMeta, durationSeconds } : message));
       }
       if (!cancelled && !failed && devCase && answer.trim()) {
         try {
@@ -161,10 +185,11 @@ export function useChatController(backendOk: boolean) {
       setMessages((current) => current.map((message) => {
         if (message.id !== assistantId) return message;
         if (failed) {
-          return { ...message, text: "", streaming: false, failed: true, error: failureError };
+          return { ...message, persistedId: persistedId ?? message.persistedId, text: "", streaming: false, failed: true, error: failureError };
         }
         return {
           ...message,
+          persistedId: persistedId ?? message.persistedId,
           text: message.text || (cancelled ? "Stopped." : message.text),
           streaming: false,
           devGrade: devGrade ?? message.devGrade,
@@ -179,7 +204,7 @@ export function useChatController(backendOk: boolean) {
     const target = messages.find((message) => message.id === assistantId);
     const prompt = target?.question;
     if (!prompt) return;
-    await runChat(prompt, { effort: "deep" });
+    await runChat(prompt, { effort: "deep", replaceAssistantId: assistantId });
   };
 
   const onSend = async () => {
@@ -230,6 +255,7 @@ export function useChatController(backendOk: boolean) {
         const devCase = message.role === "assistant" ? devCasesRef.current[lastQuestion] : undefined;
         return {
           id: `history-${message.id ?? index}`,
+          persistedId: message.role === "assistant" && typeof message.id === "number" ? message.id : undefined,
           role: message.role === "assistant" ? "assistant" : "user",
           text: message.content || "",
           citations: message.citations || [],

@@ -180,7 +180,7 @@ class RAGService:
         data["duration_seconds"] = round(time.monotonic() - started, 2)
         return RagEvent("done", data)
 
-    async def answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[RagEvent]:
+    async def answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard", replace_message_id: int | None = None) -> AsyncIterator[RagEvent]:
         started = time.monotonic()
         async for event in self._answer_stream_events(
             message=message,
@@ -188,20 +188,24 @@ class RAGService:
             filters=filters,
             cancel_check=cancel_check,
             effort=effort,
+            replace_message_id=replace_message_id,
         ):
             yield self._tag_done_duration(event, started)
 
-    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[str]:
+    async def answer_stream(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard", replace_message_id: int | None = None) -> AsyncIterator[str]:
         async for event in self.answer_stream_events(
             message=message,
             session_id=session_id,
             filters=filters,
             cancel_check=cancel_check,
             effort=effort,
+            replace_message_id=replace_message_id,
         ):
             yield event.to_sse()
 
-    async def _answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard") -> AsyncIterator[RagEvent]:
+    async def _answer_stream_events(self, *, message: str, session_id: int | None = None, filters: dict[str, Any] | None = None, cancel_check: Callable[[], bool] | None = None, effort: str = "standard", replace_message_id: int | None = None) -> AsyncIterator[RagEvent]:
+        if hasattr(self.context_manager, "replace_message_id"):
+            self.context_manager.replace_message_id = replace_message_id
         cancelled = cancel_check or (lambda: False)
         effort_name = "deep" if str(effort or "").strip().lower() == "deep" else "standard"
         deep = effort_name == "deep"

@@ -13,7 +13,6 @@ type Props = {
 };
 
 export function ChatMessageList({ messages, busy, statusLine, onOpenCitation, onDeeperSearch }: Props) {
-  const lastMessageId = messages.length ? messages[messages.length - 1]?.id : undefined;
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,7 +40,7 @@ export function ChatMessageList({ messages, busy, statusLine, onOpenCitation, on
                     ) : message.streaming && !message.text ? (
                       <div className="flex min-w-0 items-center gap-2 py-0.5 text-sm text-muted" aria-live="polite">
                         <LoaderIcon className="h-4 w-4 shrink-0 animate-spin" />
-                        <span className="min-w-0 truncate">{message.id === lastMessageId && statusLine ? statusLine : "Thinking..."}</span>
+                        <span className="min-w-0 truncate">{statusLine || "Thinking..."}</span>
                       </div>
                     ) : (
                       <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} question={message.question} onOpen={onOpenCitation} />

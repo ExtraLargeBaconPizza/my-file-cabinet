@@ -45,6 +45,7 @@ export type ActiveSource = {
 
 export type ChatMessage = {
   id: string;
+  persistedId?: number;
   role: "user" | "assistant";
   text: string;
   question?: string;

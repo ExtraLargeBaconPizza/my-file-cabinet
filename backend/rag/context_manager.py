@@ -9,10 +9,12 @@ from typing import Any
 from backend.storage.sqlite_store import (
     add_chat_message,
     get_chat_session_summary,
+    get_chat_turn_pair_ids,
     get_connection,
     get_or_create_chat_session,
     get_setting,
     list_chat_messages,
+    replace_chat_turn,
     upsert_chat_session_summary,
 )
 
@@ -57,6 +59,7 @@ class ContextManager:
     def __init__(self, *, sqlite_path=None, llm=None):
         self.sqlite_path = sqlite_path
         self.llm = llm
+        self.replace_message_id: int | None = None
 
     def _budget(self, n_ctx: int) -> ContextBudget:
         n_ctx = max(2048, int(n_ctx or 8192))
@@ -167,6 +170,10 @@ class ContextManager:
             session = get_or_create_chat_session(conn, session_id)
             sid = int(session["id"])
             history = list_chat_messages(conn, sid)
+            if self.replace_message_id is not None:
+                excluded = get_chat_turn_pair_ids(conn, sid, int(self.replace_message_id))
+                if excluded:
+                    history = [row for row in history if int(row.get("id") or 0) not in excluded]
             user_profile = str(get_setting(conn, "user_profile", "") or "").strip()
             return sid, history, user_profile
         finally:
@@ -370,14 +377,26 @@ class ContextManager:
     ) -> None:
         conn = get_connection(self.sqlite_path) if self.sqlite_path else get_connection()
         try:
-            add_chat_message(conn, session_id=session_id, role="user", content=user_message, citations=None)
-            add_chat_message(
-                conn,
-                session_id=session_id,
-                role="assistant",
-                content=assistant_message,
-                citations=citations or [],
-                metadata=assistant_metadata,
-            )
+            replaced = False
+            if self.replace_message_id is not None:
+                replaced = replace_chat_turn(
+                    conn,
+                    session_id=session_id,
+                    assistant_message_id=int(self.replace_message_id),
+                    user_message=user_message,
+                    assistant_message=assistant_message,
+                    citations=citations or [],
+                    metadata=assistant_metadata,
+                )
+            if not replaced:
+                add_chat_message(conn, session_id=session_id, role="user", content=user_message, citations=None)
+                add_chat_message(
+                    conn,
+                    session_id=session_id,
+                    role="assistant",
+                    content=assistant_message,
+                    citations=citations or [],
+                    metadata=assistant_metadata,
+                )
         finally:
             conn.close()

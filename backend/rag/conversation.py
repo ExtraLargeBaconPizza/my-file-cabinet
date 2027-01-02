@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from backend.storage.sqlite_store import (
     get_chat_session,
+    get_chat_turn_pair_ids,
     get_connection,
     list_chat_messages,
     list_recent_chat_messages,
@@ -44,7 +45,14 @@ def _save_title(svc, session_id: int, title: str) -> None:
 def _load_followup_messages(svc, session_id: int) -> list[dict[str, Any]]:
     conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
     try:
-        return list_recent_chat_messages(conn, int(session_id), limit=8)
+        rows = list_recent_chat_messages(conn, int(session_id), limit=8)
+        context_manager = getattr(svc, "context_manager", None)
+        replace_id = getattr(context_manager, "replace_message_id", None) if context_manager is not None else None
+        if replace_id is not None:
+            excluded = get_chat_turn_pair_ids(conn, int(session_id), int(replace_id))
+            if excluded:
+                rows = [row for row in rows if int(row.get("id") or 0) not in excluded]
+        return rows
     finally:
         conn.close()
 
