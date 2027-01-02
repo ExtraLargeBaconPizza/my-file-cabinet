@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import type { Citation } from "../../lib/api";
 import { resolveCitation, type CitationContext } from "../../lib/chat";
 import { baseName } from "../../lib/constants";
-import { FileTextIcon } from "../ui";
 
 type Props = {
   text: string;
@@ -11,14 +10,7 @@ type Props = {
   onOpen: (citation: Citation, context?: CitationContext) => void;
 };
 
-function citationSourceKey(citation: Citation): string {
-  const path = (citation.file_path || "").toLowerCase();
-  const identity = path || (citation.file_id != null ? `id:${citation.file_id}` : `chunk:${citation.chunk_id || ""}`);
-  return `${identity}|${citation.page_number ?? 0}`;
-}
-
-function sentenceAroundMarker(text: string, marker: string): string {
-  const index = text.indexOf(marker);
+function sentenceAroundMarker(text: string, marker: string, index: number): string {
   if (index < 0) return "";
   let start = 0;
   for (let i = index - 1; i >= 0; i--) {
@@ -55,19 +47,18 @@ function sentenceAroundMarker(text: string, marker: string): string {
 export function CitationText({ text, citations, question, onOpen }: Props) {
   const parts = useMemo(() => {
     const re = /\[\[cite:([^\]]+)\]\]/g;
-    const out: Array<{ kind: "text"; value: string } | { kind: "cite"; value: string; citation: Citation }> = [];
-    const seen = new Set<string>();
+    const out: Array<
+      | { kind: "text"; value: string }
+      | { kind: "cite"; value: string; citation: Citation; markerIndex: number; number: number }
+    > = [];
     let last = 0;
+    let number = 0;
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
       if (match.index > last) out.push({ kind: "text", value: text.slice(last, match.index) });
       const [raw, content] = match;
-      const citation = resolveCitation(content, citations);
-      const key = citationSourceKey(citation);
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push({ kind: "cite", value: raw, citation });
-      }
+      number += 1;
+      out.push({ kind: "cite", value: raw, citation: resolveCitation(content, citations), markerIndex: match.index, number });
       last = match.index + raw.length;
     }
     if (last < text.length) out.push({ kind: "text", value: text.slice(last) });
@@ -80,12 +71,12 @@ export function CitationText({ text, citations, question, onOpen }: Props) {
         <button
           key={index}
           type="button"
-          onClick={() => onOpen(part.citation, { question, answerSentence: sentenceAroundMarker(text, part.value) })}
-          className="mx-1 inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 align-baseline text-[11px] text-muted transition-colors hover:bg-hover hover:text-ink"
+          onClick={() => onOpen(part.citation, { question, answerSentence: sentenceAroundMarker(text, part.value, part.markerIndex) })}
+          title={baseName(part.citation.file_path || "") || "Open source"}
+          aria-label={`Open source ${part.number}`}
+          className="mx-0.5 inline-flex items-center rounded px-0.5 align-baseline text-[0.875rem] leading-none text-muted transition-colors hover:bg-hover hover:text-ink"
         >
-          <FileTextIcon className="h-3 w-3" />
-          {part.citation.file_path ? baseName(part.citation.file_path) : "Source"}
-          {part.citation.page_number && part.citation.page_number > 0 ? <span className="opacity-70">p.{part.citation.page_number}</span> : null}
+          [{part.number}]
         </button>
       ))}
     </div>
