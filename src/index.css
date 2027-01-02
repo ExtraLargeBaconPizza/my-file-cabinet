@@ -72,6 +72,7 @@ button:disabled, input:disabled, select:disabled { opacity: 0.5; }
   * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
 
+.scrollbar-stable { scrollbar-gutter: stable; }
 .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
 .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
 .scrollbar-thin::-webkit-scrollbar-thumb { background: rgb(var(--c-line)); border-radius: 999px; }

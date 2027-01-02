@@ -218,7 +218,7 @@ function SourceViewerContent({ source, width, onClose }: { source: ActiveSource;
           <XIcon className="h-4 w-4" />
         </IconButton>
       </div>
-      <div className="scrollbar-thin flex-1 overflow-auto p-4">
+      <div className="scrollbar-thin scrollbar-stable flex-1 overflow-auto p-4">
         <div className="mb-4 rounded-xl border border-line bg-panel p-3">
           <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Source</div>
           {sourcePath ? (
