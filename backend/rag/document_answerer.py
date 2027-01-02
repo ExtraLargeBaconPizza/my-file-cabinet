@@ -553,16 +553,16 @@ async def _stream_context_answer(
     })
 
 
-async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard") -> AsyncIterator[RagEvent]:
+async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, Any], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "off", effort: str = "standard", resolved_query: str | None = None) -> AsyncIterator[RagEvent]:
     from backend.rag.answer_policy import detect_question_shape, is_summarization_question
 
     deep = str(effort or "").strip().lower() == "deep"
     summarizing = is_summarization_question(message) or detect_question_shape(message) == "summarization"
     yield RagEvent("status", {"message": "Searching local documents..."})
-    retrieval_query = await svc._rewrite_followup_query(message, session_id, cancel_check)
+    retrieval_query = resolved_query or await svc._rewrite_followup_query(message, session_id, cancel_check)
     if deep:
         yield RagEvent("status", {"message": "Searching more broadly with alternative queries..."})
-        result = await svc._deep_document_retrieval(message, retrieval_query, filters, preset, cancel_check)
+        result = await svc._deep_document_retrieval(retrieval_query, retrieval_query, filters, preset, cancel_check)
     elif summarizing:
         result = await svc._summarization_retrieval(message, retrieval_query, filters, preset, deep=False)
     else:
@@ -584,7 +584,7 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
         if scoped_result.get("chunks"):
             result = scoped_result
             hits = scoped_result["chunks"]
-    hits = _scope_hits_to_named_document(message, hits)
+    hits = _scope_hits_to_named_document(retrieval_query, hits)
     citations = svc._citations_from_hits(hits, 16 if (deep or summarizing) else 8)
     best_rerank = result.get("best_rerank_score")
     if best_rerank is None and hits:
@@ -642,13 +642,13 @@ async def _stream_direct_lookup(svc, message: str, preset, filters: dict[str, An
         yield event
 
 
-async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard") -> AsyncIterator[RagEvent]:
+async def _stream_multihop(svc, message: str, preset, filters: dict[str, Any], subqueries: list[str], *, session_id: int | None, cancel_check: Callable[[], bool] = lambda: False, thinking_level: str = "full", effort: str = "standard", resolved_query: str | None = None) -> AsyncIterator[RagEvent]:
     deep = str(effort or "").strip().lower() == "deep"
     effective_level = "full" if deep or thinking_level not in {"brief", "full"} else thinking_level
     yield RagEvent("status", {"message": "Decomposing query and running multihop retrieval..."})
     if subqueries:
         yield RagEvent("status", {"message": f"Searching {min(len(subqueries),4)} sub-questions in parallel..."})
-    retrieval_query = await svc._rewrite_followup_query(message, session_id, cancel_check)
+    retrieval_query = resolved_query or await svc._rewrite_followup_query(message, session_id, cancel_check)
     result = await svc.agent.run(query=retrieval_query, filters=filters, preset=preset, seed_subqueries=subqueries, deep=deep)
     if cancel_check():
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})

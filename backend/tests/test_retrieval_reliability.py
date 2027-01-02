@@ -9,6 +9,8 @@ from backend.ingestion.indexer import LocalEmbedder, chunk_parse_blocks
 from backend.rag.prompts import get_domain_preset
 from backend.rag.retriever import HybridRetriever, LocalReranker, _dedupe_candidate_texts
 from backend.rag.document_answerer import _citations_from_hits
+from backend.rag.events import RagEvent
+from backend.rag.router import RouteDecision
 from backend.rag.service import RAGService
 from backend.storage.lancedb_store import init_lancedb, open_chunks_table
 from backend.storage.sqlite_store import add_chat_message, get_connection, init_sqlite
@@ -318,7 +320,133 @@ def test_followup_query_rewrite_falls_back_when_llm_fails(tmp_path: Path):
         add_chat_message(conn, session_id=sid, role="user", content="Earlier question")
     finally:
         conn.close()
-    assert asyncio.run(svc._rewrite_followup_query("What about it?", sid, lambda: False)) == "What about it?"
+    assert asyncio.run(svc._rewrite_followup_query("What about it?", sid, lambda: False)) == "Earlier question — What about it?"
+
+
+def test_followup_history_uses_latest_messages_in_chronological_order(tmp_path: Path):
+    from backend.rag.conversation import _load_followup_messages
+
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    svc = RAGService(llm=_RewriteLLM(), sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None)
+    contents = [
+        ("user", f"Old question {index}")
+        if index % 2 == 0 else ("assistant", f"Old answer {index}")
+        for index in range(10)
+    ] + [
+        ("user", "Which SEC form type (8-K or 10-K) contained the TEMPORARY LEASE AGREEMENT (ANADARKO) exhibit?"),
+        ("assistant", "It was contained in a 10-K form. [[cite:1:1:c1]]"),
+    ]
+    conn = get_connection(db)
+    try:
+        for role, content in contents:
+            add_chat_message(conn, session_id=sid, role=role, content=content)
+    finally:
+        conn.close()
+    rows = _load_followup_messages(svc, sid)
+    assert len(rows) == 8
+    assert [row["content"] for row in rows] == [content for _, content in contents[-8:]]
+    assert rows[-2]["role"] == "user"
+    assert "SEC form type" in rows[-2]["content"]
+    assert rows[-1]["role"] == "assistant"
+
+
+def test_followup_rewrite_prioritizes_latest_exchange(tmp_path: Path):
+    class CaptureLLM:
+        enabled = True
+
+        def __init__(self):
+            self.user_prompt = ""
+
+        async def chat_completion(self, **kwargs):
+            self.user_prompt = kwargs["messages"][1]["content"]
+
+            class R:
+                content = "What does the 10-K form answer mean?"
+
+            return R()
+
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    llm = CaptureLLM()
+    svc = RAGService(llm=llm, sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None)
+    conn = get_connection(db)
+    try:
+        for index in range(4):
+            add_chat_message(conn, session_id=sid, role="user", content=f"Summarize the meeting about reasonable punishment {index}.")
+            add_chat_message(conn, session_id=sid, role="assistant", content=f"Meeting summary {index}.")
+        add_chat_message(
+            conn,
+            session_id=sid,
+            role="user",
+            content="Which SEC form type (8-K or 10-K) contained the TEMPORARY LEASE AGREEMENT (ANADARKO) exhibit filed on 2019-03-13?",
+        )
+        add_chat_message(
+            conn,
+            session_id=sid,
+            role="assistant",
+            content="The TEMPORARY LEASE AGREEMENT (ANADARKO) was contained in a 10-K form. [[cite:1:1:c1]]",
+        )
+    finally:
+        conn.close()
+    rewritten = asyncio.run(svc._rewrite_followup_query("what does this mean", sid, lambda: False))
+    assert rewritten == "What does the 10-K form answer mean?"
+    prompt = llm.user_prompt
+    latest_pos = prompt.index("Most recent exchange (highest priority):")
+    earlier_pos = prompt.index("Earlier conversation (secondary; use only if needed):")
+    sec_pos = prompt.index("Which SEC form type (8-K or 10-K)")
+    assert latest_pos < earlier_pos
+    assert latest_pos < sec_pos < earlier_pos
+    assert "[[cite:" not in prompt
+
+
+def test_followup_rewrite_without_llm_anchors_to_previous_question(tmp_path: Path):
+    class DisabledLLM:
+        enabled = False
+
+    db = tmp_path / "state.db"
+    init_sqlite(db)
+    svc = RAGService(llm=DisabledLLM(), sqlite_path=db)
+    sid = svc.context_manager.ensure_session(None)
+    conn = get_connection(db)
+    try:
+        add_chat_message(conn, session_id=sid, role="user", content="Which SEC form type contained the ANADARKO exhibit?")
+        add_chat_message(conn, session_id=sid, role="assistant", content="It was a 10-K form.")
+    finally:
+        conn.close()
+    assert asyncio.run(svc._rewrite_followup_query("what does this mean", sid, lambda: False)) == "Which SEC form type contained the ANADARKO exhibit? — what does this mean"
+
+
+def test_followup_resolution_is_used_for_routing_and_retrieval():
+    svc = RAGService(llm=SimpleNamespace(enabled=False))
+    resolved = "Which SEC form type contained the ANADARKO exhibit? what does this mean"
+    captured = {}
+
+    async def fake_rewrite(message, session_id, cancel_check):
+        return resolved
+
+    async def fake_route(query, *, use_llm=True):
+        captured["route_query"] = query
+        return RouteDecision(intent="DIRECT_LOOKUP", thinking_enabled=False, filters={}, reason="test")
+
+    async def fake_direct(message, preset, filters, *, session_id, cancel_check, thinking_level="off", effort="standard", resolved_query=None):
+        captured["message"] = message
+        captured["resolved_query"] = resolved_query
+        yield RagEvent("done", {"ok": True})
+
+    svc._rewrite_followup_query = fake_rewrite
+    svc.router.route = fake_route
+    svc._stream_direct_lookup = fake_direct
+
+    async def collect():
+        return [event async for event in svc.answer_stream_events(message="what does this mean", session_id=7)]
+
+    asyncio.run(collect())
+    assert captured["route_query"] == resolved
+    assert captured["message"] == "what does this mean"
+    assert captured["resolved_query"] == resolved
 
 
 def test_duplicate_chunk_text_and_same_file_page_are_deduped():

@@ -57,6 +57,10 @@ _META_APP_RE = re.compile(
 )
 
 
+def is_meta_query(query: str) -> bool:
+    return _meta_kind(query) is not None
+
+
 def _meta_kind(query: str) -> str | None:
     q = (query or "").strip()
     ql = q.lower()

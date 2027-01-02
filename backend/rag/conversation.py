@@ -8,6 +8,7 @@ from backend.storage.sqlite_store import (
     get_chat_session,
     get_connection,
     list_chat_messages,
+    list_recent_chat_messages,
     update_chat_session_title,
 )
 
@@ -43,7 +44,7 @@ def _save_title(svc, session_id: int, title: str) -> None:
 def _load_followup_messages(svc, session_id: int) -> list[dict[str, Any]]:
     conn = get_connection(svc.sqlite_path) if svc.sqlite_path else get_connection()
     try:
-        return list_chat_messages(conn, int(session_id), limit=8)
+        return list_recent_chat_messages(conn, int(session_id), limit=8)
     finally:
         conn.close()
 
@@ -94,10 +95,68 @@ async def ensure_chat_title(svc, session_id: int, user_message: str) -> str | No
     return title
 
 
+def _clean_context_text(value: Any, limit: int) -> str:
+    text = re.sub(r"\[\[cite:[^\]]+\]\]", " ", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip()[:limit]
+
+
+def _split_latest_exchange(rows: list[dict[str, Any]]) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
+    latest_user_index = None
+    for index in range(len(rows) - 1, -1, -1):
+        if str(rows[index].get("role") or "") == "user":
+            latest_user_index = index
+            break
+    if latest_user_index is None:
+        return None, rows
+    latest_rows = rows[latest_user_index:]
+    question = _clean_context_text(latest_rows[0].get("content"), 700)
+    answer = ""
+    for row in reversed(latest_rows):
+        if str(row.get("role") or "") == "assistant":
+            answer = _clean_context_text(row.get("content"), 1200)
+            if answer:
+                break
+    if not question and not answer:
+        return None, rows
+    return {"question": question, "answer": answer}, rows[:latest_user_index]
+
+
+def _fallback_followup_query(original: str, rows: list[dict[str, Any]]) -> str:
+    latest, _ = _split_latest_exchange(rows)
+    if not latest:
+        return original
+    question = str(latest.get("question") or "").strip()
+    if not question or question.lower() == original.lower():
+        return original
+    return f"{question} — {original}".strip()[:320]
+
+
+def _followup_prompt_sections(rows: list[dict[str, Any]]) -> tuple[str, str] | None:
+    latest, older = _split_latest_exchange(rows)
+    if not latest:
+        return None
+    latest_lines = []
+    if latest.get("question"):
+        latest_lines.append(f"User: {latest['question']}")
+    if latest.get("answer"):
+        latest_lines.append(f"Assistant: {latest['answer']}")
+    if not latest_lines:
+        return None
+    latest_block = "Most recent exchange (highest priority):\n" + "\n".join(latest_lines)
+    older_lines = []
+    for row in older[-4:]:
+        role = str(row.get("role") or "user")
+        content = _clean_context_text(row.get("content"), 350)
+        if content:
+            older_lines.append(f"{role}: {content}")
+    older_block = "\n".join(older_lines) if older_lines else "(none)"
+    return latest_block, older_block
+
+
 async def _rewrite_followup_query(svc, message: str, session_id: int | None, cancel_check: Callable[[], bool]) -> str:
     """Resolve conversational follow-ups into a standalone retrieval query."""
     original = str(message or "").strip()
-    if not original or session_id is None or not getattr(svc.llm, "enabled", False):
+    if not original or session_id is None:
         return original
     if _is_standalone_query(original):
         return original
@@ -107,24 +166,28 @@ async def _rewrite_followup_query(svc, message: str, session_id: int | None, can
         return original
     if not rows:
         return original
-    history_lines = []
-    for row in rows[-6:]:
-        role = str(row.get("role") or "user")
-        content = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()[:700]
-        if content:
-            history_lines.append(f"{role}: {content}")
-    if not history_lines:
-        return original
-    transcript = "\n".join(history_lines)
+    fallback = _fallback_followup_query(original, rows)
+    if not getattr(svc.llm, "enabled", False):
+        return fallback
+    sections = _followup_prompt_sections(rows)
+    if sections is None:
+        return fallback
+    latest_block, older_block = sections
     system = (
         "Rewrite the latest user question into one standalone search query for retrieving evidence from local documents. "
-        "Resolve pronouns and references using the conversation history. Preserve names, dates, numbers, identifiers, and quoted text. "
+        "Resolve pronouns and references such as 'this', 'that', 'it', 'they', or 'the second one' against the most recent exchange first "
+        "(the immediately preceding user question and assistant answer). Only use earlier turns if the most recent exchange does not resolve the reference. "
+        "Make the resolved subject explicit in the query and preserve exact names, dates, numbers, identifiers, and quoted text. "
         "If the question is already standalone, return it unchanged. Return only the query text—no quotes, bullets, or explanation."
     )
-    user = f"Conversation:\n{transcript}\n\nLatest user question:\n{original}\n\nStandalone retrieval query:"
+    user = (
+        f"{latest_block}\n\n"
+        f"Earlier conversation (secondary; use only if needed):\n{older_block}\n\n"
+        f"Latest user question:\n{original}\n\nStandalone retrieval query:"
+    )
     try:
         if cancel_check():
-            return original
+            return fallback
         resp = await svc.llm.chat_completion(
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=0.0,
@@ -132,13 +195,13 @@ async def _rewrite_followup_query(svc, message: str, session_id: int | None, can
             enable_thinking=False,
         )
     except Exception:
-        return original
+        return fallback
     candidate = str(getattr(resp, "content", "") or "").strip()
     candidate = candidate.splitlines()[0].strip() if candidate else ""
     candidate = re.sub(r"^(?:standalone\s+)?(?:retrieval\s+)?query\s*:\s*", "", candidate, flags=re.IGNORECASE)
     candidate = candidate.strip(" \"'`“”‘’")
-    if not candidate or len(candidate) > 320:
-        return original
+    if not candidate or len(candidate) > 320 or candidate.lower() == original.lower():
+        return fallback
     return candidate
 
 

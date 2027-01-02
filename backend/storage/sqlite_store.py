@@ -257,6 +257,14 @@ def list_chat_messages(conn: sqlite3.Connection, session_id: int, limit: int | N
     return [dict(r) for r in rows]
 
 
+def list_recent_chat_messages(conn: sqlite3.Connection, session_id: int, limit: int = 8) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM chat_messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+        (int(session_id), max(1, int(limit))),
+    ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
 def add_chat_message(
     conn: sqlite3.Connection,
     *,
