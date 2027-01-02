@@ -6,7 +6,6 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable
 
-from backend.config import FORCE_ONBOARDING_ON_LAUNCH
 from backend.health import ComponentHealth, get_component_health
 from backend.storage.duckdb_store import init_duckdb
 from backend.storage.lancedb_store import (
@@ -185,20 +184,13 @@ class AppRuntime:
             health.record_failure("storage.tabular_catalog", exc)
             logger.exception("Tabular catalog reconciliation failed")
 
-        if FORCE_ONBOARDING_ON_LAUNCH:
-            conn = get_connection()
-            try:
+        conn = get_connection()
+        try:
+            if get_setting(conn, "onboarding_complete", False) and _planned_chat_model_missing():
                 set_setting(conn, "onboarding_complete", False)
-            finally:
-                conn.close()
-        else:
-            conn = get_connection()
-            try:
-                if get_setting(conn, "onboarding_complete", False) and _planned_chat_model_missing():
-                    set_setting(conn, "onboarding_complete", False)
-                    logger.warning("Planned chat model file is missing; returning to model setup")
-            finally:
-                conn.close()
+                logger.warning("Planned chat model file is missing; returning to model setup")
+        finally:
+            conn.close()
 
     async def start(self) -> None:
         with self._lock:

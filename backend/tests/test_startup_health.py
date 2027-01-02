@@ -69,7 +69,6 @@ def _patch_storage(monkeypatch, *, chunk_health, reconcile=None, indexed: int = 
     monkeypatch.setattr(runtime_module, "reset_inventory_for_reindex", lambda *a, **k: None)
     monkeypatch.setattr(runtime_module, "reconcile_tabular_catalog", reconcile or (lambda *a, **k: None))
     monkeypatch.setattr(runtime_module, "get_connection", lambda *a, **k: _FakeConn())
-    monkeypatch.setattr(runtime_module, "FORCE_ONBOARDING_ON_LAUNCH", False)
 
 
 def test_lifespan_logs_and_records_storage_failure(monkeypatch):

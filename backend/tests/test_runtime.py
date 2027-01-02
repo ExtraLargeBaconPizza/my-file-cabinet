@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 from backend.health import ComponentHealth
 from backend.runtime import AppRuntime, set_runtime
@@ -163,3 +164,34 @@ def test_planned_chat_model_missing_detects_absent_file(monkeypatch):
     assert runtime_module._planned_chat_model_missing() is True
     monkeypatch.setattr(planner, "cached_hardware_plan", lambda: {"llm": {"filename": "planned.gguf", "local_path": "C:/models/planned.gguf"}})
     assert runtime_module._planned_chat_model_missing() is False
+
+
+def test_prepare_storage_keeps_onboarding_complete_when_model_installed(monkeypatch):
+    from backend import runtime as runtime_module
+
+    class _Conn:
+        def execute(self, *args, **kwargs):
+            return SimpleNamespace(fetchone=lambda: (0,))
+
+        def close(self) -> None:
+            pass
+
+    settings = {"onboarding_complete": True}
+    monkeypatch.setattr(runtime_module, "init_sqlite", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "init_duckdb", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "init_lancedb", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "ensure_chunks_table_healthy", lambda *a, **k: True)
+    monkeypatch.setattr(runtime_module, "reconcile_tabular_catalog", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_module, "get_connection", lambda *a, **k: _Conn())
+    monkeypatch.setattr(runtime_module, "get_setting", lambda conn, key, default=None: settings.get(key, default))
+    monkeypatch.setattr(runtime_module, "set_setting", lambda conn, key, value: settings.__setitem__(key, value))
+
+    runtime = runtime_module.AppRuntime(component_health=ComponentHealth())
+
+    monkeypatch.setattr(runtime_module, "_planned_chat_model_missing", lambda: False)
+    runtime.prepare_storage()
+    assert settings["onboarding_complete"] is True
+
+    monkeypatch.setattr(runtime_module, "_planned_chat_model_missing", lambda: True)
+    runtime.prepare_storage()
+    assert settings["onboarding_complete"] is False

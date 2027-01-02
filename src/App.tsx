@@ -50,7 +50,19 @@ function AppInner() {
             <p className="mt-2 break-words leading-6">{startupError}</p>
             <Button className="mt-4" variant="secondary" onClick={() => void retryStartup()}>Try again</Button>
           </div>
-        ) : "Starting MyFileCabiNet..."}
+        ) : (
+          <div className="loading-screen-enter flex flex-col items-center gap-4">
+            <MyFileCabiNetMark className="loading-mark h-10 w-10" />
+            <div className="flex items-center gap-1.5">
+              <span>Starting MyFileCabiNet</span>
+              <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                <span className="loading-dot h-1 w-1 rounded-full bg-subtle" />
+                <span className="loading-dot h-1 w-1 rounded-full bg-subtle" />
+                <span className="loading-dot h-1 w-1 rounded-full bg-subtle" />
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

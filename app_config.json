@@ -5,7 +5,7 @@
     "linux": {}
   },
   "dev": {
-    "force_onboarding_on_launch": true,
+    "force_onboarding_on_launch": false,
     "test_case_selection": true,
     "verification_mode": "enforce"
   },
