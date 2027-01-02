@@ -10,13 +10,9 @@ export async function openSourceFile(path: string): Promise<void> {
   if (!normalized) throw new Error("No source file path available.");
 
   if (isTauriRuntime()) {
-    try {
-      const { open } = await import("@tauri-apps/plugin-shell");
-      await open(normalized);
-      return;
-    } catch {
-      // Fall through to the local content endpoint.
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_source_file", { path: normalized });
+    return;
   }
 
   const url = `${apiBase()}/api/files/content?path=${encodeURIComponent(normalized)}`;

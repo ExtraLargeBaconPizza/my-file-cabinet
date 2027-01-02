@@ -89,11 +89,22 @@ fn stop_backend(app: &tauri::AppHandle) {
     }
 }
 
+#[tauri::command]
+fn open_source_file(path: String) -> Result<(), String> {
+    let candidate = PathBuf::from(path.trim());
+    let metadata = std::fs::metadata(&candidate).map_err(|_| "The source file could not be found.".to_string())?;
+    if !metadata.is_file() {
+        return Err("The source path is not a file.".to_string());
+    }
+    open::that_detached(candidate.as_os_str()).map_err(|error| format!("Could not open the source file: {error}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![open_source_file])
         .manage(BackendState::default())
         .setup(|app| {
             start_backend(&app.handle());
