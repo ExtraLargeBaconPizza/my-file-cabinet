@@ -1315,3 +1315,237 @@ def test_resolve_tabular_scope_relaxes_stale_document_file_type_filter(monkeypat
     )
     assert result["cards"]
     assert result["cards"][0]["table_name"] == "tbl_1_medications"
+
+
+def test_compound_dependency_detection_distinguishes_result_references():
+    from backend.rag.tabular_answerer import _compound_part_depends_on_previous
+
+    assert _compound_part_depends_on_previous(
+        "For encounters with a diagnosis of Acute bronchitis (disorder), what is its average BASE_COST?",
+        1,
+    ) is True
+    assert _compound_part_depends_on_previous(
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many had a later systolic blood pressure "
+        "observation lower than their earliest recorded systolic reading?",
+        1,
+    ) is False
+    assert _compound_part_depends_on_previous("What is the first part?", 0) is False
+
+
+def test_temporal_row_number_cte_validation_rejects_unfiltered_baseline():
+    from backend.rag.sql_tool import sql_semantic_issue
+
+    question = (
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many had a later systolic blood pressure "
+        "observation lower than their earliest recorded systolic reading?"
+    )
+    flawed = (
+        "WITH earliest_bp AS ("
+        "SELECT patient, date, value AS earliest_value, "
+        "ROW_NUMBER() OVER (PARTITION BY patient ORDER BY CAST(date AS DATE)) AS rn "
+        "FROM tbl_obs WHERE description = 'Systolic Blood Pressure'"
+        ") SELECT COUNT(DISTINCT eb.patient) FROM earliest_bp eb"
+    )
+    issue = sql_semantic_issue(flawed, question)
+    assert "ROW_NUMBER" in issue
+    assert "rn = 1" in issue
+    valid = (
+        "WITH earliest_bp AS ("
+        "SELECT patient, date, value AS earliest_value, "
+        "ROW_NUMBER() OVER (PARTITION BY patient ORDER BY CAST(date AS DATE)) AS rn "
+        "FROM tbl_obs WHERE description = 'Systolic Blood Pressure'"
+        ") SELECT COUNT(DISTINCT eb.patient) FROM earliest_bp eb WHERE eb.rn = 1"
+    )
+    assert sql_semantic_issue(valid, question) == ""
+
+
+def test_dependent_compound_part_receives_bound_result_and_metric_focus(tmp_path: Path, monkeypatch):
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_conditions(encounter VARCHAR, description VARCHAR)")
+        conn.execute("CREATE TABLE tbl_2_procedures(encounter VARCHAR, description VARCHAR, base_cost DOUBLE)")
+        conn.execute("CREATE TABLE tbl_3_encounters(id VARCHAR, base_encounter_cost DOUBLE)")
+        conn.execute(
+            "INSERT INTO tbl_1_conditions VALUES "
+            "('e1', 'Acute bronchitis (disorder)'), ('e2', 'Acute bronchitis (disorder)')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_2_procedures VALUES "
+            "('e1', 'Measurement of respiratory function (procedure)', 300), "
+            "('e2', 'Measurement of respiratory function (procedure)', 400), "
+            "('e2', 'Other procedure', 50)"
+        )
+        conn.execute("INSERT INTO tbl_3_encounters VALUES ('e1', 85), ('e2', 85)")
+    finally:
+        conn.close()
+
+    class DependentLLM:
+        enabled = True
+
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        async def chat_completion(self, messages, **kwargs):
+            prompt = str(messages[-1].get("content") or "")
+            self.prompts.append(prompt)
+            if "JSON query plan" in prompt:
+                content = '{"supported": false}'
+            elif "its average BASE_COST" in prompt:
+                content = (
+                    "SELECT AVG(p.base_cost) AS avg_base_cost FROM tbl_2_procedures p "
+                    "WHERE p.description = 'Measurement of respiratory function (procedure)' "
+                    "AND p.encounter IN (SELECT encounter FROM tbl_1_conditions "
+                    "WHERE description = 'Acute bronchitis (disorder)')"
+                )
+            elif "most frequently performed" in prompt:
+                content = (
+                    "SELECT p.description AS procedure_name, COUNT(*) AS frequency "
+                    "FROM tbl_2_procedures p JOIN tbl_1_conditions c ON c.encounter = p.encounter "
+                    "WHERE c.description = 'Acute bronchitis (disorder)' "
+                    "GROUP BY p.description ORDER BY frequency DESC LIMIT 1"
+                )
+            else:
+                content = "The most frequent procedure had an average BASE_COST of 350."
+            response = type("R", (), {})()
+            response.content = content
+            return response
+
+    cards = [
+        {
+            "file_id": 1,
+            "file_path": str(tmp_path / "conditions.csv"),
+            "section_header": "Table Schema: conditions",
+            "text": "conditions",
+            "table_name": "tbl_1_conditions",
+            "sheet_name": "conditions",
+            "column_names": ["encounter", "description"],
+            "column_headers": ["Encounter", "Description"],
+            "column_types": {"encounter": "VARCHAR", "description": "VARCHAR"},
+        },
+        {
+            "file_id": 2,
+            "file_path": str(tmp_path / "procedures.csv"),
+            "section_header": "Table Schema: procedures",
+            "text": "procedures",
+            "table_name": "tbl_2_procedures",
+            "sheet_name": "procedures",
+            "column_names": ["encounter", "description", "base_cost"],
+            "column_headers": ["Encounter", "Description", "BASE_COST"],
+            "column_types": {"encounter": "VARCHAR", "description": "VARCHAR", "base_cost": "DOUBLE"},
+        },
+        {
+            "file_id": 3,
+            "file_path": str(tmp_path / "encounters.csv"),
+            "section_header": "Table Schema: encounters",
+            "text": "encounters",
+            "table_name": "tbl_3_encounters",
+            "sheet_name": "encounters",
+            "column_names": ["id", "base_encounter_cost"],
+            "column_headers": ["Id", "BASE_ENCOUNTER_COST"],
+            "column_types": {"id": "VARCHAR", "base_encounter_cost": "DOUBLE"},
+        },
+    ]
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: cards)
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: cards)
+
+    llm = DependentLLM()
+    svc = RAGService(llm=llm, sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    question = (
+        "For encounters with a diagnosis of Acute bronchitis (disorder), which procedure is most frequently "
+        "performed at the same encounter, and what is its average BASE_COST?"
+    )
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                question, get_domain_preset("general_business"), {}, session_id=None
+            )
+        ]
+
+    events = asyncio.run(run())
+    sse = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events]
+    joined = "\n".join(sse)
+    part2_prompts = [
+        p for p in llm.prompts
+        if "its average BASE_COST" in p and ("Column matching hints" in p or "Resolved entity matches" in p)
+    ]
+    assert part2_prompts
+    assert "Measurement of respiratory function (procedure)" in part2_prompts[-1]
+    assert "tbl_2_procedures.base_cost" in part2_prompts[-1]
+    assert "Focus tables" in part2_prompts[-1]
+    assert "350" in joined
+    assert "fallback_blocked" not in events[-1].to_sse()
+
+
+def test_temporal_row_number_validation_allows_multiple_rank_columns_in_scalar_subqueries():
+    from backend.rag.sql_tool import sql_semantic_issue
+
+    question = "For patient X, what were the earliest and most recent hemoglobin A1c observations and dates?"
+    sql = (
+        "WITH observations AS ("
+        "SELECT date, value, ROW_NUMBER() OVER (PARTITION BY patient ORDER BY CAST(date AS DATE)) AS rn_earliest, "
+        "ROW_NUMBER() OVER (PARTITION BY patient ORDER BY CAST(date AS DATE) DESC) AS rn_latest "
+        "FROM tbl_obs WHERE patient = 'p1'"
+        ") SELECT "
+        "(SELECT value FROM observations WHERE rn_earliest = 1) AS earliest_value, "
+        "(SELECT (SELECT value FROM observations WHERE rn_latest = 1) FROM observations LIMIT 1) AS latest_value"
+    )
+    assert sql_semantic_issue(sql, question) == ""
+
+
+def test_sql_semantic_issue_does_not_mark_exists_case_expression_constant():
+    from backend.rag.sql_tool import sql_semantic_issue
+
+    sql = (
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM tbl_allergies a WHERE a.patient = 'p1') "
+        "THEN 'Yes' ELSE 'No' END AS has_allergies, "
+        "COUNT(CASE WHEN c.stop IS NULL THEN 1 END) AS active_care_plans "
+        "FROM tbl_careplans c WHERE c.patient = 'p1'"
+    )
+    assert sql_semantic_issue(sql, "Does patient p1 have any documented allergies, and how many active care plans are recorded?") == ""
+
+
+def test_resolved_value_guard_respects_quoted_table_qualifiers():
+    from backend.rag.sql_tool import sql_resolved_value_issue
+
+    hints = (
+        "- Mention 'body mass index' in tbl_2_obs: tbl_2_obs.description = 'Body mass index (BMI) [Ratio]'\n"
+        "- Mention 'Diabetes' in tbl_1_conditions: tbl_1_conditions.description matches one of "
+        "('Diabetes mellitus type 2 (disorder)', 'Prediabetes (finding)')"
+    )
+    sql = (
+        'SELECT AVG(TRY_CAST(t2."value" AS DOUBLE)) FROM "tbl_1_conditions" t1 '
+        'INNER JOIN "tbl_2_obs" t2 ON t1."patient" = t2."patient" '
+        'WHERE t1."description" IN (\'Diabetes mellitus type 2 (disorder)\', \'Prediabetes (finding)\') '
+        'AND t2."description" = \'Body mass index (BMI) [Ratio]\''
+    )
+    assert sql_resolved_value_issue(sql, hints) == ""
+
+
+def test_sql_required_value_issue_requires_bound_filter():
+    from backend.rag.sql_tool import sql_required_value_issue
+
+    required = [{"table": "tbl_2_procedures", "column": "description", "values": ["Measurement of respiratory function (procedure)"]}]
+    missing = "SELECT AVG(base_cost) FROM tbl_2_procedures p WHERE p.reasondescription = 'Acute bronchitis (disorder)'"
+    assert "must filter tbl_2_procedures.description" in sql_required_value_issue(missing, required)
+    good = "SELECT AVG(base_cost) FROM tbl_2_procedures p WHERE p.description = 'Measurement of respiratory function (procedure)'"
+    assert sql_required_value_issue(good, required) == ""

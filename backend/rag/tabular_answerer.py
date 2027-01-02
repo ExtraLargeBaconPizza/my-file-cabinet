@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+from backend.rag.column_resolver import column_metric_candidates, column_metric_hints, metric_column_consistency_issue
 from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.events import RagEvent
 from backend.rag.grounding import compute_answer_confidence
@@ -24,8 +25,12 @@ from backend.rag.sql_tool import (
     classify_result_problem,
     dedupe_result_rows,
     identifier_only_sql,
+    question_expects_multiple_values,
     relationships_prompt,
     resolved_hint_tables,
+    resolved_hint_values,
+    sql_measure_hint_issue,
+    sql_required_value_issue,
     sql_resolved_value_issue,
     sql_semantic_issue,
     validate_read_only_sql,
@@ -143,6 +148,9 @@ def _check_sql_preflight(
     message: str,
     entity_hints: str,
     allowed_tables: set[str],
+    schema_cards: list[dict[str, Any]] | None = None,
+    focus_tables: list[str] | tuple[str, ...] | set[str] = (),
+    required_filters: list[dict[str, Any]] | None = None,
 ):
     validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
     if not validation.ok:
@@ -153,6 +161,21 @@ def _check_sql_preflight(
     )
     if issue:
         return validation, issue
+    required_issue = sql_required_value_issue(validation.normalized_sql, required_filters)
+    if required_issue:
+        return validation, required_issue
+    measure_issue = sql_measure_hint_issue(validation.normalized_sql, entity_hints)
+    if measure_issue:
+        return validation, measure_issue
+    if schema_cards:
+        metric_issue = metric_column_consistency_issue(
+            validation.normalized_sql,
+            message,
+            schema_cards,
+            focus_tables=focus_tables,
+        )
+        if metric_issue:
+            return validation, metric_issue
     explain = tool.explain_read_only(validation.normalized_sql, allowed_tables=allowed_tables)
     if not explain.get("ok"):
         return validation, f"DuckDB could not plan the query: {explain.get('error') or 'unknown error'}"
@@ -166,6 +189,45 @@ def _check_sql_preflight(
             "query plan contains a CROSS_PRODUCT; use explicit JOIN ... ON keys unless a cross join is intended",
         )
     return validation, ""
+
+
+_PART_DEPENDENCY_RE = re.compile(
+    r"\b(?:its|it|the same|that one|that value|that row|that entity|that procedure|"
+    r"that medication|that patient|that condition|that encounter|those|these|former|latter|"
+    r"above|previous result|resulting)\b",
+    re.IGNORECASE,
+)
+
+
+def _compound_part_depends_on_previous(part: str, index: int) -> bool:
+    if index <= 0:
+        return False
+    return bool(_PART_DEPENDENCY_RE.search(str(part or "")))
+
+
+def _focus_tables_from_hints(entity_hints: str) -> list[str]:
+    tables: list[str] = []
+    for line in str(entity_hints or "").splitlines():
+        match = re.match(r"\s*-\s*Mention\s+.*?\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", line)
+        if match and match.group(1) not in tables:
+            tables.append(match.group(1))
+    return tables
+
+
+def _previous_result_context(columns: list[str], row: dict[str, Any]) -> tuple[list[str], list[str]]:
+    values: list[str] = []
+    lines: list[str] = []
+    for column in columns:
+        value = row.get(column)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if not text:
+            continue
+        lines.append(f"- Previous step result: {column} = {text!r}")
+        if isinstance(value, str) and len(text) >= 2:
+            values.append(text)
+    return values, lines
 
 
 _COMPOUND_SPLIT_RE = re.compile(
@@ -226,6 +288,128 @@ def _split_compound_question(question: str) -> list[str]:
     return normalized[:3]
 
 
+def _plan_satisfies_required_filters(
+    plan: dict[str, Any],
+    required_filters: list[dict[str, Any]] | None,
+) -> bool:
+    if not required_filters:
+        return True
+    entries: list[dict[str, Any]] = []
+    for key in ("filters",):
+        if isinstance(plan.get(key), list):
+            entries.extend(entry for entry in plan[key] if isinstance(entry, dict))
+    for aggregate in plan.get("aggregates") or []:
+        if isinstance(aggregate, dict) and isinstance(aggregate.get("filters"), list):
+            entries.extend(entry for entry in aggregate["filters"] if isinstance(entry, dict))
+    for section_name in ("cohort", "measurement"):
+        section = plan.get(section_name)
+        if isinstance(section, dict) and isinstance(section.get("filters"), list):
+            entries.extend(entry for entry in section["filters"] if isinstance(entry, dict))
+    for requirement in required_filters:
+        table = str(requirement.get("table") or "").strip().lower()
+        column = str(requirement.get("column") or "").strip().lower()
+        allowed = {
+            str(value).strip().lower()
+            for value in (requirement.get("values") or [])
+            if str(value).strip()
+        }
+        if not table or not column or not allowed:
+            continue
+        matched = False
+        for entry in entries:
+            entry_table = str(entry.get("table") or "").strip().lower()
+            entry_column = str(entry.get("column") or "").strip().lower()
+            if entry_table != table or entry_column != column:
+                continue
+            raw_value = entry.get("value")
+            values = raw_value if isinstance(raw_value, list) else [raw_value]
+            if any(str(value).strip().lower() in allowed for value in values if value is not None):
+                matched = True
+                break
+        if not matched:
+            return False
+    return True
+
+
+def _plan_filter_entries(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    if isinstance(plan.get("filters"), list):
+        entries.extend(entry for entry in plan["filters"] if isinstance(entry, dict))
+    for key in ("aggregates",):
+        for item in plan.get(key) or []:
+            if isinstance(item, dict) and isinstance(item.get("filters"), list):
+                entries.extend(entry for entry in item["filters"] if isinstance(entry, dict))
+    for section_name in ("cohort", "measurement"):
+        section = plan.get(section_name)
+        if isinstance(section, dict) and isinstance(section.get("filters"), list):
+            entries.extend(entry for entry in section["filters"] if isinstance(entry, dict))
+    return entries
+
+
+def _plan_respects_question_filters(plan: dict[str, Any], question: str) -> bool:
+    q = str(question or "")
+    entries = _plan_filter_entries(plan)
+    values: list[str] = []
+    for entry in entries:
+        raw = entry.get("value")
+        items = raw if isinstance(raw, list) else [raw]
+        values.extend(str(item) for item in items if item is not None)
+    lowered_values = [value.lower() for value in values]
+    for match in re.finditer(r'"([^"]{2,120})"|\'([^\']{2,120})\'', q):
+        literal = (match.group(1) or match.group(2) or "").strip().lower()
+        if literal and not any(literal in value for value in lowered_values):
+            return False
+    active_stop = bool(
+        re.search(r"\b(?:active|current)\b", q, re.IGNORECASE)
+        and re.search(
+            r"\b(?:conditions?|medications?|care\s?plans?|prescriptions?|diagnos(?:is|es))\b",
+            q,
+            re.IGNORECASE,
+        )
+    ) or bool(re.search(r"\bno\s+stop\b", q, re.IGNORECASE))
+    if active_stop:
+        stop_columns = {"stop", "stop_date", "stop_time", "end", "end_date", "end_time", "closed", "closed_date", "ended"}
+        has_stop_null = False
+        for entry in entries:
+            column = str(entry.get("column") or "").strip().lower()
+            if column not in stop_columns:
+                continue
+            op = str(entry.get("op") or "").strip().lower()
+            value = entry.get("value")
+            if op in {"is_null", "is_not_null"} or value in {"", None}:
+                has_stop_null = True
+                break
+        if not has_stop_null:
+            return False
+    return True
+
+
+def _plan_column_pairs(plan: dict[str, Any]) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for key in ("filters", "group_by", "aggregates", "select"):
+        entries = plan.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            table = entry.get("table")
+            column = entry.get("column")
+            if table and column:
+                pairs.add((str(table).strip().lower(), str(column).strip().lower()))
+    joins = plan.get("joins")
+    if isinstance(joins, list):
+        for entry in joins:
+            if not isinstance(entry, dict):
+                continue
+            for table_key, column_key in (("left_table", "left_column"), ("right_table", "right_column")):
+                table = entry.get(table_key)
+                column = entry.get(column_key)
+                if table and column:
+                    pairs.add((str(table).strip().lower(), str(column).strip().lower()))
+    return pairs
+
+
 async def _try_plan_sql(
     svc,
     tool: DuckDBSQLTool,
@@ -238,6 +422,8 @@ async def _try_plan_sql(
     max_tokens: int,
     allowed_tables: set[str],
     cancel_check: Callable[[], bool],
+    focus_tables: list[str] | tuple[str, ...] | set[str] = (),
+    required_filters: list[dict[str, Any]] | None = None,
 ) -> str:
     if not svc.llm.enabled or not schema_cards:
         return ""
@@ -269,6 +455,63 @@ async def _try_plan_sql(
     sql, error = render_sql_plan(plan, schema_cards)
     if error or not sql:
         return ""
+    if not _plan_satisfies_required_filters(plan, required_filters):
+        return ""
+    if not _plan_respects_question_filters(plan, question):
+        return ""
+    if (
+        re.search(r"\b(?:calendar\s+)?year\b", question, re.IGNORECASE)
+        and str(plan.get("mode") or "").lower() == "aggregate"
+        and isinstance(plan.get("group_by"), list)
+        and plan.get("group_by")
+    ):
+        date_columns = {"start", "stop", "date", "time", "timestamp", "start_date", "end_date", "created_at"}
+        for entry in plan["group_by"]:
+            if not isinstance(entry, dict):
+                continue
+            column = str(entry.get("column") or "").strip().lower()
+            if column in date_columns and not entry.get("date_part"):
+                return ""
+    if (
+        str(plan.get("mode") or "").lower() == "aggregate"
+        and isinstance(plan.get("joins"), list)
+        and plan.get("joins")
+        and re.search(r"\b(?:diagnosed\s+with|prescribed)\b", question, re.IGNORECASE)
+    ):
+        functions = {
+            str(entry.get("function") or "").lower()
+            for entry in (plan.get("aggregates") or [])
+            if isinstance(entry, dict)
+        }
+        if functions & {"avg", "sum"}:
+            return ""
+    if str(plan.get("mode") or "").lower() == "aggregate" and question_expects_multiple_values(question):
+        group_by = plan.get("group_by")
+        aggregates = plan.get("aggregates")
+        if not isinstance(group_by, list) or not group_by:
+            if not isinstance(aggregates, list) or len(aggregates) < 2:
+                return ""
+    if str(plan.get("mode") or "").lower() != "temporal_baseline":
+        candidates = column_metric_candidates(question, schema_cards, focus_tables=focus_tables)
+        strong = [
+            item for item in candidates
+            if item.get("exact")
+            and item.get("metric_relevant")
+            and (item.get("focus") or item.get("table_relevant"))
+            and float(item.get("score") or 0.0) >= 12.0
+        ]
+        if strong:
+            top_score = max(float(item["score"]) for item in strong)
+            strong = [
+                item for item in strong
+                if float(item["score"]) >= max(12.0, top_score * 0.85)
+            ]
+            strong_pairs = {
+                (str(item["table"]).lower(), str(item["column"]).lower()) for item in strong
+            }
+            plan_pairs = _plan_column_pairs(plan)
+            if plan_pairs and not (plan_pairs & strong_pairs):
+                return ""
     validation, issue = await asyncio.to_thread(
         _check_sql_preflight,
         tool,
@@ -276,6 +519,9 @@ async def _try_plan_sql(
         message=question,
         entity_hints=entity_hints,
         allowed_tables=allowed_tables,
+        schema_cards=schema_cards,
+        focus_tables=focus_tables,
+        required_filters=required_filters,
     )
     if issue or not validation.ok:
         return ""
@@ -297,6 +543,8 @@ async def _run_sql_part(
     sql_max_tokens: int,
     deep: bool,
     cancel_check: Callable[[], bool],
+    focus_tables: list[str] | tuple[str, ...] | set[str] = (),
+    required_filters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     events: list[RagEvent] = []
 
@@ -347,6 +595,8 @@ async def _run_sql_part(
         max_tokens=sql_max_tokens,
         allowed_tables=allowed_tables,
         cancel_check=cancel_check,
+        focus_tables=focus_tables,
+        required_filters=required_filters,
     )
     if planned_sql:
         raw = planned_sql
@@ -371,6 +621,9 @@ async def _run_sql_part(
         message=question,
         entity_hints=entity_hints,
         allowed_tables=allowed_tables,
+        schema_cards=schema_cards,
+        focus_tables=focus_tables,
+        required_filters=required_filters,
     )
     if issue and svc.llm.enabled and not cancel_check():
         events.append(attempt_event(stage="preflight", sql=sql_text, problem=issue, attempt=0))
@@ -452,6 +705,9 @@ async def _run_sql_part(
                 message=question,
                 entity_hints=entity_hints,
                 allowed_tables=allowed_tables,
+                schema_cards=schema_cards,
+                focus_tables=focus_tables,
+                required_filters=required_filters,
             )
             if not fixed_issue:
                 try:
@@ -1065,6 +1321,14 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         "tables": [str(c.get("table_name") or "") for c in schema_cards],
         "entity_hints": entity_hints,
     })
+    entity_hints = "\n".join(
+        part
+        for part in (
+            entity_hints,
+            column_metric_hints(message, schema_cards),
+        )
+        if part
+    )
     allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
     tool = DuckDBSQLTool(svc.duckdb_path)
     rel_text = relationships_prompt(schema_cards)
@@ -1092,8 +1356,9 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         part_queries: list[str] = []
         part_results: list[dict[str, Any]] = []
         decomposition_failed = False
-        for part_question in compound_parts:
-            part_hints = entity_hints
+        for part_index, part_question in enumerate(compound_parts):
+            dependent = _compound_part_depends_on_previous(part_question, part_index)
+            part_hints = ""
             try:
                 part_hints = await asyncio.to_thread(
                     build_entity_hints,
@@ -1101,9 +1366,67 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                     schema_cards=schema_cards,
                     query=part_question,
                     entity_names=entity_names,
-                ) or entity_hints
+                )
             except Exception:
-                part_hints = entity_hints
+                part_hints = ""
+            bound_hints = ""
+            previous_lines: list[str] = []
+            focus_tables: list[str] = []
+            required_filters: list[dict[str, Any]] = []
+            if dependent and part_results:
+                previous_result = part_results[-1]
+                previous_rows = list(previous_result.get("rows") or [])
+                if not previous_rows:
+                    decomposition_failed = True
+                    break
+                bound_values, previous_lines = _previous_result_context(
+                    [str(col) for col in (previous_result.get("columns") or [])],
+                    previous_rows[0],
+                )
+                if bound_values:
+                    try:
+                        bound_hints = await asyncio.to_thread(
+                            build_entity_hints,
+                            duckdb_path=svc.duckdb_path,
+                            schema_cards=schema_cards,
+                            query="",
+                            entity_names=bound_values,
+                        )
+                    except Exception:
+                        bound_hints = ""
+                    focus_tables = _focus_tables_from_hints(bound_hints)
+                    bound_resolved = resolved_hint_values(bound_hints)
+                    required_filters = [
+                        {"table": table, "column": column, "values": sorted(values)}
+                        for (table, column), values in bound_resolved.items()
+                        if values
+                    ]
+                if not focus_tables and part_queries:
+                    focus_tables = sorted(
+                        {
+                            match.group(1).lower()
+                            for match in re.finditer(
+                                r"\b(?:from|join)\s+\"?([A-Za-z_][A-Za-z0-9_]*)\"?",
+                                part_queries[-1],
+                                re.IGNORECASE,
+                            )
+                        }
+                    )
+            metric_hints = column_metric_hints(
+                part_question,
+                schema_cards,
+                focus_tables=focus_tables,
+            )
+            part_hints = "\n".join(
+                part
+                for part in (
+                    part_hints,
+                    bound_hints,
+                    metric_hints,
+                    *previous_lines,
+                )
+                if part
+            )
             part_out = await _run_sql_part(
                 svc,
                 tool,
@@ -1118,6 +1441,8 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 sql_max_tokens=sql_max_tokens,
                 deep=deep,
                 cancel_check=cancel_check,
+                focus_tables=focus_tables,
+                required_filters=required_filters,
             )
             for ev in part_out.get("events") or []:
                 yield ev
@@ -1191,6 +1516,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         max_tokens=sql_max_tokens,
         allowed_tables=allowed_tables,
         cancel_check=cancel_check,
+        focus_tables=(),
     )
     if planned_sql:
         sql_text = planned_sql
@@ -1273,28 +1599,42 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         message=message,
         entity_hints=entity_hints,
         allowed_tables=allowed_tables,
+        schema_cards=schema_cards,
     )
     if (not validation.ok or semantic_issue) and svc.llm.enabled:
-        repair_reason = validation.reason if not validation.ok else semantic_issue
-        yield RagEvent("sql_attempt", {
-            "attempt": 0,
-            "stage": "preflight",
-            "sql": sql_text,
-            "problem": repair_reason,
-            "columns": [],
-            "rows": [],
-            "error": "",
-        })
-        repair_user = _sql_user_prompt(
-            f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
-            "Return corrected SQL only, or NO_MATCH if no table fits."
-        )
-        resp2 = None
-        try:
-            resp2 = await svc.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
-        except Exception:
-            yield RagEvent("status", {"message": "The table query could not be repaired; using the previous attempt."})
-        if resp2 is not None:
+        for repair_round in range(2):
+            if validation.ok and not semantic_issue:
+                break
+            if cancel_check():
+                yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                return
+            repair_reason = validation.reason if not validation.ok else semantic_issue
+            if repair_round == 0:
+                yield RagEvent("sql_attempt", {
+                    "attempt": 0,
+                    "stage": "preflight",
+                    "sql": sql_text,
+                    "problem": repair_reason,
+                    "columns": [],
+                    "rows": [],
+                    "error": "",
+                })
+            repair_user = _sql_user_prompt(
+                f"\n\nPrevious SQL:\n{sql_text}\n\nIssue with previous SQL: {repair_reason}\n"
+                "Return corrected SQL only, or NO_MATCH if no table fits."
+            )
+            resp2 = None
+            try:
+                resp2 = await svc.llm.chat_completion(
+                    messages=[{"role": "system", "content": sys}, {"role": "user", "content": repair_user}],
+                    temperature=0.0,
+                    max_tokens=sql_max_tokens,
+                    enable_thinking=deep,
+                )
+            except Exception:
+                yield RagEvent("status", {"message": "The table query could not be repaired; using the previous attempt."})
+            if resp2 is None:
+                break
             if cancel_check():
                 yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
                 return
@@ -1308,24 +1648,36 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                     yield ev
                 return
             repaired_sql_text = _extract_sql_from_text(resp2.content)
-            validation, semantic_issue = await asyncio.to_thread(
+            next_validation, next_issue = await asyncio.to_thread(
                 _check_sql_preflight,
                 tool,
                 repaired_sql_text,
                 message=message,
                 entity_hints=entity_hints,
                 allowed_tables=allowed_tables,
+                schema_cards=schema_cards,
             )
-            if not validation.ok or semantic_issue:
-                yield RagEvent("sql_attempt", {
-                    "attempt": 0,
-                    "stage": "preflight_repair",
-                    "sql": repaired_sql_text,
-                    "problem": validation.reason if not validation.ok else semantic_issue,
-                    "columns": [],
-                    "rows": [],
-                    "error": "",
-                })
+            sql_text = repaired_sql_text
+            validation, semantic_issue = next_validation, next_issue
+            if validation.ok and not semantic_issue:
+                break
+            yield RagEvent("sql_attempt", {
+                "attempt": 0,
+                "stage": "preflight_repair",
+                "sql": repaired_sql_text,
+                "problem": validation.reason if not validation.ok else semantic_issue,
+                "columns": [],
+                "rows": [],
+                "error": "",
+            })
+            if repair_round == 0:
+                retry_issue = validation.reason if not validation.ok else semantic_issue
+                if not re.search(
+                    r"could not plan|binder error|does not have a column|not found|referenced column|no such",
+                    str(retry_issue or ""),
+                    re.IGNORECASE,
+                ):
+                    break
     if not validation.ok or semantic_issue:
         if _is_analytical_question(message):
             async for ev in svc._stream_tabular_unavailable(original_message, preset, session_id=session_id, reason="invalid_sql"):
@@ -1412,6 +1764,11 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             )
         elif problem == "missing_values":
             problem_detail = "a multi-part question returned NULL for one or more requested values"
+        elif problem == "unexpected_multi_row_result":
+            problem_detail = (
+                "a comparison of aggregate metrics returned multiple rows; return one row with one aggregate "
+                "column per compared group (or two scalar subqueries/conditional aggregates) without grouping by entity"
+            )
         else:
             problem_detail = problem
         fix_user = _sql_user_prompt(
@@ -1450,6 +1807,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 message=message,
                 entity_hints=entity_hints,
                 allowed_tables=allowed_tables,
+                schema_cards=schema_cards,
             )
             if fixed_validation.ok:
                 if fixed_semantic_issue:

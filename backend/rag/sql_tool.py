@@ -192,6 +192,8 @@ SQL_SYSTEM_PROMPT = (
     "When the question asks for an observation/measurement value, use the dedicated observations/measurement table and its value field; do not treat a diagnosis/condition whose description mentions a measurement as the measurement source, and do not include unrelated measurement codes/descriptions such as percentile variants unless requested. "
     "For comparisons against an earliest reading or baseline, partition by entity (for example patient), order by date, and compare later readings against that same entity's earliest reading using CTEs or window functions. "
     "For a question that asks for a distinct count in a filtered cohort and then a second count of entities whose later measurement passes a threshold relative to their earliest measurement, build a deduplicated cohort CTE first, compute each entity's earliest measurement with ROW_NUMBER()/QUALIFY or a join-back, compare later rows for that same entity against that earliest value, and return the two independent COUNT(DISTINCT entity) values in one row using separate CTEs or scalar subqueries. Do not join raw one-to-many rows before both counts or let one join multiply or zero out the other count. "
+    "For 'active', 'current', or 'no STOP date' conditions/medications/careplans, filter the stop/end column IS NULL (or blank/empty string when stored that way). "
+    "When the question asks for descriptions/labels ending in or containing a literal phrase (for example ending in '(disorder)'), apply that literal filter exactly. "
     "Related stored fields in resolved matches are optional context only: use them to narrow WHERE filters only when the question explicitly mentions that attribute; do not add numeric codes, reason codes, categories, units, or types that the question did not ask for. "
     "If the question asks for an attribute or measurement that is not present in any provided table schema, return exactly NO_MATCH; never derive it by substringing, hashing, or transforming an unrelated column. "
     "If a filter value or category is absent from the data, a count/filter over the existing column may legitimately return 0; do not substitute a similar-looking value or unrelated category to produce non-zero rows. "
@@ -309,8 +311,8 @@ def _split_top_level(text: str) -> list[str]:
     return items
 
 
-def _select_lists(sql: str) -> list[list[str]]:
-    lists: list[list[str]] = []
+def _select_lists(sql: str) -> list[tuple[int, list[str]]]:
+    lists: list[tuple[int, list[str]]] = []
     lower = sql.lower()
     pos = 0
     while True:
@@ -373,7 +375,7 @@ def _select_lists(sql: str) -> list[list[str]]:
             i += 1
         select_text = sql[idx + 6:end].strip()
         if select_text and select_text != "*":
-            lists.append(_split_top_level(select_text))
+            lists.append((depth, _split_top_level(select_text)))
         pos = idx + 6
     return lists
 
@@ -421,6 +423,15 @@ def calculation_guidance(question: str) -> str:
         guidance.append(
             "For a total, sum the matching rows once; avoid duplicate matches by filtering exact row labels and aggregating in a single query. "
             "If multiple periods or line items are named, sum all requested periods/items into one combined total instead of returning separate values."
+        )
+    if (
+        re.search(r"\b(?:diagnosed\s+with|prescribed|patients?\s+(?:with|who|taking|diagnosed))\b", ql)
+        and re.search(r"\b(?:average|avg|mean|sum|total|count)\b", ql)
+    ):
+        guidance.append(
+            "When filtering a cohort through a condition, medication, or event table before aggregating measurements or another table, "
+            "deduplicate entity identifiers first (SELECT DISTINCT patient/entity ... in a CTE or subquery) so multiple matching rows "
+            "do not duplicate or weight the aggregated rows."
         )
     if guidance:
         return "\n".join(f"- {item}" for item in guidance)
@@ -764,6 +775,103 @@ def resolved_hint_tables(entity_hints: str) -> set[str]:
     return {table for table, _ in _resolved_hint_values(entity_hints).keys()}
 
 
+def resolved_hint_values(entity_hints: str) -> dict[tuple[str, str], set[str]]:
+    return _resolved_hint_values(entity_hints)
+
+
+def sql_measure_hint_issue(sql: str, entity_hints: str) -> str:
+    """Require SQL to use the table/timestamps called out by a measure hint."""
+    if not sql or not entity_hints:
+        return ""
+    scrubbed = _strip_single_quoted_segments(sql)
+    referenced = {table.lower() for table in _extract_table_references(scrubbed)}
+    for line in str(entity_hints).splitlines():
+        match = re.match(
+            r"\s*-\s*Measure hint: compute .*? from ([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*) "
+            r"and \1\.([A-Za-z_][A-Za-z0-9_]*)",
+            line,
+            re.IGNORECASE,
+        )
+        if not match:
+            continue
+        table = match.group(1).lower()
+        start_column = match.group(2)
+        stop_column = match.group(3)
+        if table not in referenced:
+            return (
+                f"SQL must compute the requested duration from {table}.{start_column} and "
+                f"{table}.{stop_column} instead of substituting another table's timestamps"
+            )
+        if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(start_column)}(?![A-Za-z0-9_])", scrubbed, re.IGNORECASE) or not re.search(
+            rf"(?<![A-Za-z0-9_]){re.escape(stop_column)}(?![A-Za-z0-9_])", scrubbed, re.IGNORECASE
+        ):
+            return (
+                f"SQL must compute the requested duration from {table}.{start_column} and "
+                f"{table}.{stop_column}"
+            )
+    return ""
+
+
+def sql_required_value_issue(sql: str, required_filters: list[dict[str, Any]] | None) -> str:
+    """Require SQL to filter on values bound from a previous dependent step."""
+    if not sql or not required_filters:
+        return ""
+    scrubbed = _strip_single_quoted_segments(sql)
+    referenced = {table.lower() for table in _extract_table_references(scrubbed)}
+    for requirement in required_filters:
+        if not isinstance(requirement, dict):
+            continue
+        table = str(requirement.get("table") or "").strip().lower()
+        column = str(requirement.get("column") or "").strip().lower()
+        values = {
+            _normalize_resolved_value(value)
+            for value in (requirement.get("values") or [])
+            if str(value).strip()
+        }
+        if not table or not column or not values:
+            continue
+        rendered_values = ", ".join(sorted(values)[:3])
+        if table not in referenced:
+            return (
+                f"SQL must filter {table}.{column} using the bound previous-result value(s) "
+                f"({rendered_values})"
+            )
+        aliases = _sql_aliases_for_table(sql, table)
+        alias_alt = "|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))
+        pattern = re.compile(
+            r"(?<![\w.\"])(?:(?:lower|upper)\s*\(\s*)?"
+            r"(?:(?P<qual>\"?(?:" + alias_alt + r")\"?)\s*\.\s*)?"
+            r"\"?" + re.escape(column) + r"\"?\s*(?:\)\s*)?"
+            r"(?P<op>=|IN\s*\()\s*",
+            re.IGNORECASE,
+        )
+        satisfied = False
+        for match in pattern.finditer(sql):
+            qualifier = str(match.group("qual") or "").strip('" ').lower()
+            if not qualifier and _nearest_from_table(sql, match.start()) != table:
+                continue
+            op = re.sub(r"\s+", " ", match.group("op").strip().lower())
+            tail = sql[match.end():]
+            if op == "in (":
+                close = _find_closing_paren(tail, 0)
+                segment = tail[: close if close != -1 else len(tail)]
+            else:
+                literal_match = re.match(r"\s*(?:'((?:''|[^'])*)'|(-?\d+(?:\.\d+)?))", tail)
+                if not literal_match:
+                    continue
+                segment = literal_match.group(0)
+            literals = _extract_literals(segment)
+            if any(_normalize_resolved_value(literal) in values for literal in literals):
+                satisfied = True
+                break
+        if not satisfied:
+            return (
+                f"SQL must filter {table}.{column} using the bound previous-result value(s) "
+                f"({rendered_values})"
+            )
+    return ""
+
+
 def sql_resolved_value_issue(sql: str, entity_hints: str, *, question: str = "") -> str:
     """Flag SQL filters that contradict stored values resolved in entity hints."""
     if not sql or not entity_hints:
@@ -782,7 +890,7 @@ def sql_resolved_value_issue(sql: str, entity_hints: str, *, question: str = "")
             re.escape(alias) for alias in sorted(aliases, key=len, reverse=True)
         )
         column_pattern = re.compile(
-            r"(?<![\w.])(?:(?:lower|upper)\s*\(\s*)?"
+            r"(?<![\w.\"])(?:(?:lower|upper)\s*\(\s*)?"
             r"(?:(?P<qual>\"?(?:" + alias_alt + r")\"?)\s*\.\s*)?"
             r"\"?" + re.escape(column) + r"\"?\s*(?:\)\s*)?"
             r"(?P<op>!=|<>|=|NOT\s+IN\s*\(|IN\s*\(|NOT\s+ILIKE|NOT\s+LIKE|ILIKE|LIKE)\s*",
@@ -833,11 +941,76 @@ def sql_resolved_value_issue(sql: str, entity_hints: str, *, question: str = "")
     return ""
 
 
+def _temporal_row_number_issue(sql: str) -> str:
+    """Detect ranking CTEs that expose unfiltered ROW_NUMBER rows to a join/count."""
+    scrubbed = _strip_single_quoted_segments(sql)
+    if not re.search(r"\brow_number\s*\(", scrubbed, re.IGNORECASE):
+        return ""
+    cte_pattern = re.compile(
+        r'(?:\bwith\b(?:\s+recursive\b)?|,)\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+as\s*\(',
+        re.IGNORECASE,
+    )
+    cte_bodies: dict[str, tuple[int, int, str]] = {}
+    for match in cte_pattern.finditer(scrubbed):
+        name = (match.group(1) or match.group(2) or "").strip().lower()
+        if not name:
+            continue
+        close = _find_closing_paren(scrubbed, match.end())
+        if close == -1:
+            continue
+        cte_bodies[name] = (match.start(), close, scrubbed[match.end():close])
+    for name, (start, end, body) in cte_bodies.items():
+        alias_match = re.search(
+            r"\brow_number\s*\(\s*\)\s*over\s*\((?:[^()]|\([^()]*\))*\)\s*(?:as\s+)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?",
+            body,
+            re.IGNORECASE,
+        )
+        if not alias_match:
+            continue
+        if len(re.findall(r"\brow_number\s*\(", body, re.IGNORECASE)) > 1:
+            continue
+        rn_alias = alias_match.group(1).lower()
+        if re.search(
+            rf'\b(?:where|qualify)\b[\s\S]{{0,300}}?\b{re.escape(rn_alias)}\b\s*(?:=|<|>|<=|>=|in\b)',
+            body,
+            re.IGNORECASE,
+        ):
+            continue
+        ref_pattern = re.compile(
+            rf'\b(?:from|join)\s+"?{re.escape(name)}"?(?:\s+(?:as\s+)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?)?',
+            re.IGNORECASE,
+        )
+        for ref in ref_pattern.finditer(scrubbed):
+            if start <= ref.start() <= end:
+                continue
+            alias = (ref.group(1) or "").strip().lower()
+            if not alias or alias in _SQL_KEYWORDS:
+                alias = name
+            tail = scrubbed[ref.end():]
+            if not re.search(
+                rf"\b(?:{re.escape(alias)}\.)?{re.escape(rn_alias)}\b\s*(?:=|<|>|<=|>=|in\b)",
+                tail[:1200],
+                re.IGNORECASE,
+            ):
+                return (
+                    f"baseline/ranking CTE {name} exposes ROW_NUMBER as {rn_alias} but is used "
+                    "without filtering it to the earliest/latest row (rn = 1)"
+                )
+    return ""
+
+
 def sql_semantic_issue(sql: str, question: str) -> str:
     """Return a short issue description for common semantic SQL generation errors."""
     q = str(question or "").lower()
-    select_lists = _select_lists(sql)
-    final_select_items = select_lists[-1] if select_lists else []
+    row_number_issue = _temporal_row_number_issue(sql)
+    if row_number_issue:
+        return row_number_issue
+    select_lists_with_depth = _select_lists(sql)
+    select_lists = [items for _depth, items in select_lists_with_depth]
+    top_level_lists = [items for depth, items in select_lists_with_depth if depth == 0]
+    final_select_items = (
+        top_level_lists[-1] if top_level_lists else (select_lists[-1] if select_lists else [])
+    )
     if _NUMERIC_VARCHAR_CAST_RE.search(sql):
         return (
             "numeric results are cast to VARCHAR/TEXT; keep numeric values numeric and "
@@ -967,6 +1140,12 @@ def classify_result_problem(result: dict[str, Any] | None, question: str = "") -
         for row in rows
     ):
         return "zero_result"
+    if len(rows) > 1 and len(columns) >= 2 and re.search(
+        r"\b(?:compare|comparison|versus|vs\.?)\b", str(question or ""), re.IGNORECASE
+    ) and re.search(
+        r"\b(?:average|avg|mean|sum|total)\b", str(question or ""), re.IGNORECASE
+    ) and not re.search(r"\b(?:by|per|each)\b", str(question or ""), re.IGNORECASE):
+        return "unexpected_multi_row_result"
     if len(rows) == 1 and len(columns) >= 2 and question_expects_multiple_values(question):
         if any(rows[0].get(col) is None for col in columns):
             return "missing_values"

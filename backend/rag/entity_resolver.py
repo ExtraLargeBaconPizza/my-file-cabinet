@@ -159,10 +159,14 @@ def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
 def _extract_concept_phrases(query: str) -> list[str]:
     phrases: list[str] = []
     seen: set[str] = set()
+    acronyms = {
+        match.group(1).lower()
+        for match in re.finditer(r"\(([A-Z][A-Z0-9]{1,})\)", str(query or ""))
+    }
 
     def add(phrase: str) -> None:
         text = _clean_text(phrase).lower()
-        if len(text) < 2 or text in seen:
+        if len(text) < 2 or text in seen or text in acronyms:
             return
         if text in _ENTITY_STOPWORDS or text in _CONCEPT_SINGLE_STOPWORDS:
             return
@@ -629,8 +633,8 @@ def _duration_measure_hints(query: str, schema_cards: list[dict[str, Any]]) -> l
             continue
         singular = sheet[:-3] + "y" if sheet.endswith("ies") else (sheet[:-1] if sheet.endswith("s") and not sheet.endswith("ss") else sheet)
         duration_cue = bool(
-            re.search(rf"\b{re.escape(singular)}\s+(?:duration|durations|length)\b", q)
-            or re.search(rf"\bduration\b[^.]{{0,40}}\b{re.escape(singular)}\b", q)
+            re.search(rf"\b{re.escape(singular)}s?\s+(?:duration|durations|length)\b", q)
+            or re.search(rf"\bduration\b\s+(?:of|for)\s+(?:the\s+)?{re.escape(singular)}s?\b", q)
         )
         if not duration_cue:
             continue
@@ -903,13 +907,22 @@ def build_entity_hints(
                     if m == mention and not any(cond.get("exact") for cond in conds):
                         drop.add(idx)
     hints = [hint for idx, hint in enumerate(hints) if idx not in drop]
+    def _has_exact_value(hint: dict[str, Any]) -> bool:
+        return any(
+            bool(cond.get("exact"))
+            for _mention, conds in (hint.get("mentions") or [])
+            for cond in conds
+        )
+
     # If the question names roles that match particular tables (diagnoses,
     # prescriptions, encounters, observations, etc.), keep role-matched tables
-    # plus entity-identity tables that returned a row id.
+    # plus exact stored-value matches and entity-identity tables with row ids.
     if any(float(hint.get("role_bonus") or 0.0) > 0 for hint in hints):
         hints = [
             hint for hint in hints
-            if float(hint.get("role_bonus") or 0.0) > 0 or bool(hint.get("row_ids"))
+            if float(hint.get("role_bonus") or 0.0) > 0
+            or bool(hint.get("row_ids"))
+            or _has_exact_value(hint)
         ]
     hints = hints[:8]
     if not hints:

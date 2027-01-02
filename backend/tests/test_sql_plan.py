@@ -153,3 +153,127 @@ def test_render_sql_plan_rejects_duplicate_row_select_columns():
     sql, error = render_sql_plan(plan, _cards())
     assert sql == ""
     assert "duplicate select" in error
+
+
+def _temporal_cards():
+    return [
+        {
+            "table_name": "tbl_meds",
+            "column_names": ["patient", "description", "start"],
+            "column_types": {"patient": "VARCHAR", "description": "VARCHAR", "start": "VARCHAR"},
+        },
+        {
+            "table_name": "tbl_obs",
+            "column_names": ["patient", "description", "date", "value"],
+            "column_types": {
+                "patient": "VARCHAR", "description": "VARCHAR", "date": "VARCHAR", "value": "VARCHAR",
+            },
+        },
+    ]
+
+
+def _temporal_plan(boundary: str):
+    return {
+        "supported": True,
+        "mode": "temporal_baseline",
+        "cohort": {
+            "table": "tbl_meds",
+            "entity_column": "patient",
+            "filters": [{"column": "description", "op": "=", "value": "lisinopril 10 MG Oral Tablet"}],
+            "event_date_column": "start",
+        },
+        "measurement": {
+            "table": "tbl_obs",
+            "entity_column": "patient",
+            "date_column": "date",
+            "value_column": "value",
+            "filters": [{"column": "description", "op": "=", "value": "Systolic Blood Pressure"}],
+        },
+        "baseline": "earliest",
+        "comparison": "later_lower",
+        "boundary": boundary,
+    }
+
+
+def test_render_temporal_baseline_plan_executes_with_correct_baseline(tmp_path):
+    from backend.storage.duckdb_store import get_duckdb_connection
+
+    db_path = tmp_path / "temporal.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE tbl_meds(patient VARCHAR, description VARCHAR, start VARCHAR)")
+        conn.execute("CREATE TABLE tbl_obs(patient VARCHAR, description VARCHAR, date VARCHAR, value VARCHAR)")
+        conn.execute(
+            "INSERT INTO tbl_meds VALUES "
+            "('p1', 'lisinopril 10 MG Oral Tablet', '2024-01-02'), "
+            "('p2', 'lisinopril 10 MG Oral Tablet', '2024-01-02'), "
+            "('p3', 'lisinopril 10 MG Oral Tablet', '2024-01-02'), "
+            "('p4', 'lisinopril 10 MG Oral Tablet', '2024-01-02'), "
+            "('p5', 'lisinopril 10 MG Oral Tablet', '2024-01-02')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_obs VALUES "
+            "('p1', 'Systolic Blood Pressure', '2024-01-01', '140'), "
+            "('p1', 'Systolic Blood Pressure', '2024-01-03', '130'), "
+            "('p2', 'Systolic Blood Pressure', '2024-01-01', '150'), "
+            "('p2', 'Systolic Blood Pressure', '2024-01-03', '155'), "
+            "('p3', 'Systolic Blood Pressure', '2024-01-01', '160'), "
+            "('p3', 'Systolic Blood Pressure', '2024-01-02', '150'), "
+            "('p3', 'Systolic Blood Pressure', '2024-01-03', '140'), "
+            "('p4', 'Systolic Blood Pressure', '2024-01-01', '100'), "
+            "('p4', 'Systolic Blood Pressure', '2024-01-02', '120'), "
+            "('p4', 'Systolic Blood Pressure', '2024-01-03', '130'), "
+            "('p5', 'Systolic Blood Pressure', '2024-01-03', '140'), "
+            "('p5', 'Systolic Blood Pressure', '2024-01-04', '130')"
+        )
+    finally:
+        conn.close()
+
+    overall_sql, overall_error = render_sql_plan(_temporal_plan("overall"), _temporal_cards())
+    assert overall_error == ""
+    assert "ROW_NUMBER()" in overall_sql
+    assert "WHERE rn = 1" in overall_sql
+    after_sql, after_error = render_sql_plan(_temporal_plan("after_event"), _temporal_cards())
+    assert after_error == ""
+    assert "obs_date <= event_date" in after_sql
+    assert "o.obs_date > o.event_date" in after_sql
+
+    conn = get_duckdb_connection(db_path)
+    try:
+        overall = conn.execute(overall_sql).fetchall()
+        after = conn.execute(after_sql).fetchall()
+    finally:
+        conn.close()
+    # cohort 5; overall: p1,p3,p5 qualify (3); after_event: p1,p3 qualify (2), p5 lacks a pre-event baseline
+    assert overall == [(5, 3)]
+    assert after == [(5, 2)]
+
+
+def test_render_temporal_baseline_plan_rejects_missing_columns():
+    bad = _temporal_plan("overall")
+    bad["measurement"]["value_column"] = "missing_value"
+    sql, error = render_sql_plan(bad, _temporal_cards())
+    assert sql == ""
+    assert "unknown entity/date/value column" in error
+
+
+def test_render_sql_plan_date_part_grouping_year():
+    plan = {
+        "supported": True,
+        "mode": "aggregate",
+        "group_by": [{"table": "tbl_1_meds", "column": "start", "date_part": "year"}],
+        "aggregates": [{"function": "count", "table": "tbl_1_meds", "column": None, "alias": "n"}],
+        "order_by": [{"alias": "n", "direction": "desc"}],
+        "limit": 1,
+    }
+    cards = [
+        {
+            "table_name": "tbl_1_meds",
+            "column_names": ["patient", "description", "start"],
+            "column_types": {"patient": "VARCHAR", "description": "VARCHAR", "start": "VARCHAR"},
+        }
+    ]
+    sql, error = render_sql_plan(plan, cards)
+    assert error == ""
+    assert 'EXTRACT(YEAR FROM TRY_CAST(t1."start" AS TIMESTAMP))' in sql
+    assert "GROUP BY EXTRACT(YEAR" in sql

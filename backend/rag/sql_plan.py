@@ -12,8 +12,20 @@ PLAN_SYSTEM_PROMPT = (
     "Support standard filters, counts, distinct counts, sums, averages, min/max, group-by, joined-table filters/aggregates, "
     "and top-N queries (order_by + limit). Include multiple aggregates in one plan when the question asks for more than one "
     "fact in the same result row (for example a group label plus its count, or several aggregates over the same filtered rows). "
-    "Use {\"supported\": false} only when the question needs a temporal earliest/latest/baseline comparison, window functions, "
-    "a derived ratio/percentage of two aggregates, or separate queries that cannot be expressed in one FROM/JOIN plan. "
+    "Use {\"supported\": false} only when the question needs window functions, a derived ratio/percentage of two aggregates, "
+    "or separate queries that cannot be expressed in one FROM/JOIN plan. For temporal earliest/latest/baseline comparisons, "
+    "return mode temporal_baseline with: "
+    "{\"supported\": true, \"mode\": \"temporal_baseline\", "
+    "\"cohort\": {\"table\": \"tbl_...\", \"entity_column\": \"col\", \"filters\": [...], \"event_date_column\": \"col-or-null\"}, "
+    "\"measurement\": {\"table\": \"tbl_...\", \"entity_column\": \"col\", \"date_column\": \"col\", \"value_column\": \"col\", \"filters\": [...]}, "
+    "\"baseline\": \"earliest|latest\", "
+    "\"comparison\": \"later_lower|later_higher|earlier_lower|earlier_higher\", "
+    "\"boundary\": \"overall|after_event\", "
+    "\"cohort_alias\": \"cohort_count\", \"qualifying_alias\": \"qualifying_count\"}. "
+    "If the question defines a cohort by an event such as prescribed/started/diagnosed/received and asks about a later "
+    "measurement compared with the earliest/latest recorded reading, set cohort.event_date_column to the cohort's "
+    "start/date column and use boundary after_event (baseline readings on or before the event, qualifying readings after it). "
+    "Use boundary overall only when no cohort event boundary is implied. "
     "Otherwise return: "
     "{\"supported\": true, \"mode\": \"aggregate\"|\"rows\", "
     "\"filters\": [{\"table\": \"tbl_...\", \"column\": \"col\", \"op\": \"=|=|!=|>|>=|<|<=|in|like|ilike|between|is_null|is_not_null\", \"value\": ...}], "
@@ -24,8 +36,15 @@ PLAN_SYSTEM_PROMPT = (
     "\"order_by\": [{\"alias\": \"short_alias\", \"direction\": \"asc|desc\"}], \"limit\": 10}. "
     "For aggregate mode include one aggregate per requested fact. For rows mode include select columns. "
     "Use exact stored values from the resolved entity matches when provided; do not add extra code/category filters "
-    "that the question did not ask for. Prefer minimal explicit inner joins on provided join hints. "
-    "When the question asks for a count of distinct entities, use count_distinct on the entity identifier column."
+    "that the question did not ask for. For 'active', 'current', or 'no STOP date' conditions/medications/careplans, "
+    "add an is_null filter on the stop/end column. When the question names a literal suffix/phrase such as ending in "
+    "'(disorder)', include that literal filter. Prefer minimal explicit inner joins on provided join hints. "
+    "When the question asks for a count of distinct entities, use count_distinct on the entity identifier column. "
+    "For any question asking how many entities have a later measurement lower/higher than their earliest/latest reading, "
+    "you MUST return mode temporal_baseline (never supported false). Use the cohort table/entity column/filters, "
+    "the event start column as event_date_column, the observation table entity/date/value columns and filters, "
+    "baseline earliest, comparison later_lower/later_higher, boundary after_event, and outputs [\"qualifying_count\"] "
+    "unless both counts are asked."
 )
 
 
@@ -183,9 +202,211 @@ class _PlanRenderer:
             return "(" + ", ".join(rendered) + ")"
         return _sql_literal(value, col_type)
 
+    def _render_filter_conditions(
+        self,
+        default_table: str,
+        alias: str,
+        filters: Any,
+    ) -> tuple[list[str], str]:
+        if not isinstance(filters, list):
+            return [], "filters must be a list"
+        conditions: list[str] = []
+        for entry in filters:
+            if not isinstance(entry, dict):
+                return [], "invalid filter"
+            raw_table = entry.get("table")
+            table = self._table(raw_table) if raw_table else default_table
+            if not table or table != default_table:
+                return [], "filter references unknown table"
+            column = self._column(table, entry.get("column"))
+            if not column:
+                return [], "filter references unknown column"
+            op = str(entry.get("op") or "=").strip().lower()
+            if op not in {
+                "=", "!=", "<>", ">", ">=", "<", "<=", "in", "not in",
+                "like", "ilike", "between", "is_null", "is_not_null", "contains",
+            }:
+                return [], f"unsupported filter operator {op}"
+            value = entry.get("value")
+            if op in {"is_null", "is_not_null"}:
+                conditions.append(f'{alias}.{_quote_ident(column)} {"IS NULL" if op == "is_null" else "IS NOT NULL"}')
+                continue
+            if value is None:
+                return [], "filter is missing a value"
+            col_type = self.types.get(table, {}).get(column.lower(), "")
+            col_expr = f"{alias}.{_quote_ident(column)}"
+            if op == "contains":
+                literal = _sql_literal("%" + str(value) + "%", "VARCHAR")
+                conditions.append(f"CAST({col_expr} AS VARCHAR) ILIKE {literal}")
+                continue
+            if op in {"in", "not in"}:
+                if not isinstance(value, list):
+                    return [], f"filter operator {op} requires a list value"
+                rendered = []
+                for item in value:
+                    literal = _sql_literal(item, col_type)
+                    if literal is None:
+                        return [], "invalid in-list value"
+                    rendered.append(literal)
+                keyword = "NOT IN" if op == "not in" else "IN"
+                conditions.append(f"{col_expr} {keyword} ({', '.join(rendered)})")
+                continue
+            if op == "between":
+                if not isinstance(value, list) or len(value) != 2:
+                    return [], "between filter requires two values"
+                first = _sql_literal(value[0], col_type)
+                second = _sql_literal(value[1], col_type)
+                if first is None or second is None:
+                    return [], "invalid between value"
+                conditions.append(f"{col_expr} BETWEEN {first} AND {second}")
+                continue
+            literal = _sql_literal(value, col_type)
+            if literal is None:
+                return [], "invalid filter value"
+            if op in {"like", "ilike"}:
+                conditions.append(f"{col_expr} {op.upper()} {literal}")
+            else:
+                sql_op = "<>" if op == "!=" else op
+                conditions.append(f"{col_expr} {sql_op} {literal}")
+        return conditions, ""
+
+    def _render_temporal_baseline(self) -> tuple[str, str]:
+        plan = self.plan
+        cohort_spec = plan.get("cohort") if isinstance(plan.get("cohort"), dict) else {}
+        measure_spec = plan.get("measurement") if isinstance(plan.get("measurement"), dict) else {}
+        cohort_table = self._table(cohort_spec.get("table"))
+        measure_table = self._table(measure_spec.get("table"))
+        if not cohort_table or not measure_table:
+            return "", "temporal plan references unknown cohort/measurement table"
+        cohort_entity = self._column(cohort_table, cohort_spec.get("entity_column"))
+        measure_entity = self._column(measure_table, measure_spec.get("entity_column"))
+        date_column = self._column(measure_table, measure_spec.get("date_column"))
+        value_column = self._column(measure_table, measure_spec.get("value_column"))
+        if not cohort_entity or not measure_entity or not date_column or not value_column:
+            return "", "temporal plan references unknown entity/date/value column"
+        event_date_column = None
+        if cohort_spec.get("event_date_column"):
+            event_date_column = self._column(cohort_table, cohort_spec.get("event_date_column"))
+            if not event_date_column:
+                return "", "temporal plan references unknown event date column"
+        baseline = str(plan.get("baseline") or "earliest").strip().lower()
+        if baseline not in {"earliest", "latest"}:
+            return "", "temporal baseline must be earliest or latest"
+        comparison = str(plan.get("comparison") or "later_lower").strip().lower()
+        if comparison not in {"later_lower", "later_higher", "earlier_lower", "earlier_higher"}:
+            return "", "unsupported temporal comparison"
+        boundary = str(plan.get("boundary") or "overall").strip().lower()
+        if boundary not in {"overall", "after_event"}:
+            return "", "unsupported temporal boundary"
+        if boundary == "after_event" and not event_date_column:
+            return "", "after_event temporal plan requires cohort.event_date_column"
+
+        cohort_conditions, cohort_error = self._render_filter_conditions(
+            cohort_table, "c", cohort_spec.get("filters") or []
+        )
+        if cohort_error:
+            return "", "cohort " + cohort_error
+        measure_conditions, measure_error = self._render_filter_conditions(
+            measure_table, "m", measure_spec.get("filters") or []
+        )
+        if measure_error:
+            return "", "measurement " + measure_error
+
+        cohort_where = (" WHERE " + " AND ".join(cohort_conditions)) if cohort_conditions else ""
+        if boundary == "after_event":
+            event_expr = f'MIN(TRY_CAST(c.{_quote_ident(event_date_column)} AS TIMESTAMP))'
+            cohort_cte = (
+                f'SELECT c.{_quote_ident(cohort_entity)} AS entity_id, {event_expr} AS event_date '
+                f'FROM {_quote_ident(cohort_table)} c{cohort_where} '
+                f'GROUP BY c.{_quote_ident(cohort_entity)}'
+            )
+        else:
+            cohort_cte = (
+                f'SELECT c.{_quote_ident(cohort_entity)} AS entity_id, CAST(NULL AS TIMESTAMP) AS event_date '
+                f'FROM {_quote_ident(cohort_table)} c{cohort_where} '
+                f'GROUP BY c.{_quote_ident(cohort_entity)}'
+            )
+
+        observation_filters = [
+            f"TRY_CAST(m.{_quote_ident(date_column)} AS TIMESTAMP) IS NOT NULL",
+            f"TRY_CAST(m.{_quote_ident(value_column)} AS DOUBLE) IS NOT NULL",
+            *measure_conditions,
+        ]
+        observations_cte = (
+            f'SELECT m.{_quote_ident(measure_entity)} AS entity_id, '
+            f'c.event_date AS event_date, '
+            f'TRY_CAST(m.{_quote_ident(date_column)} AS TIMESTAMP) AS obs_date, '
+            f'TRY_CAST(m.{_quote_ident(value_column)} AS DOUBLE) AS obs_value '
+            f'FROM {_quote_ident(measure_table)} m '
+            f'JOIN cohort c ON c.entity_id = m.{_quote_ident(measure_entity)} '
+            f'WHERE ' + " AND ".join(observation_filters)
+        )
+
+        baseline_order = "ASC" if baseline == "earliest" else "DESC"
+        baseline_filter = (
+            "WHERE event_date IS NOT NULL AND obs_date <= event_date "
+            if boundary == "after_event"
+            else ""
+        )
+        baseline_cte = (
+            "SELECT entity_id, obs_date AS baseline_date, obs_value AS baseline_value FROM ("
+            "SELECT entity_id, obs_date, obs_value, "
+            f"ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY obs_date {baseline_order}) AS rn "
+            f"FROM observations {baseline_filter}"
+            ") ranked WHERE rn = 1"
+        )
+
+        is_later = comparison.startswith("later_")
+        is_lower = comparison.endswith("_lower")
+        date_operator = ">" if is_later else "<"
+        value_operator = "<" if is_lower else ">"
+        qualifying_filters = [
+            f"o.obs_date {date_operator} b.baseline_date",
+            f"o.obs_value {value_operator} b.baseline_value",
+        ]
+        if boundary == "after_event":
+            qualifying_filters.append(
+                f"o.event_date IS NOT NULL AND o.obs_date {date_operator} o.event_date"
+            )
+        qualifying_cte = (
+            "SELECT DISTINCT o.entity_id FROM observations o "
+            "JOIN baseline b ON b.entity_id = o.entity_id WHERE " + " AND ".join(qualifying_filters)
+        )
+        cohort_alias = _safe_alias(plan.get("cohort_alias"), "cohort_count", set())
+        used_aliases = {cohort_alias}
+        qualifying_alias = _safe_alias(plan.get("qualifying_alias"), "qualifying_count", used_aliases)
+        outputs = plan.get("outputs")
+        selected_outputs: list[str] = []
+        if isinstance(outputs, list):
+            for item in outputs:
+                value = str(item or "").strip().lower()
+                if value in {"cohort", "cohort_count"}:
+                    selected_outputs.append("cohort")
+                elif value in {"qualifying", "qualifying_count"}:
+                    selected_outputs.append("qualifying")
+        if not selected_outputs:
+            selected_outputs = ["cohort", "qualifying"]
+        select_parts: list[str] = []
+        if "cohort" in selected_outputs:
+            select_parts.append(f'(SELECT COUNT(*) FROM cohort) AS {_quote_ident(cohort_alias)}')
+        if "qualifying" in selected_outputs:
+            select_parts.append(f'(SELECT COUNT(*) FROM qualifying) AS {_quote_ident(qualifying_alias)}')
+        if not select_parts:
+            return "", "temporal plan produced no outputs"
+        sql = (
+            f"WITH cohort AS ({cohort_cte}), "
+            f"observations AS ({observations_cte}), "
+            f"baseline AS ({baseline_cte}), "
+            f"qualifying AS ({qualifying_cte}) "
+            f"SELECT {', '.join(select_parts)}"
+        )
+        return sql, ""
+
     def render(self) -> tuple[str, str]:
         plan = self.plan
         mode = str(plan.get("mode") or "").strip().lower()
+        if mode == "temporal_baseline":
+            return self._render_temporal_baseline()
         if mode not in {"aggregate", "rows"}:
             return "", "unsupported plan mode"
         filters = plan.get("filters") if isinstance(plan.get("filters"), list) else []
@@ -249,12 +470,15 @@ class _PlanRenderer:
             validated_joins.append((left[0], left[1], right[0], right[1], join_type))
             tables_needed.update({left[0], right[0]})
 
-        validated_groups: list[tuple[str, str]] = []
+        validated_groups: list[tuple[str, str, str]] = []
         for entry in group_by:
             pair = require_table_column(entry, "table", "column")
             if not pair:
                 return "", "group_by references unknown table/column"
-            validated_groups.append(pair)
+            date_part = str(entry.get("date_part") or "").strip().lower()
+            if date_part and date_part not in {"year", "quarter", "month", "week", "day"}:
+                return "", f"unsupported group date_part {date_part}"
+            validated_groups.append((pair[0], pair[1], date_part))
             tables_needed.add(pair[0])
 
         used_aliases: set[str] = set()
@@ -411,9 +635,15 @@ class _PlanRenderer:
 
         select_parts: list[str] = []
         if mode == "aggregate":
-            for table, column in validated_groups:
-                expr = self._column_expr(table, column)
-                select_parts.append(f"{expr} AS {_quote_ident(_safe_alias(column, column.lower(), used_aliases))}")
+            for table, column, date_part in validated_groups:
+                col_expr = self._column_expr(table, column)
+                if date_part:
+                    expr = f"EXTRACT({date_part.upper()} FROM TRY_CAST({col_expr} AS TIMESTAMP))"
+                    default_alias = f"{column}_{date_part}"
+                else:
+                    expr = col_expr
+                    default_alias = column.lower()
+                select_parts.append(f"{expr} AS {_quote_ident(_safe_alias(default_alias, default_alias, used_aliases))}")
             aggregate_exprs: list[str] = []
             for function, table, column, alias, col_type in validated_aggregates:
                 if function == "count" and column == "*":
@@ -448,7 +678,15 @@ class _PlanRenderer:
         if where_parts:
             sql_parts.append("WHERE " + " AND ".join(where_parts))
         if mode == "aggregate" and validated_groups:
-            group_exprs = [self._column_expr(table, column) for table, column in validated_groups]
+            group_exprs = []
+            for table, column, date_part in validated_groups:
+                col_expr = self._column_expr(table, column)
+                if date_part:
+                    group_exprs.append(
+                        f"EXTRACT({date_part.upper()} FROM TRY_CAST({col_expr} AS TIMESTAMP))"
+                    )
+                else:
+                    group_exprs.append(col_expr)
             sql_parts.append("GROUP BY " + ", ".join(group_exprs))
         if validated_order:
             sql_parts.append("ORDER BY " + ", ".join(f"{expr} {direction.upper()}" for expr, direction in validated_order))
