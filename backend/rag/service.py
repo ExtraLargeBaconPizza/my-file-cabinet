@@ -227,7 +227,7 @@ class RAGService:
             preset = get_domain_preset(route.domain_hint)
             if filters:
                 route.filters = {**route.filters, **filters}
-            route.filters = await asyncio.to_thread(_sanitize_route_filters, route.filters, sqlite_path=self.sqlite_path, query=route_query)
+            route.filters = await asyncio.to_thread(_sanitize_route_filters, route.filters, sqlite_path=self.sqlite_path, query=message)
             if route.intent == "DIRECT_LOOKUP":
                 from backend.rag.answer_policy import (
                     detect_question_shape as _question_shape,

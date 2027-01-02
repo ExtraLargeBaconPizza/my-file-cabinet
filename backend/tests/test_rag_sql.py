@@ -1090,3 +1090,224 @@ def test_rag_service_tabular_stream_refuses_when_sql_generation_request_fails(tm
     assert any("could not compute" in ev for ev in events)
     assert "fallback_blocked" in events[-1]
     assert "sql_generation_failed" in events[-1]
+
+
+def test_temporal_preflight_allows_later_min_when_baseline_is_date_ordered():
+    from backend.rag.sql_tool import sql_semantic_issue
+
+    question = (
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, "
+        "and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?"
+    )
+    sql = (
+        "WITH readings AS ("
+        "SELECT patient, CAST(date AS TIMESTAMP) AS dt, TRY_CAST(value AS DOUBLE) AS systolic "
+        "FROM tbl_2_obs WHERE description = 'Systolic Blood Pressure'"
+        "), ranked AS ("
+        "SELECT patient, dt, systolic, ROW_NUMBER() OVER (PARTITION BY patient ORDER BY dt) AS rn FROM readings"
+        "), later AS ("
+        "SELECT patient, MIN(systolic) AS min_later FROM ranked WHERE rn > 1 GROUP BY patient"
+        ") SELECT COUNT(*) AS n FROM later"
+    )
+    assert sql_semantic_issue(sql, question) == ""
+    direct = "SELECT MIN(value) AS earliest FROM tbl_2_obs WHERE description = 'Systolic Blood Pressure'"
+    assert "without a date-ordered selection" in sql_semantic_issue(direct, question)
+
+
+def test_sql_tool_explain_read_only_catches_binder_errors_and_cross_products(tmp_path: Path):
+    from backend.storage.duckdb_store import get_duckdb_connection
+
+    db_path = tmp_path / "tabular.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE a(id VARCHAR, v DOUBLE)")
+        conn.execute("CREATE TABLE b(id VARCHAR, w DOUBLE)")
+    finally:
+        conn.close()
+    tool = DuckDBSQLTool(db_path)
+    assert tool.explain_read_only("SELECT a.id, a.v FROM a")["ok"] is True
+    missing = tool.explain_read_only("SELECT a.nope FROM a")
+    assert missing["ok"] is False
+    assert "nope" in missing["error"]
+    cross = tool.explain_read_only("SELECT * FROM a, b")
+    assert cross["ok"] is True
+    assert cross["has_cross_product"] is True
+
+
+def test_split_compound_question_preserves_shared_prefix():
+    from backend.rag.tabular_answerer import _split_compound_question
+
+    question = (
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, "
+        "and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?"
+    )
+    parts = _split_compound_question(question)
+    assert len(parts) == 2
+    assert parts[0].endswith("prescribed it?")
+    assert parts[1].startswith("Among patients prescribed lisinopril 10 MG Oral Tablet,")
+    assert "later systolic blood pressure" in parts[1]
+
+
+def test_standalone_question_allows_internal_pronouns_but_rewrites_short_followups():
+    from backend.rag.conversation import _is_standalone_query
+
+    question = (
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, "
+        "and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?"
+    )
+    assert _is_standalone_query(question) is True
+    assert _is_standalone_query("How many patients were prescribed it?") is False
+    assert _is_standalone_query("What was their total?") is False
+    assert _is_standalone_query("How many of those patients were born before 1960?") is False
+
+
+def test_rag_service_decomposes_prefixed_compound_question(tmp_path: Path, monkeypatch):
+    from backend.rag.service import RAGService
+    from backend.storage.sqlite_store import init_sqlite
+
+    sqlite_path = tmp_path / "state.db"
+    duck_path = tmp_path / "tabular.duckdb"
+    init_sqlite(sqlite_path)
+    conn = get_duckdb_connection(duck_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_meds(patient VARCHAR, description VARCHAR)")
+        conn.execute("CREATE TABLE tbl_2_obs(patient VARCHAR, description VARCHAR, date VARCHAR, value VARCHAR)")
+        conn.execute(
+            "INSERT INTO tbl_1_meds VALUES ('p1', 'lisinopril 10 MG Oral Tablet'), ('p2', 'lisinopril 10 MG Oral Tablet')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_2_obs VALUES "
+            "('p1', 'Systolic Blood Pressure', '2024-01-01', '140'), "
+            "('p1', 'Systolic Blood Pressure', '2024-02-01', '130'), "
+            "('p2', 'Systolic Blood Pressure', '2024-01-01', '150'), "
+            "('p2', 'Systolic Blood Pressure', '2024-02-01', '155')"
+        )
+    finally:
+        conn.close()
+
+    class CompoundLLM:
+        enabled = True
+        calls = 0
+
+        async def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            content = str(messages[-1].get("content") or "")
+            if "how many distinct patients" in content:
+                sql = (
+                    "SELECT COUNT(DISTINCT patient) AS patient_count FROM tbl_1_meds "
+                    "WHERE description = 'lisinopril 10 MG Oral Tablet'"
+                )
+            elif "later systolic blood pressure" in content:
+                sql = (
+                    "WITH ranked AS ("
+                    "SELECT patient, TRY_CAST(value AS DOUBLE) AS v, "
+                    "ROW_NUMBER() OVER (PARTITION BY patient ORDER BY CAST(date AS TIMESTAMP)) AS rn "
+                    "FROM tbl_2_obs WHERE description = 'Systolic Blood Pressure'"
+                    ") SELECT COUNT(DISTINCT a.patient) AS lower_count FROM ranked a JOIN ranked b "
+                    "ON a.patient = b.patient WHERE b.rn = 1 AND a.rn > 1 AND a.v < b.v"
+                )
+            else:
+                sql = "The result is 2 and 1."
+            class R:
+                pass
+            r = R()
+            r.content = sql
+            return r
+
+    cards = [
+        {
+            "file_id": 1,
+            "file_path": str(tmp_path / "meds.csv"),
+            "section_header": "Table Schema: meds",
+            "text": "meds",
+            "table_name": "tbl_1_meds",
+            "sheet_name": "meds",
+            "column_names": ["patient", "description"],
+            "column_headers": ["patient", "description"],
+            "column_types": {"patient": "VARCHAR", "description": "VARCHAR"},
+        },
+        {
+            "file_id": 2,
+            "file_path": str(tmp_path / "obs.csv"),
+            "section_header": "Table Schema: obs",
+            "text": "obs",
+            "table_name": "tbl_2_obs",
+            "sheet_name": "obs",
+            "column_names": ["patient", "description", "date", "value"],
+            "column_headers": ["patient", "description", "date", "value"],
+            "column_types": {
+                "patient": "VARCHAR", "description": "VARCHAR", "date": "VARCHAR", "value": "VARCHAR",
+            },
+        },
+    ]
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: cards)
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: cards)
+
+    svc = RAGService(llm=CompoundLLM(), sqlite_path=sqlite_path, duckdb_path=duck_path)
+
+    class FakeCtx:
+        session_id = 1
+        summary_updated = False
+        overflow_reduced = False
+        messages: list = []
+
+    async def fake_build(**kwargs):
+        return FakeCtx()
+
+    svc.context_manager.build_prompt_messages = fake_build
+    svc.context_manager.persist_turn = lambda **kwargs: None
+
+    question = (
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it, "
+        "and how many had a later systolic blood pressure observation lower than their earliest recorded systolic reading?"
+    )
+
+    async def run():
+        return [
+            ev async for ev in svc._stream_tabular(
+                question, get_domain_preset("general_business"), {}, session_id=None
+            )
+        ]
+
+    events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
+    joined = "\n".join(events)
+    assert "patient_count" in joined
+    assert "lower_count" in joined
+    assert '"ok": true' in events[-1]
+    assert "fallback_blocked" not in events[-1]
+
+
+def test_resolve_tabular_scope_relaxes_stale_document_file_type_filter(monkeypatch):
+    card = {
+        "file_id": 1,
+        "file_path": "C:/clinic_records/medications.csv",
+        "section_header": "Table Schema: medications",
+        "text": "medications",
+        "table_name": "tbl_1_medications",
+        "sheet_name": "medications",
+        "column_names": ["patient", "description"],
+        "column_headers": ["patient", "description"],
+        "column_types": {"patient": "VARCHAR", "description": "VARCHAR"},
+    }
+    monkeypatch.setattr(tabular_answerer_module, "find_schema_cards", lambda *args, **kwargs: [card])
+    monkeypatch.setattr(tabular_answerer_module, "list_indexed_table_cards", lambda *args, **kwargs: [card])
+
+    class _Svc:
+        duckdb_path = None
+
+        def _collection_mention_scores(self, query, groups):
+            return {}
+
+        async def _dataset_evidence_scores(self, message, preset, filters, candidate_roots):
+            return {}
+
+    result = asyncio.run(
+        tabular_answerer_module._resolve_tabular_scope(
+            _Svc(),
+            "How many rows are in the medications table?",
+            get_domain_preset("general_business"),
+            {"file_type": "eml"},
+        )
+    )
+    assert result["cards"]
+    assert result["cards"][0]["table_name"] == "tbl_1_medications"

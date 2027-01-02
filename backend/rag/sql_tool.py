@@ -177,7 +177,7 @@ SQL_SYSTEM_PROMPT = (
     "Dates are stored as ISO text values; compare with ISO date strings or cast when needed. "
     "In DuckDB compute day differences with date_diff('day', CAST(start AS DATE), CAST(stop AS DATE)) or CAST(stop AS DATE) - CAST(start AS DATE); do not use TO_TIMESTAMP with a format string. "
     "Return every requested fact and value, not only dates or labels: when asked for earliest/latest measurements and dates, select both the measured values and the dates with clear aliases. "
-    "The most recent value is the measurement on the row with the latest date (ORDER BY date DESC LIMIT 1, a correlated subquery, or a window function), not MAX(value); likewise the earliest value is the value on the earliest-date row, not MIN(value). Do not use FIRST(), LAST(), ANY_VALUE(), or MIN(value)/MAX(value) to select temporal measurement values. "
+    "The most recent value is the measurement on the row with the latest date (arg_max(value, date), ORDER BY date DESC LIMIT 1, a correlated subquery, or a window function), not MAX(value); likewise the earliest value is the value on the earliest-date row (arg_min(value, date) or a date-ordered join/window), not MIN(value). Do not use FIRST(), LAST(), ANY_VALUE(), or MIN(value)/MAX(value) to select temporal measurement values. MIN(value)/MAX(value) over a later/subsequent subset is still allowed when it is used only to test whether any later reading is below/above a baseline value. "
     "For independent facts combined into one row (such as two separate counts or a yes/no check plus a count), compute each fact with its own scalar subquery or CTE; do not use one join chain that multiplies or zeroes out rows, and put optional-join filters in the ON clause rather than WHERE. Apply every categorical value mentioned in the question to its own filter/count. "
     "For multiple counts of the same table under different filters or date ranges, use one SELECT with conditional aggregation: COUNT(CASE WHEN <filter> THEN 1 END) AS <distinct_alias> for each bucket. Never reuse the same column alias twice in one SELECT list, and ensure each compared group has its own distinct aggregation expression. "
     "For a duration or measure belonging to a named entity (for example condition duration for encounters where a medication was prescribed), compute it from the table that stores that entity's fields (for example conditions.start and conditions.stop, joined to encounters/medications through shared patient or encounter identifiers), rather than substituting a different table's timestamps such as encounter start/stop. "
@@ -724,7 +724,40 @@ def _literal_matches_resolved(op: str, literal: str, allowed: set[str]) -> bool:
     return True
 
 
-def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
+def _nearest_from_table(sql: str, position: int) -> str:
+    prefix = sql[:position]
+    matches = list(
+        re.finditer(
+            r"\b(?:from|join)\s+\"?([A-Za-z_][A-Za-z0-9_]*)\"?",
+            prefix,
+            re.IGNORECASE,
+        )
+    )
+    if not matches:
+        return ""
+    return str(matches[-1].group(1) or "").lower()
+
+
+def _question_names_literal(question: str, literal: str) -> bool:
+    text = _normalize_resolved_value(question)
+    needle = _normalize_resolved_value(literal)
+    if not text or not needle:
+        return False
+    candidates = [needle]
+    core = re.sub(r"\s*\([^)]*\)\s*$", "", needle).strip()
+    if core and core != needle:
+        candidates.append(core)
+    return any(
+        re.search(rf"(?<![a-z0-9]){re.escape(candidate)}(?![a-z0-9])", text)
+        for candidate in candidates
+    )
+
+
+def resolved_hint_tables(entity_hints: str) -> set[str]:
+    return {table for table, _ in _resolved_hint_values(entity_hints).keys()}
+
+
+def sql_resolved_value_issue(sql: str, entity_hints: str, *, question: str = "") -> str:
     """Flag SQL filters that contradict stored values resolved in entity hints."""
     if not sql or not entity_hints:
         return ""
@@ -743,12 +776,15 @@ def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
         )
         column_pattern = re.compile(
             r"(?<![\w.])(?:(?:lower|upper)\s*\(\s*)?"
-            r"(?:\"?(?:" + alias_alt + r")\"?\.)?"
+            r"(?:(?P<qual>\"?(?:" + alias_alt + r")\"?)\s*\.\s*)?"
             r"\"?" + re.escape(column) + r"\"?\s*(?:\)\s*)?"
             r"(?P<op>!=|<>|=|NOT\s+IN\s*\(|IN\s*\(|NOT\s+ILIKE|NOT\s+LIKE|ILIKE|LIKE)\s*",
             re.IGNORECASE,
         )
         for match in column_pattern.finditer(sql):
+            qualifier = str(match.group("qual") or "").strip('" ').lower()
+            if not qualifier and _nearest_from_table(sql, match.start()) != table:
+                continue
             op = re.sub(r"\s+", " ", match.group("op").strip().lower())
             if op in {"!=", "<>", "not in (", "not ilike", "not like"}:
                 continue
@@ -760,6 +796,8 @@ def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
                 if not literals:
                     continue
                 for literal in literals:
+                    if _question_names_literal(question, literal):
+                        continue
                     if not _literal_matches_resolved("in", literal, allowed):
                         return (
                             f"SQL filters {table}.{column} with {literal!r}, which conflicts "
@@ -777,6 +815,8 @@ def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
                 if literal_match.group(1) is not None
                 else literal_match.group(2)
             )
+            if _question_names_literal(question, literal):
+                continue
             normalized_op = "=" if op == "=" else op
             if not _literal_matches_resolved(normalized_op, literal, allowed):
                 return (
@@ -863,14 +903,23 @@ def sql_semantic_issue(sql: str, question: str) -> str:
                 "temporal measurement selection uses FIRST/LAST/ANY_VALUE; select the value "
                 "from the row with the earliest/latest date using a join or window function"
             )
-        if re.search(
-            r"\b(?:max|min)\s*\(\s*(?:case\b[\s\S]{0,160}?\bthen\s*)?(?:cast\s*\(\s*)?[\w.\"]*\b(?:values?|readings?|measurements?)\b",
+        has_date_selection = bool(
+            re.search(
+                r"\b(?:row_number|rank|dense_rank|first_value|last_value|arg_min|arg_max|qualify)\b"
+                r"|\b(?:min|max)\s*\([^)]*\b(?:date|time|timestamp|start|stop)\b"
+                r"|\b(?:order|partition)\s+by\b[^;]{0,120}\b(?:date|time|timestamp|start|stop)\b",
+                lowered_sql,
+            )
+        )
+        if not has_date_selection and re.search(
+            r"\b(?:max|min)\s*\(\s*(?:case\b[\s\S]{0,160}?\bthen\s*)?"
+            r"(?:(?:try_)?cast\s*\(\s*)?[\w.\"]*\b(?:values?|readings?|measurements?)\b",
             lowered_sql,
         ):
             return (
-                "temporal measurement selection aggregates the value with MIN/MAX(value); "
-                "select the measurement value on the row with the earliest/latest date using "
-                "a correlated subquery, join-back, or window function instead"
+                "temporal measurement selection aggregates the value with MIN/MAX(value) without a "
+                "date-ordered selection; select the measurement value on the row with the earliest/latest "
+                "date using arg_min/arg_max, a correlated subquery, join-back, or window function instead"
             )
     return ""
 
@@ -977,6 +1026,78 @@ class DuckDBSQLTool:
             if timed_out.is_set():
                 raise TimeoutError(f"SQL execution exceeded {timeout_s}s") from exc
             raise
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    def explain_read_only(
+        self,
+        sql: str,
+        *,
+        allowed_tables: set[str] | None = None,
+        timeout_s: float = 4.0,
+    ) -> dict[str, Any]:
+        """Bind and plan a query with DuckDB without executing it."""
+        validation = validate_read_only_sql(sql, allowed_tables=allowed_tables)
+        if not validation.ok:
+            return {"ok": False, "error": validation.reason, "has_cross_product": False, "plan": ""}
+        timer: threading.Timer | None = None
+        timed_out = threading.Event()
+        try:
+            with open_duckdb(self.db_path, read_only=True) as conn:
+                if timeout_s and timeout_s > 0:
+                    def interrupt() -> None:
+                        timed_out.set()
+                        try:
+                            conn.interrupt()
+                        except Exception:
+                            pass
+
+                    timer = threading.Timer(float(timeout_s), interrupt)
+                    timer.daemon = True
+                    timer.start()
+                rel = conn.execute("EXPLAIN " + validation.normalized_sql)
+                rows = rel.fetchall() if rel.description else []
+                plan = "\n".join(" ".join(str(value) for value in row) for row in rows)
+                has_cross_product = bool(
+                    re.search(r"\bCROSS_PRODUCT\b|\bCROSS\s+JOIN\b", plan, re.IGNORECASE)
+                )
+                scrubbed = _strip_single_quoted_segments(validation.normalized_sql)
+                ctes = _extract_cte_names(scrubbed)
+                base_tables = _extract_table_references(scrubbed) - ctes
+                has_join_condition = bool(
+                    re.search(r"\b(?:join|using|on)\b[\s\S]*?\b(?:on|using)\b", scrubbed, re.IGNORECASE)
+                )
+                has_aggregate = bool(
+                    re.search(r"\b(?:count|sum|avg|min|max)\s*\(", scrubbed, re.IGNORECASE)
+                )
+                suspicious_cross_product = bool(
+                    has_cross_product
+                    and len(base_tables) >= 2
+                    and not has_join_condition
+                    and not has_aggregate
+                )
+                return {
+                    "ok": True,
+                    "error": "",
+                    "has_cross_product": has_cross_product,
+                    "suspicious_cross_product": suspicious_cross_product,
+                    "plan": plan[:4000],
+                }
+        except Exception as exc:
+            if timed_out.is_set():
+                return {
+                    "ok": False,
+                    "error": f"query planning timed out after {timeout_s:g}s",
+                    "has_cross_product": False,
+                    "plan": "",
+                }
+            return {
+                "ok": False,
+                "error": str(exc).strip() or exc.__class__.__name__,
+                "has_cross_product": False,
+                "plan": "",
+            }
         finally:
             if timer is not None:
                 timer.cancel()

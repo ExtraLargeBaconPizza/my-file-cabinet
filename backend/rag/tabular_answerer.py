@@ -19,6 +19,7 @@ from backend.rag.sql_tool import (
     dedupe_result_rows,
     identifier_only_sql,
     relationships_prompt,
+    resolved_hint_tables,
     sql_resolved_value_issue,
     sql_semantic_issue,
     validate_read_only_sql,
@@ -92,10 +93,480 @@ def _has_resolved_entity_hints(entity_hints: str) -> bool:
     return "- Mention " in text and "No stored value or column match" not in text
 
 
-def _resolved_result_problem(problem: str, entity_hints: str) -> str:
-    if problem == "zero_result" and _has_resolved_entity_hints(entity_hints):
-        return "zero_result_with_resolved_matches"
-    return problem
+def _resolved_result_problem(problem: str, entity_hints: str, *, sql: str = "") -> str:
+    if problem != "zero_result" or not _has_resolved_entity_hints(entity_hints):
+        return problem
+    if sql:
+        hint_tables = {table.lower() for table in resolved_hint_tables(entity_hints)}
+        scrubbed = _strip_sql_literals(sql)
+        referenced = {
+            match.group(1).lower()
+            for match in re.finditer(r"\b(?:from|join)\s+\"?([A-Za-z_][A-Za-z0-9_]*)\"?", scrubbed, re.IGNORECASE)
+        }
+        if hint_tables and not (hint_tables & referenced):
+            return problem
+    return "zero_result_with_resolved_matches"
+
+
+def _strip_sql_literals(sql: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        if sql[i] == "'":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(sql[i])
+        i += 1
+    return "".join(out)
+
+
+def _check_sql_preflight(
+    tool: DuckDBSQLTool,
+    sql_text: str,
+    *,
+    message: str,
+    entity_hints: str,
+    allowed_tables: set[str],
+):
+    validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
+    if not validation.ok:
+        return validation, validation.reason
+    issue = (
+        sql_semantic_issue(validation.normalized_sql, message)
+        or sql_resolved_value_issue(validation.normalized_sql, entity_hints, question=message)
+    )
+    if issue:
+        return validation, issue
+    explain = tool.explain_read_only(validation.normalized_sql, allowed_tables=allowed_tables)
+    if not explain.get("ok"):
+        return validation, f"DuckDB could not plan the query: {explain.get('error') or 'unknown error'}"
+    if (
+        explain.get("suspicious_cross_product")
+        and not re.search(r"\b(?:cross\s+join|cartesian)\b", str(message or ""), re.IGNORECASE)
+        and not re.search(r"\bcross\s+join\b", validation.normalized_sql, re.IGNORECASE)
+    ):
+        return (
+            validation,
+            "query plan contains a CROSS_PRODUCT; use explicit JOIN ... ON keys unless a cross join is intended",
+        )
+    return validation, ""
+
+
+_COMPOUND_SPLIT_RE = re.compile(
+    r"(?P<sep>,\s*and\s+|;\s*|\s+and\s+)"
+    r"(?=(?:how many|how much|what|which|who|when|where|count|total|average|sum|"
+    r"give|list|provide|calculate|determine)\b)",
+    re.IGNORECASE,
+)
+_QUESTION_PREFIX_RE = re.compile(
+    r"^(?P<prefix>(?:among|for|of|in|across)\b[^,?]{2,220},\s*)(?P<rest>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _split_compound_question(question: str) -> list[str]:
+    """Split an explicitly prefixed multi-ask question into standalone parts."""
+    text = re.sub(r"\s+", " ", str(question or "")).strip()
+    if len(re.findall(r"[a-z0-9]+", text.lower())) < 12:
+        return []
+    prefix_match = _QUESTION_PREFIX_RE.match(text)
+    if not prefix_match:
+        return []
+    prefix = prefix_match.group("prefix").strip()
+    rest = prefix_match.group("rest").strip()
+    matches = list(_COMPOUND_SPLIT_RE.finditer(rest))
+    if not matches:
+        return []
+    segments: list[str] = []
+    start = 0
+    for match in matches[:2]:
+        segment = rest[start:match.start()].strip(" ,;")
+        if segment:
+            segments.append(segment)
+        start = match.end()
+    tail = rest[start:].strip(" ,;")
+    if tail:
+        segments.append(tail)
+    if len(segments) < 2:
+        return []
+    parts: list[str] = []
+    for index, segment in enumerate(segments):
+        if index == 0 or not re.match(r"^(?:among|for|of|in|across)\b", segment, re.IGNORECASE):
+            segment = f"{prefix} {segment}"
+        parts.append(segment)
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        clean = part.strip().rstrip("?").strip()
+        if len(re.findall(r"[a-z0-9]+", clean.lower())) < 4:
+            return []
+        key = clean.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(f"{clean}?")
+    if len(normalized) < 2:
+        return []
+    return normalized[:3]
+
+
+async def _run_sql_part(
+    svc,
+    tool: DuckDBSQLTool,
+    *,
+    question: str,
+    dataset_root: str,
+    schema_cards: list[dict[str, Any]],
+    rel_text: str,
+    guidance: str,
+    entity_hints: str,
+    allowed_tables: set[str],
+    n_ctx: int,
+    sql_max_tokens: int,
+    deep: bool,
+    cancel_check: Callable[[], bool],
+) -> dict[str, Any]:
+    events: list[RagEvent] = []
+
+    def prompt(extra_tail: str = "") -> str:
+        return build_sql_user_prompt(
+            message=question,
+            dataset_root=dataset_root,
+            schema_cards=schema_cards,
+            rel_text=rel_text,
+            entity_hints=entity_hints,
+            guidance=guidance,
+            n_ctx=n_ctx,
+            max_tokens=sql_max_tokens,
+            extra_tail=extra_tail,
+        )
+
+    async def complete(extra_tail: str = "") -> str:
+        resp = await svc.llm.chat_completion(
+            messages=[
+                {"role": "system", "content": SQL_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt(extra_tail)},
+            ],
+            temperature=0.0,
+            max_tokens=sql_max_tokens,
+            enable_thinking=deep,
+        )
+        return str(getattr(resp, "content", "") or "").strip()
+
+    def attempt_event(*, stage: str, sql: str, problem: str, result: dict[str, Any] | None = None, error: str = "", attempt: int = 1) -> RagEvent:
+        return RagEvent("sql_attempt", {
+            "attempt": attempt,
+            "stage": stage,
+            "sql": sql,
+            "problem": problem,
+            "columns": list((result or {}).get("columns") or []),
+            "rows": list((result or {}).get("rows") or [])[:5],
+            "error": error,
+        })
+
+    try:
+        raw = await complete(
+            "\n\nThis is one independent part of a compound question. Return one SQL query that "
+            "answers only this part with clear result column aliases."
+        )
+    except Exception:
+        return {"result": None, "sql": "", "reason": "sql_generation_failed", "events": events}
+    if cancel_check():
+        return {"result": None, "sql": "", "reason": "cancelled", "events": events}
+    if _is_no_match_response(raw):
+        events.append(attempt_event(stage="no_match", sql=raw, problem="no_match", attempt=0))
+        return {"result": None, "sql": raw, "reason": "no_match", "events": events}
+    sql_text = _extract_sql_from_text(raw)
+    validation, issue = await asyncio.to_thread(
+        _check_sql_preflight,
+        tool,
+        sql_text,
+        message=question,
+        entity_hints=entity_hints,
+        allowed_tables=allowed_tables,
+    )
+    if issue and svc.llm.enabled and not cancel_check():
+        events.append(attempt_event(stage="preflight", sql=sql_text, problem=issue, attempt=0))
+        try:
+            repaired_raw = await complete(
+                f"\n\nThis is one independent part of a compound question. Return one SQL query that "
+                "answers only this part. Previous SQL:\n" + sql_text
+                + f"\n\nIssue with previous SQL: {issue}\nReturn corrected SQL only, or NO_MATCH if no table fits."
+            )
+        except Exception:
+            repaired_raw = ""
+        if cancel_check():
+            return {"result": None, "sql": sql_text, "reason": "cancelled", "events": events}
+        if _is_no_match_response(repaired_raw):
+            events.append(attempt_event(stage="preflight_repair", sql=repaired_raw, problem="no_match", attempt=0))
+            return {"result": None, "sql": repaired_raw, "reason": "no_match", "events": events}
+        if repaired_raw:
+            sql_text = _extract_sql_from_text(repaired_raw)
+            validation, issue = await asyncio.to_thread(
+                _check_sql_preflight,
+                tool,
+                sql_text,
+                message=question,
+                entity_hints=entity_hints,
+                allowed_tables=allowed_tables,
+            )
+            if issue:
+                events.append(attempt_event(stage="preflight_repair", sql=sql_text, problem=issue, attempt=0))
+    if issue:
+        return {"result": None, "sql": sql_text, "reason": "invalid_sql", "events": events}
+    sql = validation.normalized_sql
+    if cancel_check():
+        return {"result": None, "sql": sql, "reason": "cancelled", "events": events}
+    result: dict[str, Any] | None = None
+    exec_error = ""
+    try:
+        result = await asyncio.to_thread(tool.execute_read_only, sql, allowed_tables=allowed_tables)
+    except Exception as exc:
+        exec_error = str(exc)
+    problem = "" if result is None else classify_result_problem(result, question)
+    problem = _resolved_result_problem(problem, entity_hints, sql=sql)
+    if result is None:
+        problem = "execution_error"
+    events.append(attempt_event(stage="execute", sql=sql, problem=problem, result=result, error=exec_error))
+    if problem and problem != "zero_result" and svc.llm.enabled and not cancel_check():
+        diagnostics = ""
+        try:
+            diagnostics = await asyncio.to_thread(
+                tool.diagnose_result,
+                sql,
+                schema_cards,
+                result=result,
+                allowed_tables=allowed_tables,
+            )
+        except Exception:
+            diagnostics = ""
+        if diagnostics:
+            events.append(RagEvent("sql_diagnostics", {"attempt": 1, "diagnostics": diagnostics}))
+        detail = f"execution error: {exec_error}" if problem == "execution_error" else problem
+        try:
+            fixed_raw = await complete(
+                f"\n\nThis is one independent part of a compound question. Return one SQL query that answers only this part. "
+                f"Previous SQL:\n{sql}\n\nProblem: {detail}\n"
+                + (f"\nDiagnostics:\n{diagnostics}\n" if diagnostics else "")
+                + "\nReturn corrected SQL only, or NO_MATCH if no table fits. Keep exact resolved stored values."
+            )
+        except Exception:
+            fixed_raw = ""
+        if cancel_check():
+            return {"result": None, "sql": sql, "reason": "cancelled", "events": events}
+        if _is_no_match_response(fixed_raw):
+            return {"result": None, "sql": fixed_raw, "reason": "no_match", "events": events}
+        if fixed_raw:
+            fixed_text = _extract_sql_from_text(fixed_raw)
+            fixed_validation, fixed_issue = await asyncio.to_thread(
+                _check_sql_preflight,
+                tool,
+                fixed_text,
+                message=question,
+                entity_hints=entity_hints,
+                allowed_tables=allowed_tables,
+            )
+            if not fixed_issue:
+                try:
+                    fixed_result = await asyncio.to_thread(
+                        tool.execute_read_only,
+                        fixed_validation.normalized_sql,
+                        allowed_tables=allowed_tables,
+                    )
+                    fixed_problem = _resolved_result_problem(
+                        classify_result_problem(fixed_result, question),
+                        entity_hints,
+                        sql=fixed_validation.normalized_sql,
+                    )
+                    events.append(attempt_event(
+                        stage="repair",
+                        sql=fixed_validation.normalized_sql,
+                        problem=fixed_problem,
+                        result=fixed_result,
+                        attempt=2,
+                    ))
+                    if fixed_problem in ("", "zero_result"):
+                        result = fixed_result
+                        sql = fixed_validation.normalized_sql
+                        problem = fixed_problem
+                except Exception as exc:
+                    events.append(attempt_event(
+                        stage="repair",
+                        sql=fixed_validation.normalized_sql,
+                        problem="execution_error",
+                        error=str(exc),
+                        attempt=2,
+                    ))
+            else:
+                events.append(attempt_event(
+                    stage="repair_preflight",
+                    sql=fixed_text,
+                    problem=fixed_issue,
+                    attempt=2,
+                ))
+    if result is None or problem not in ("", "zero_result"):
+        return {"result": result, "sql": sql, "reason": problem or "execution_failed", "events": events}
+    return {"result": result, "sql": sql, "reason": "", "events": events}
+
+
+async def _stream_tabular_result(
+    svc,
+    *,
+    message: str,
+    original_message: str,
+    preset,
+    schema_cards: list[dict[str, Any]],
+    result: dict[str, Any],
+    result_sql: str,
+    selected_dataset_id: str,
+    selected_dataset_label: str,
+    session_id: int | None,
+    cancel_check: Callable[[], bool],
+    fallback_filters: dict[str, Any] | None = None,
+    effort: str = "standard",
+    fallback_resolved_kwarg: dict[str, Any] | None = None,
+) -> AsyncIterator[RagEvent]:
+    fallback_filters = dict(fallback_filters or {})
+    fallback_resolved_kwarg = dict(fallback_resolved_kwarg or {})
+    columns = list(result.get("columns") or [])
+    rows = dedupe_result_rows(list(result.get("rows") or []))
+    if not rows:
+        strong_matches = []
+        try:
+            strong_matches = await asyncio.to_thread(
+                match_indexed_tabular_tables,
+                message,
+                duckdb_path=svc.duckdb_path,
+            )
+        except Exception:
+            strong_matches = []
+        if not strong_matches:
+            yield RagEvent("status", {"message": "No rows matched the selected table; searching local documents instead..."})
+            async for ev in svc._stream_direct_lookup(
+                original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check,
+                thinking_level="off", effort=effort, **fallback_resolved_kwarg,
+            ):
+                yield ev
+            return
+    if rows and len(rows) == 1 and columns and all(
+        str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns
+    ):
+        if _is_analytical_question(message):
+            async for ev in svc._stream_tabular_unavailable(
+                original_message, preset, session_id=session_id, reason="no_match"
+            ):
+                yield ev
+            return
+        yield RagEvent("status", {"message": "No matching table row found; searching local documents instead..."})
+        async for ev in svc._stream_direct_lookup(
+            original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check,
+            thinking_level="off", effort=effort, **fallback_resolved_kwarg,
+        ):
+            yield ev
+        return
+    row_count = len(rows) if rows else int(result.get("row_count") or 0)
+    yield RagEvent("sql", {"sql": result_sql})
+    payload = {
+        "sql": result_sql,
+        "columns": columns,
+        "rows": rows,
+        "row_count": row_count,
+        "truncated": bool(result.get("truncated")),
+    }
+    if cancel_check():
+        yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+        return
+    yield RagEvent("sql_result", payload)
+    referenced_cards = [
+        c for c in schema_cards
+        if c.get("table_name")
+        and re.search(
+            rf"(?<![A-Za-z0-9_]){re.escape(str(c.get('table_name')))}(?![A-Za-z0-9_])",
+            result_sql,
+            re.IGNORECASE,
+        )
+    ] or schema_cards[:1]
+    citations = [
+        {
+            "file_id": c["file_id"],
+            "file_path": c["file_path"],
+            "page_number": int(c.get("page_number") or 0),
+            "chunk_id": f"schema:{c.get('table_name') or c.get('file_id')}",
+            "section_header": c["section_header"],
+            "snippet": c["text"][:220],
+            "chunk_text": c["text"],
+            "bbox_json": str(c.get("bbox_json") or "[]"),
+            "score": 1.0,
+        }
+        for c in referenced_cards[:3]
+    ]
+    yield RagEvent("citations", {"citations": citations})
+    cleanup_started = time.monotonic()
+    answer = await cleanup_sql_answer(
+        question=message,
+        columns=columns,
+        rows=rows,
+        citations=citations,
+        llm=svc.llm,
+        cancel_check=cancel_check,
+    )
+    cleanup_seconds = round(time.monotonic() - cleanup_started, 4)
+    if cancel_check():
+        yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+        return
+    yield RagEvent("token", {"text": answer})
+    if svc.verifier.mode != "off":
+        yield RagEvent("verification", {
+            "mode": svc.verifier.mode,
+            "stage": "skipped",
+            "verdict": "deterministic_sql",
+            "escalated": False,
+            "reasons": ["sql_result"],
+            "llm_verdict": "",
+            "supporting_chunk_ids": [],
+        })
+    yield RagEvent("confidence", compute_answer_confidence(
+        route="sql",
+        outcome=None,
+        supporting_citations=len(citations),
+        total_citations=len(citations),
+        answer=answer,
+        sql_rows=row_count,
+        question=message,
+    ))
+    ctx = await svc.context_manager.build_prompt_messages(
+        system_prompt=build_system_prompt(preset),
+        user_message=original_message,
+        session_id=session_id,
+        n_ctx=svc._n_ctx(),
+        evidence_hits=[],
+    )
+    await asyncio.to_thread(
+        svc.context_manager.persist_turn,
+        session_id=ctx.session_id,
+        user_message=original_message,
+        assistant_message=answer,
+        citations=citations,
+    )
+    yield RagEvent("done", {
+        "ok": True,
+        "citations": citations,
+        "sql": result_sql,
+        "session_id": ctx.session_id,
+        "dataset_id": selected_dataset_id,
+        "dataset_label": selected_dataset_label,
+        "cleanup_seconds": cleanup_seconds,
+    })
 
 
 def _phrase_present(haystack: str, phrase: str) -> bool:
@@ -235,6 +706,18 @@ async def _resolve_tabular_scope(
     else:
         source_cards = all_cards or found_cards
     scoped = _apply_card_scope(source_cards, filters=filters)
+    if not scoped and isinstance(filters, dict) and any(
+        key in filters for key in ("file_type", "folder", "date_range")
+    ):
+        relaxed_filters = {
+            key: value
+            for key, value in filters.items()
+            if key not in {"file_type", "folder", "date_range"}
+        }
+        relaxed_scoped = _apply_card_scope(source_cards, filters=relaxed_filters)
+        if relaxed_scoped:
+            filters = relaxed_filters
+            scoped = relaxed_scoped
     if not scoped:
         return {"cards": [], "dataset_root": None, "reason": "no_tables"}
 
@@ -506,6 +989,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         "entity_hints": entity_hints,
     })
     allowed_tables = {str(c["table_name"]) for c in schema_cards if c.get("table_name")}
+    tool = DuckDBSQLTool(svc.duckdb_path)
     rel_text = relationships_prompt(schema_cards)
     guidance = calculation_guidance(message)
     sys = SQL_SYSTEM_PROMPT
@@ -524,6 +1008,98 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             max_tokens=sql_max_tokens,
             extra_tail=extra_tail,
         )
+
+    compound_parts = _split_compound_question(message) if svc.llm.enabled else []
+    if len(compound_parts) >= 2:
+        yield RagEvent("status", {"message": f"Answering {len(compound_parts)} parts of the question separately..."})
+        part_queries: list[str] = []
+        part_results: list[dict[str, Any]] = []
+        decomposition_failed = False
+        for part_question in compound_parts:
+            part_hints = entity_hints
+            try:
+                part_hints = await asyncio.to_thread(
+                    build_entity_hints,
+                    duckdb_path=svc.duckdb_path,
+                    schema_cards=schema_cards,
+                    query=part_question,
+                    entity_names=entity_names,
+                ) or entity_hints
+            except Exception:
+                part_hints = entity_hints
+            part_out = await _run_sql_part(
+                svc,
+                tool,
+                question=part_question,
+                dataset_root=selected_dataset_root,
+                schema_cards=schema_cards,
+                rel_text=rel_text,
+                guidance=calculation_guidance(part_question),
+                entity_hints=part_hints,
+                allowed_tables=allowed_tables,
+                n_ctx=n_ctx,
+                sql_max_tokens=sql_max_tokens,
+                deep=deep,
+                cancel_check=cancel_check,
+            )
+            for ev in part_out.get("events") or []:
+                yield ev
+            if cancel_check():
+                yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
+                return
+            part_result = part_out.get("result")
+            if part_result is None or part_out.get("reason"):
+                decomposition_failed = True
+                break
+            rows = list(part_result.get("rows") or [])
+            if len(rows) != 1:
+                decomposition_failed = True
+                break
+            part_queries.append(str(part_out.get("sql") or ""))
+            part_results.append(part_result)
+        if not decomposition_failed and len(part_results) == len(compound_parts):
+            merged_columns: list[str] = []
+            merged_row: dict[str, Any] = {}
+            for part_index, part_result in enumerate(part_results, start=1):
+                row = (part_result.get("rows") or [{}])[0]
+                for col in part_result.get("columns") or []:
+                    base_col = str(col)
+                    out_col = base_col
+                    suffix = 2
+                    while out_col in merged_columns:
+                        out_col = f"part{part_index}_{base_col}_{suffix}"
+                        suffix += 1
+                    if out_col in merged_columns:
+                        out_col = f"part{part_index}_{base_col}"
+                    merged_columns.append(out_col)
+                    merged_row[out_col] = row.get(col)
+            combined_sql = ";\n".join(sql for sql in part_queries if sql)
+            merged_result = {
+                "columns": merged_columns,
+                "rows": [merged_row],
+                "row_count": 1,
+                "truncated": False,
+                "sql": combined_sql,
+            }
+            async for ev in _stream_tabular_result(
+                svc,
+                message=message,
+                original_message=original_message,
+                preset=preset,
+                schema_cards=schema_cards,
+                result=merged_result,
+                result_sql=combined_sql,
+                selected_dataset_id=selected_dataset_id,
+                selected_dataset_label=selected_dataset_label,
+                session_id=session_id,
+                cancel_check=cancel_check,
+                fallback_filters=fallback_filters,
+                effort=effort,
+                fallback_resolved_kwarg=fallback_resolved_kwarg,
+            ):
+                yield ev
+            return
+        yield RagEvent("status", {"message": "Recombining the question into one query..."})
 
     user = _sql_user_prompt()
     sql_text = ""
@@ -599,13 +1175,14 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     else:
         t = schema_cards[0]["table_name"]
         sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
-    validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
-    semantic_issue = ""
-    if validation.ok:
-        semantic_issue = (
-            sql_semantic_issue(validation.normalized_sql, message)
-            or sql_resolved_value_issue(validation.normalized_sql, entity_hints)
-        )
+    validation, semantic_issue = await asyncio.to_thread(
+        _check_sql_preflight,
+        tool,
+        sql_text,
+        message=message,
+        entity_hints=entity_hints,
+        allowed_tables=allowed_tables,
+    )
     if (not validation.ok or semantic_issue) and svc.llm.enabled:
         repair_reason = validation.reason if not validation.ok else semantic_issue
         yield RagEvent("sql_attempt", {
@@ -640,13 +1217,14 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                     yield ev
                 return
             repaired_sql_text = _extract_sql_from_text(resp2.content)
-            validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
-            semantic_issue = ""
-            if validation.ok:
-                semantic_issue = (
-                    sql_semantic_issue(validation.normalized_sql, message)
-                    or sql_resolved_value_issue(validation.normalized_sql, entity_hints)
-                )
+            validation, semantic_issue = await asyncio.to_thread(
+                _check_sql_preflight,
+                tool,
+                repaired_sql_text,
+                message=message,
+                entity_hints=entity_hints,
+                allowed_tables=allowed_tables,
+            )
             if not validation.ok or semantic_issue:
                 yield RagEvent("sql_attempt", {
                     "attempt": 0,
@@ -670,7 +1248,6 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     if cancel_check():
         yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
         return
-    tool = DuckDBSQLTool(svc.duckdb_path)
     result: dict[str, Any] | None = None
     exec_error = ""
     try:
@@ -678,7 +1255,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     except Exception as exc:
         exec_error = str(exc)
     problem = "" if result is None else classify_result_problem(result, message)
-    problem = _resolved_result_problem(problem, entity_hints)
+    problem = _resolved_result_problem(problem, entity_hints, sql=sql)
     if result is None:
         problem = "execution_error"
     yield RagEvent("sql_attempt", {
@@ -698,7 +1275,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             except Exception:
                 retry_result = None
             if retry_result is not None:
-                retry_problem = _resolved_result_problem(classify_result_problem(retry_result, message), entity_hints)
+                retry_problem = _resolved_result_problem(classify_result_problem(retry_result, message), entity_hints, sql=retry_sql)
                 yield RagEvent("sql_attempt", {
                     "attempt": 2,
                     "stage": "identifier_only_retry",
@@ -713,7 +1290,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                     problem = ""
                     sql = retry_sql
                     exec_error = ""
-    if problem and svc.llm.enabled and not cancel_check():
+    if problem and problem != "zero_result" and svc.llm.enabled and not cancel_check():
         diagnostics = ""
         try:
             diagnostics = await asyncio.to_thread(
@@ -775,12 +1352,15 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 async for ev in svc._stream_direct_lookup(original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort, **fallback_resolved_kwarg):
                     yield ev
                 return
-            fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
+            fixed_validation, fixed_semantic_issue = await asyncio.to_thread(
+                _check_sql_preflight,
+                tool,
+                _extract_sql_from_text(raw_fixed),
+                message=message,
+                entity_hints=entity_hints,
+                allowed_tables=allowed_tables,
+            )
             if fixed_validation.ok:
-                fixed_semantic_issue = (
-                    sql_semantic_issue(fixed_validation.normalized_sql, message)
-                    or sql_resolved_value_issue(fixed_validation.normalized_sql, entity_hints)
-                )
                 if fixed_semantic_issue:
                     yield RagEvent("sql_attempt", {
                         "attempt": 2,
@@ -793,7 +1373,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 else:
                     try:
                         fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
-                        fixed_problem = _resolved_result_problem(classify_result_problem(fixed_result, message), entity_hints)
+                        fixed_problem = _resolved_result_problem(classify_result_problem(fixed_result, message), entity_hints, sql=fixed_validation.normalized_sql)
                         yield RagEvent("sql_attempt", {
                             "attempt": 2,
                             "sql": fixed_validation.normalized_sql,
@@ -823,114 +1403,30 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         async for ev in svc._stream_direct_lookup(original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort, **fallback_resolved_kwarg):
             yield ev
         return
-    post_problem = _resolved_result_problem(classify_result_problem(result, message), entity_hints)
+    post_problem = _resolved_result_problem(classify_result_problem(result, message), entity_hints, sql=str(result.get("sql") or sql))
     if post_problem and post_problem != "zero_result" and _is_analytical_question(message):
         reason = "execution_failed" if post_problem == "execution_error" else post_problem
         async for ev in svc._stream_tabular_unavailable(original_message, preset, session_id=session_id, reason=reason):
             yield ev
         return
     result_sql = str(result.get("sql") or sql)
-    columns = list(result.get("columns") or [])
-    rows = dedupe_result_rows(list(result.get("rows") or []))
-    if not rows:
-        try:
-            strong_matches = await asyncio.to_thread(
-                match_indexed_tabular_tables,
-                message,
-                duckdb_path=svc.duckdb_path,
-            )
-        except Exception:
-            strong_matches = []
-        if not strong_matches:
-            yield RagEvent("status", {"message": "No rows matched the selected table; searching local documents instead..."})
-            async for ev in svc._stream_direct_lookup(original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort, **fallback_resolved_kwarg):
-                yield ev
-            return
-    if rows and len(rows) == 1 and columns and all(str(rows[0].get(c) or "").strip().upper() == "NO_MATCH" for c in columns):
-        if _is_analytical_question(message):
-            async for ev in svc._stream_tabular_unavailable(original_message, preset, session_id=session_id, reason="no_match"):
-                yield ev
-            return
-        yield RagEvent("status", {"message": "No matching table row found; searching local documents instead..."})
-        async for ev in svc._stream_direct_lookup(original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort, **fallback_resolved_kwarg):
-            yield ev
-        return
-    row_count = len(rows) if rows else int(result.get("row_count") or 0)
-    yield RagEvent("sql", {"sql": result_sql})
-    payload = {"sql": result_sql, "columns": columns, "rows": rows, "row_count": row_count, "truncated": bool(result.get("truncated"))}
-    if cancel_check():
-        yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
-        return
-    yield RagEvent("sql_result", payload)
-    referenced_cards = [
-        c for c in schema_cards
-        if c.get("table_name")
-        and re.search(
-            rf"(?<![A-Za-z0-9_]){re.escape(str(c.get('table_name')))}(?![A-Za-z0-9_])",
-            result_sql,
-            re.IGNORECASE,
-        )
-    ] or schema_cards[:1]
-    citations = [
-        {
-            "file_id": c["file_id"],
-            "file_path": c["file_path"],
-            "page_number": int(c.get("page_number") or 0),
-            "chunk_id": f"schema:{c.get('table_name') or c.get('file_id')}",
-            "section_header": c["section_header"],
-            "snippet": c["text"][:220],
-            "chunk_text": c["text"],
-            "bbox_json": str(c.get("bbox_json") or "[]"),
-            "score": 1.0,
-        }
-        for c in referenced_cards[:3]
-    ]
-    yield RagEvent("citations", {"citations": citations})
-    cleanup_started = time.monotonic()
-    answer = await cleanup_sql_answer(
-        question=message,
-        columns=columns,
-        rows=rows,
-        citations=citations,
-        llm=svc.llm,
+    async for ev in _stream_tabular_result(
+        svc,
+        message=message,
+        original_message=original_message,
+        preset=preset,
+        schema_cards=schema_cards,
+        result=result,
+        result_sql=result_sql,
+        selected_dataset_id=selected_dataset_id,
+        selected_dataset_label=selected_dataset_label,
+        session_id=session_id,
         cancel_check=cancel_check,
-    )
-    cleanup_seconds = round(time.monotonic() - cleanup_started, 4)
-    if cancel_check():
-        yield RagEvent("done", {"ok": False, "cancelled": True, "citations": [], "session_id": session_id})
-        return
-    yield RagEvent("token", {"text": answer})
-    if svc.verifier.mode != "off":
-        yield RagEvent("verification", {
-            "mode": svc.verifier.mode,
-            "stage": "skipped",
-            "verdict": "deterministic_sql",
-            "escalated": False,
-            "reasons": ["sql_result"],
-            "llm_verdict": "",
-            "supporting_chunk_ids": [],
-        })
-    yield RagEvent("confidence", compute_answer_confidence(
-        route="sql",
-        outcome=None,
-        supporting_citations=len(citations),
-        total_citations=len(citations),
-        answer=answer,
-        sql_rows=row_count,
-        question=message,
-    ))
-    # Persist only Q/A citation IDs (no raw rows/chunks in history)
-    ctx = await svc.context_manager.build_prompt_messages(system_prompt=build_system_prompt(preset), user_message=original_message, session_id=session_id, n_ctx=svc._n_ctx(), evidence_hits=[])
-    await asyncio.to_thread(svc.context_manager.persist_turn, session_id=ctx.session_id, user_message=original_message, assistant_message=answer, citations=citations)
-    yield RagEvent("done", {
-        "ok": True,
-        "citations": citations,
-        "sql": result_sql,
-        "session_id": ctx.session_id,
-        "dataset_id": selected_dataset_id,
-        "dataset_label": selected_dataset_label,
-        "cleanup_seconds": cleanup_seconds,
-    })
+        fallback_filters=fallback_filters,
+        effort=effort,
+        fallback_resolved_kwarg=fallback_resolved_kwarg,
+    ):
+        yield ev
 
 
 def _format_sql_answer(svc, question: str, columns: list[str], rows: list[dict[str, Any]], citations: list[dict[str, Any]]) -> str:

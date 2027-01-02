@@ -1583,6 +1583,15 @@ async def main_async(args: argparse.Namespace) -> int:
         print(f"Evaluation root does not exist: {eval_root}", file=sys.stderr)
         return 2
     all_cases = discover_cases(eval_root, args.domains)
+    if args.case_ids:
+        requested_ids = [item.strip() for item in args.case_ids.split(",") if item.strip()]
+        available_ids = {str(case.get("id")) for case in all_cases}
+        unknown_ids = [case_id for case_id in requested_ids if case_id not in available_ids]
+        if unknown_ids:
+            print(f"Unknown case id(s): {', '.join(unknown_ids)}", file=sys.stderr)
+            return 2
+        wanted = set(requested_ids)
+        all_cases = [case for case in all_cases if str(case.get("id")) in wanted]
     if args.limit is not None:
         all_cases = all_cases[: max(0, args.limit)]
     if not all_cases:
@@ -1739,6 +1748,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Directory for report artifacts")
     parser.add_argument("--run-name", default=None, help="Report stem; default UTC timestamp")
     parser.add_argument("--limit", type=int, default=None, help="Max cases to run (after domain selection)")
+    parser.add_argument("--case-ids", default=None, help="Comma-separated test case ids to run (after domain selection)")
     parser.add_argument("--llm-base-url", default=os.environ.get("BRIEFCASE_LLM_BASE_URL", "http://127.0.0.1:8081"))
     parser.add_argument("--llm-timeout", type=float, default=300.0)
     parser.add_argument(

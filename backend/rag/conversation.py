@@ -216,15 +216,36 @@ _ANAPHORA_RE = re.compile(
     r"(?:the|this|that|first|second|third|last|next|other|another|each)\s+one)\b",
     re.IGNORECASE,
 )
+_STRONG_ANAPHORA_RE = re.compile(
+    r"\b(?:the same|former|latter|above|previous|previously|aforementioned|mentioned|"
+    r"(?:the|this|that|first|second|third|last|next|other|another|each)\s+one|"
+    r"one of (?:them|those|these|the))\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_SUBJECT_RE = re.compile(
+    r"['\"`]|\d|\b[A-Z]{2,}\b|\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b"
+)
 
 
 def _is_standalone_query(message: str) -> bool:
-    """Return True when a question does not depend on earlier turns for meaning."""
+    """Return True when a question does not depend on earlier turns for meaning.
+
+    Weak pronouns such as "it" or "their" can refer to a subject introduced in
+    the same question (for example "Among patients prescribed lisinopril ...,
+    how many ... prescribed it ... their earliest reading"). Only treat those
+    as external references when the question lacks its own explicit subject.
+    """
     text = re.sub(r"\s+", " ", str(message or "")).strip()
     if not text:
         return False
-    if len(re.findall(r"[a-z0-9]+", text.lower())) < 5:
+    tokens = re.findall(r"[a-z0-9]+", text.lower())
+    if len(tokens) < 5:
         return False
     if _FOLLOWUP_OPENER_RE.match(text):
         return False
-    return not _ANAPHORA_RE.search(text)
+    if _STRONG_ANAPHORA_RE.search(text):
+        return False
+    if _ANAPHORA_RE.search(text):
+        if len(tokens) < 10 or not _EXPLICIT_SUBJECT_RE.search(text[1:]):
+            return False
+    return True
