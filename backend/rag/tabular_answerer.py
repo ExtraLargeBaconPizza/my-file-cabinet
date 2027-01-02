@@ -10,6 +10,12 @@ from backend.rag.entity_resolver import build_entity_hints
 from backend.rag.events import RagEvent
 from backend.rag.grounding import compute_answer_confidence
 from backend.rag.prompts import build_system_prompt
+from backend.rag.sql_plan import (
+    PLAN_SYSTEM_PROMPT,
+    build_plan_user_prompt,
+    extract_plan_json,
+    render_sql_plan,
+)
 from backend.rag.sql_prompt import build_sql_user_prompt
 from backend.rag.sql_tool import (
     SQL_SYSTEM_PROMPT,
@@ -220,6 +226,62 @@ def _split_compound_question(question: str) -> list[str]:
     return normalized[:3]
 
 
+async def _try_plan_sql(
+    svc,
+    tool: DuckDBSQLTool,
+    *,
+    question: str,
+    schema_cards: list[dict[str, Any]],
+    entity_hints: str,
+    guidance: str,
+    n_ctx: int,
+    max_tokens: int,
+    allowed_tables: set[str],
+    cancel_check: Callable[[], bool],
+) -> str:
+    if not svc.llm.enabled or not schema_cards:
+        return ""
+    prompt = build_plan_user_prompt(
+        question=question,
+        schema_cards=schema_cards,
+        entity_hints=entity_hints,
+        guidance=guidance,
+        n_ctx=n_ctx,
+        max_tokens=min(700, max(320, int(max_tokens // 2))),
+    )
+    try:
+        resp = await svc.llm.chat_completion(
+            messages=[
+                {"role": "system", "content": PLAN_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.0,
+            max_tokens=min(700, max(320, int(max_tokens // 2))),
+            enable_thinking=False,
+        )
+    except Exception:
+        return ""
+    if cancel_check():
+        return ""
+    plan = extract_plan_json(str(getattr(resp, "content", "") or ""))
+    if not plan or plan.get("supported") is False:
+        return ""
+    sql, error = render_sql_plan(plan, schema_cards)
+    if error or not sql:
+        return ""
+    validation, issue = await asyncio.to_thread(
+        _check_sql_preflight,
+        tool,
+        sql,
+        message=question,
+        entity_hints=entity_hints,
+        allowed_tables=allowed_tables,
+    )
+    if issue or not validation.ok:
+        return ""
+    return validation.normalized_sql
+
+
 async def _run_sql_part(
     svc,
     tool: DuckDBSQLTool,
@@ -274,13 +336,28 @@ async def _run_sql_part(
             "error": error,
         })
 
-    try:
-        raw = await complete(
-            "\n\nThis is one independent part of a compound question. Return one SQL query that "
-            "answers only this part with clear result column aliases."
-        )
-    except Exception:
-        return {"result": None, "sql": "", "reason": "sql_generation_failed", "events": events}
+    planned_sql = await _try_plan_sql(
+        svc,
+        tool,
+        question=question,
+        schema_cards=schema_cards,
+        entity_hints=entity_hints,
+        guidance=guidance,
+        n_ctx=n_ctx,
+        max_tokens=sql_max_tokens,
+        allowed_tables=allowed_tables,
+        cancel_check=cancel_check,
+    )
+    if planned_sql:
+        raw = planned_sql
+    else:
+        try:
+            raw = await complete(
+                "\n\nThis is one independent part of a compound question. Return one SQL query that "
+                "answers only this part with clear result column aliases."
+            )
+        except Exception:
+            return {"result": None, "sql": "", "reason": "sql_generation_failed", "events": events}
     if cancel_check():
         return {"result": None, "sql": "", "reason": "cancelled", "events": events}
     if _is_no_match_response(raw):
@@ -1103,7 +1180,21 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
 
     user = _sql_user_prompt()
     sql_text = ""
-    if svc.llm.enabled:
+    planned_sql = await _try_plan_sql(
+        svc,
+        tool,
+        question=message,
+        schema_cards=schema_cards,
+        entity_hints=entity_hints,
+        guidance=guidance,
+        n_ctx=n_ctx,
+        max_tokens=sql_max_tokens,
+        allowed_tables=allowed_tables,
+        cancel_check=cancel_check,
+    )
+    if planned_sql:
+        sql_text = planned_sql
+    elif svc.llm.enabled:
         try:
             resp = await svc.llm.chat_completion(messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}], temperature=0.0, max_tokens=sql_max_tokens, enable_thinking=deep)
         except Exception:

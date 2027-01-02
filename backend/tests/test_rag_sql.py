@@ -464,8 +464,12 @@ class RepairingSQLChatLLM:
 
     async def chat_completion(self, messages, **kwargs):
         self.calls += 1
-        self.prompts.append(str(messages[-1].get("content") or ""))
-        if self.calls == 1:
+        prompt = str(messages[-1].get("content") or "")
+        self.prompts.append(prompt)
+        sql_calls = sum(1 for item in self.prompts if "JSON query plan" not in item)
+        if "JSON query plan" in prompt:
+            content = '{"supported": false}'
+        elif sql_calls == 1:
             content = "SELECT amount AS total FROM tbl_1_sheet1 WHERE vendor = 'Missing'"
         else:
             content = "SELECT COUNT(*) AS row_count, SUM(amount) AS total FROM tbl_1_sheet1"
@@ -553,7 +557,7 @@ def test_rag_service_tabular_retries_identifier_only_for_empty_result(tmp_path: 
 
     events = asyncio.run(run())
     joined = "\n".join(ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in events)
-    assert llm.calls == 2
+    assert llm.calls == 3
     assert '"permit_status": "ISSUED"' in joined
     assert "street_name" not in next(ev for ev in events if ev.name == "sql").data["sql"]
     assert "house__" not in next(ev for ev in events if ev.name == "sql").data["sql"]
@@ -698,10 +702,10 @@ def test_rag_service_tabular_repair_uses_diagnostics_for_empty_result(tmp_path: 
 
     events = [ev.to_sse() if hasattr(ev, "to_sse") else ev for ev in asyncio.run(run())]
     joined = "\n".join(events)
-    assert llm.calls == 3
-    assert "Diagnostics:" in llm.prompts[1]
-    assert "Result values:" in llm.prompts[2]
-    assert "row_count=2" in llm.prompts[1]
+    assert llm.calls == 4
+    assert "Diagnostics:" in llm.prompts[2]
+    assert "Result values:" in llm.prompts[3]
+    assert "row_count=2" in llm.prompts[2]
     assert '"total": 150.0' in joined
     assert '"row_count": 2' in joined
     assert "event: done" in joined
