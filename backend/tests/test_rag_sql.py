@@ -740,6 +740,53 @@ def test_sql_semantic_issues_catch_temporal_aliases_and_identical_comparisons():
     assert sql_semantic_issue(normal, "How many rows for Acme?") == ""
 
 
+def test_sql_resolved_value_guard_rejects_conflicting_description_filters():
+    from backend.rag.sql_tool import sql_resolved_value_issue
+
+    hints = (
+        "- Mention 'body mass index' in tbl_10_observations: "
+        "tbl_10_observations.description = 'Body mass index (BMI) [Ratio]' -> related filter fields\n"
+        "- Mention 'bmi' in tbl_10_observations: "
+        "tbl_10_observations.description matches one of "
+        "('Body mass index (BMI) [Ratio]', 'Body mass index (BMI) [Percentile] Per age and sex')\n"
+        "- Mention 'Prediabetes' in tbl_9_conditions: "
+        "tbl_9_conditions.description = 'Prediabetes (finding)'"
+    )
+    bad = (
+        "SELECT AVG(TRY_CAST(o.value AS DOUBLE)) FROM tbl_10_observations o "
+        "JOIN tbl_9_conditions c ON o.patient = c.patient "
+        "WHERE o.description = 'Body Height' AND c.description = 'Prediabetes (finding)'"
+    )
+    issue = sql_resolved_value_issue(bad, hints)
+    assert "Body Height" in issue
+    assert "body mass index (bmi) [ratio]" in issue.lower()
+
+    good = (
+        "SELECT AVG(TRY_CAST(o.value AS DOUBLE)) FROM tbl_10_observations o "
+        "JOIN tbl_9_conditions c ON o.patient = c.patient "
+        "WHERE o.description = 'Body mass index (BMI) [Ratio]' "
+        "AND c.description = 'Prediabetes (finding)'"
+    )
+    assert sql_resolved_value_issue(good, hints) == ""
+
+    like_prefix = (
+        "SELECT AVG(TRY_CAST(value AS DOUBLE)) FROM tbl_10_observations "
+        "WHERE description LIKE '%BMI%'"
+    )
+    assert sql_resolved_value_issue(like_prefix, hints) == ""
+
+    unqualified_bad = (
+        "SELECT AVG(TRY_CAST(value AS DOUBLE)) FROM tbl_10_observations "
+        "WHERE description = 'Body Height'"
+    )
+    assert "conflicts with resolved stored value" in sql_resolved_value_issue(unqualified_bad, hints)
+
+    conditions_bad = (
+        "SELECT COUNT(*) FROM tbl_9_conditions WHERE description = 'Body Height'"
+    )
+    assert "conflicts with resolved stored value" in sql_resolved_value_issue(conditions_bad, hints)
+
+
 def test_sql_result_problem_classification():
     from backend.rag.sql_tool import classify_result_problem
 

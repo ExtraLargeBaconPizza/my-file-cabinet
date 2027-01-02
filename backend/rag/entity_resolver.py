@@ -112,7 +112,7 @@ _IDENTIFIER_MENTION_RE = re.compile(
 )
 
 
-def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
+def _collect_mentions(query: str, entity_names: list[Any] | None) -> tuple[list[str], bool]:
     mentions: list[str] = []
 
     def add(value: Any) -> None:
@@ -137,6 +137,7 @@ def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
         add(m.group(1) or m.group(2))
     for m in _IDENTIFIER_MENTION_RE.finditer(query_text):
         add(m.group(0))
+    explicit = bool(mentions)
     if not mentions:
         # Fallback for callers without router entities: mixed-case names and
         # identifiers (excluding bare years/dates).
@@ -148,7 +149,11 @@ def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
             if m.start() == 0 and not any(ch.isdigit() for ch in token):
                 continue
             add(token)
-    return mentions[:8]
+    return mentions[:8], explicit
+
+
+def _extract_mentions(query: str, entity_names: list[Any] | None) -> list[str]:
+    return _collect_mentions(query, entity_names)[0]
 
 
 def _extract_concept_phrases(query: str) -> list[str]:
@@ -652,7 +657,7 @@ def build_entity_hints(
     """Resolve entity and value mentions to exact stored table/column values."""
     if not schema_cards:
         return ""
-    entity_mentions = _extract_mentions(query, entity_names)
+    entity_mentions, explicit_mentions = _collect_mentions(query, entity_names)
     concept_mentions = _extract_concept_phrases(query)
     mentions: list[str] = []
     seen_mentions: set[str] = set()
@@ -668,6 +673,27 @@ def build_entity_hints(
             continue
         seen_mentions.add(key)
         mentions.append(mention)
+    if not explicit_mentions and entity_mentions:
+        # Fallback mixed-case tokens are weak guesses. Drop single words that
+        # are part of a longer phrase extracted from the question so generic
+        # tokens cannot outrank the actual concept (e.g. "Body"/"Mass" vs
+        # "body mass index").
+        fallback_keys = {_normalize_value(m) for m in entity_mentions}
+        longer_phrases = [m for m in mentions if len(str(m).split()) > 1]
+        mentions = [
+            m for m in mentions
+            if not (
+                _normalize_value(m) in fallback_keys
+                and len(str(m).split()) == 1
+                and any(
+                    re.search(
+                        rf"(?<![a-z0-9]){re.escape(_normalize_value(m))}(?![a-z0-9])",
+                        _normalize_value(phrase),
+                    )
+                    for phrase in longer_phrases
+                )
+            )
+        ]
     mentions = mentions[:24]
     if not mentions:
         return ""
@@ -691,7 +717,11 @@ def build_entity_hints(
     if not probe_cards and available_tables is not None:
         return ""
     hints: list[dict[str, Any]] = []
-    for card in probe_cards[:20]:
+    ordered_cards = sorted(
+        enumerate(probe_cards[:20]),
+        key=lambda item: (-_role_bonus(query, item[1]), item[0]),
+    )
+    for _, card in ordered_cards:
         table_name = str(card.get("table_name") or "")
         if not table_name:
             continue
@@ -841,6 +871,8 @@ def build_entity_hints(
         if strong_tables:
             for idx, hint in enumerate(hints):
                 if idx in strong_tables:
+                    continue
+                if float(hint.get("role_bonus") or 0.0) > 0:
                     continue
                 for m, conds in hint["mentions"]:
                     if m == mention and not any(cond.get("exact") for cond in conds):

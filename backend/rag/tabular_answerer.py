@@ -19,6 +19,7 @@ from backend.rag.sql_tool import (
     dedupe_result_rows,
     identifier_only_sql,
     relationships_prompt,
+    sql_resolved_value_issue,
     sql_semantic_issue,
     validate_read_only_sql,
 )
@@ -589,7 +590,12 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         t = schema_cards[0]["table_name"]
         sql_text = f"SELECT COUNT(*) AS row_count FROM {t}"
     validation = validate_read_only_sql(sql_text, allowed_tables=allowed_tables)
-    semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
+    semantic_issue = ""
+    if validation.ok:
+        semantic_issue = (
+            sql_semantic_issue(validation.normalized_sql, message)
+            or sql_resolved_value_issue(validation.normalized_sql, entity_hints)
+        )
     if (not validation.ok or semantic_issue) and svc.llm.enabled:
         repair_reason = validation.reason if not validation.ok else semantic_issue
         yield RagEvent("sql_attempt", {
@@ -625,7 +631,12 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 return
             repaired_sql_text = _extract_sql_from_text(resp2.content)
             validation = validate_read_only_sql(repaired_sql_text, allowed_tables=allowed_tables)
-            semantic_issue = sql_semantic_issue(validation.normalized_sql, message) if validation.ok else ""
+            semantic_issue = ""
+            if validation.ok:
+                semantic_issue = (
+                    sql_semantic_issue(validation.normalized_sql, message)
+                    or sql_resolved_value_issue(validation.normalized_sql, entity_hints)
+                )
             if not validation.ok or semantic_issue:
                 yield RagEvent("sql_attempt", {
                     "attempt": 0,
@@ -721,6 +732,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             f"\n\nPrevious SQL:\n{sql}\n\nProblem: {problem_detail}\n"
             + (f"\nDiagnostics:\n{diagnostics}\n" if diagnostics else "")
             + "\nReturn corrected SQL only, or NO_MATCH if no table fits. "
+            "Keep exact resolved stored values (including measurement descriptions) instead of substituting a different value from sample rows; "
             "Verify exact DuckDB column names (not source-header labels), null handling, join keys, and value formats against the profiles and diagnostics; "
             "when a unique identifier identifies the row, filter by it alone instead of extra descriptive conditions that may be formatted differently, and when a compound value is split across columns, match each component column separately. "
             "Exclude total/subtotal rows from component sums and denominators. "
@@ -747,29 +759,43 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 return
             fixed_validation = validate_read_only_sql(_extract_sql_from_text(raw_fixed), allowed_tables=allowed_tables)
             if fixed_validation.ok:
-                try:
-                    fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
-                    fixed_problem = classify_result_problem(fixed_result, message)
+                fixed_semantic_issue = (
+                    sql_semantic_issue(fixed_validation.normalized_sql, message)
+                    or sql_resolved_value_issue(fixed_validation.normalized_sql, entity_hints)
+                )
+                if fixed_semantic_issue:
                     yield RagEvent("sql_attempt", {
                         "attempt": 2,
                         "sql": fixed_validation.normalized_sql,
-                        "problem": fixed_problem,
-                        "columns": list(fixed_result.get("columns") or []),
-                        "rows": list(fixed_result.get("rows") or [])[:5],
-                        "error": "",
-                    })
-                    if fixed_problem in ("", "zero_result"):
-                        result = fixed_result
-                        sql = fixed_validation.normalized_sql
-                except Exception as exc:
-                    yield RagEvent("sql_attempt", {
-                        "attempt": 2,
-                        "sql": fixed_validation.normalized_sql,
-                        "problem": "execution_error",
+                        "problem": fixed_semantic_issue,
                         "columns": [],
                         "rows": [],
-                        "error": str(exc),
+                        "error": "",
                     })
+                else:
+                    try:
+                        fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
+                        fixed_problem = classify_result_problem(fixed_result, message)
+                        yield RagEvent("sql_attempt", {
+                            "attempt": 2,
+                            "sql": fixed_validation.normalized_sql,
+                            "problem": fixed_problem,
+                            "columns": list(fixed_result.get("columns") or []),
+                            "rows": list(fixed_result.get("rows") or [])[:5],
+                            "error": "",
+                        })
+                        if fixed_problem in ("", "zero_result"):
+                            result = fixed_result
+                            sql = fixed_validation.normalized_sql
+                    except Exception as exc:
+                        yield RagEvent("sql_attempt", {
+                            "attempt": 2,
+                            "sql": fixed_validation.normalized_sql,
+                            "problem": "execution_error",
+                            "columns": [],
+                            "rows": [],
+                            "error": str(exc),
+                        })
     if result is None:
         if _is_analytical_question(message):
             async for ev in svc._stream_tabular_unavailable(message, preset, session_id=session_id, reason="execution_failed"):

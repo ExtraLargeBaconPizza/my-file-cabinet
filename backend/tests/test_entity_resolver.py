@@ -79,6 +79,117 @@ def test_entity_hints_handle_separate_name_tokens_and_entity_alternatives(tmp_pa
     assert "conditions.description" in condition_hints
 
 
+def _resolver_clinic_schema(tmp_path: Path) -> tuple[Path, list[dict]]:
+    from backend.storage.duckdb_store import init_duckdb, open_duckdb
+
+    db = tmp_path / "clinic_resolver.duckdb"
+    init_duckdb(db)
+    with open_duckdb(db) as conn:
+        conn.execute(
+            'CREATE TABLE "tbl_1_careplans" ("patient" VARCHAR, "reasondescription" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_2_medications" ("patient" VARCHAR, "reasondescription" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_3_procedures" ("patient" VARCHAR, "reasondescription" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_4_supplies" ("patient" VARCHAR, "description" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_5_organizations" ("name" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_9_conditions" '
+            '("start" VARCHAR, "stop" VARCHAR, "patient" VARCHAR, "description" VARCHAR, "system" VARCHAR, "code" VARCHAR)'
+        )
+        conn.execute(
+            'CREATE TABLE "tbl_10_observations" '
+            '("date" VARCHAR, "patient" VARCHAR, "encounter" VARCHAR, "category" VARCHAR, '
+            '"code" VARCHAR, "description" VARCHAR, "value" VARCHAR, "units" VARCHAR, "type" VARCHAR)'
+        )
+        for table in (
+            "tbl_1_careplans",
+            "tbl_2_medications",
+            "tbl_3_procedures",
+        ):
+            conn.execute(
+                f'INSERT INTO "{table}" VALUES '
+                "('p1', 'Prediabetes (finding)'), "
+                "('p2', 'Diabetes mellitus type 2 (disorder)'), "
+                "('p1', 'Essential hypertension (disorder)')"
+            )
+        conn.execute(
+            "INSERT INTO tbl_4_supplies VALUES ('p1', 'Kidney part (body structure)')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_5_organizations VALUES ('MASS GENERAL BRIGHAM URGENT CARE LLC')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_9_conditions VALUES "
+            "('2024-01-01', '2024-02-01', 'p1', 'Essential hypertension (disorder)', 'SNOMED-CT', '59621000'), "
+            "('2024-02-01', '', 'p1', 'Diabetes mellitus type 2 (disorder)', 'SNOMED-CT', '44054006'), "
+            "('2024-03-01', '', 'p2', 'Prediabetes (finding)', 'SNOMED-CT', '714628002')"
+        )
+        conn.execute(
+            "INSERT INTO tbl_10_observations VALUES "
+            "('2024-02-01', 'p1', 'e1', 'vital-signs', '39156-5', 'Body mass index (BMI) [Ratio]', '28.2', 'kg/m2', 'numeric'), "
+            "('2024-03-01', 'p2', 'e2', 'vital-signs', '59576-9', 'Body mass index (BMI) [Percentile] Per age and sex', '60', '%', 'numeric'), "
+            "('2024-02-01', 'p1', 'e1', 'vital-signs', '8302-2', 'Body Height', '168.0', 'cm', 'numeric'), "
+            "('2024-02-01', 'p1', 'e1', 'vital-signs', '29463-7', 'Body Weight', '70.0', 'kg', 'numeric')"
+        )
+
+    def card(table: str, sheet: str, columns: list[str]) -> dict:
+        return {
+            "table_name": table,
+            "sheet_name": sheet,
+            "file_path": f"C:/docs/clinic/{sheet}.csv",
+            "column_names": columns,
+            "column_headers": [c.upper() for c in columns],
+            "column_types": {c: "VARCHAR" for c in columns},
+        }
+
+    cards = [
+        card("tbl_1_careplans", "careplans", ["patient", "reasondescription"]),
+        card("tbl_2_medications", "medications", ["patient", "reasondescription"]),
+        card("tbl_3_procedures", "procedures", ["patient", "reasondescription"]),
+        card("tbl_4_supplies", "supplies", ["patient", "description"]),
+        card("tbl_5_organizations", "organizations", ["name"]),
+        card(
+            "tbl_9_conditions",
+            "conditions",
+            ["start", "stop", "patient", "description", "system", "code"],
+        ),
+        card(
+            "tbl_10_observations",
+            "observations",
+            ["date", "patient", "encounter", "category", "code", "description", "value", "units", "type"],
+        ),
+    ]
+    return db, cards
+
+
+def test_entity_hints_include_observations_and_conditions_without_noise(tmp_path: Path):
+    db, cards = _resolver_clinic_schema(tmp_path)
+    hints = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query=(
+            "For patients diagnosed with Diabetes or Prediabetes, what is the average "
+            "recorded Body Mass Index (BMI) observation value?"
+        ),
+        entity_names=None,
+    )
+    assert "tbl_10_observations.description = 'Body mass index (BMI) [Ratio]'" in hints
+    assert "tbl_9_conditions.description" in hints
+    assert "'Prediabetes (finding)'" in hints
+    assert "'Diabetes mellitus type 2 (disorder)'" in hints
+    assert "Body Height" not in hints
+    assert "Kidney part" not in hints
+    assert "MASS GENERAL" not in hints
+
+
 def _permit_card(tmp_path: Path) -> tuple[Path, list[dict]]:
     from backend.storage.duckdb_store import init_duckdb, open_duckdb
 

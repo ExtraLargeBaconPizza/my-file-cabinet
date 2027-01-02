@@ -194,7 +194,7 @@ SQL_SYSTEM_PROMPT = (
     "Never return constant literal values (such as SELECT 'ISSUED' or SELECT 0.0) or cast numeric results to VARCHAR/TEXT; compute results from the table columns and keep them numeric. "
     "Use only the exact DuckDB column identifiers shown, not source-header labels. "
     "If a query combining an identifier with an address or other descriptive filter returns no rows, retry using the identifier filter only. "
-    "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. "
+    "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. Never replace a resolved stored value with a different stored value from sample rows to obtain non-zero results; if a resolved filter returns no rows, fix its casing/quoting or use the resolved code/category fields instead. "
     "If multiple entity mentions are alternatives in the question (for example joined by 'or'), combine them with OR; if they are parts of one name or identifier, combine the matched columns with AND. "
     "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
 )
@@ -552,6 +552,171 @@ def _select_item_is_constant(item: str) -> bool:
     expr, _ = _strip_select_alias(item)
     unwrapped = _unwrap_constant_expression(expr)
     return bool(_LITERAL_EXPR_RE.match(unwrapped))
+
+
+_HINT_RESOLVED_RE = re.compile(
+    r"(?P<table>[A-Za-z_][A-Za-z0-9_]*)\.(?P<column>[A-Za-z_][A-Za-z0-9_]*)\s*"
+    r"(?P<op>=|IN\s*\(|matches\s+one\s+of\s*\(|matches\s+)",
+    re.IGNORECASE,
+)
+_SQL_KEYWORDS = {
+    "where", "join", "left", "right", "inner", "outer", "full", "cross", "natural",
+    "on", "using", "group", "order", "limit", "having", "union", "except", "intersect",
+    "and", "or", "as", "set", "values", "select", "from",
+}
+
+
+def _find_closing_paren(text: str, start: int) -> int:
+    depth = 0
+    in_quote = False
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if in_quote:
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_quote = False
+        else:
+            if ch == "'":
+                in_quote = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    return i
+                depth -= 1
+        i += 1
+    return -1
+
+
+def _resolved_hint_values(entity_hints: str) -> dict[tuple[str, str], set[str]]:
+    text = str(entity_hints or "")
+    resolved: dict[tuple[str, str], set[str]] = {}
+    for match in _HINT_RESOLVED_RE.finditer(text):
+        table = match.group("table").strip().lower()
+        column = match.group("column").strip().lower()
+        op = re.sub(r"\s+", " ", match.group("op").strip().lower())
+        start = match.end()
+        if op.startswith("in") or "one of" in op:
+            end = _find_closing_paren(text, start)
+            segment = text[start : end if end != -1 else start + 400]
+        else:
+            ends = [
+                pos for pos in (
+                    text.find(" ->", start),
+                    text.find("\n", start),
+                    text.find(" AND ", start),
+                    text.find(" and ", start),
+                )
+                if pos != -1
+            ]
+            end = min(ends) if ends else min(len(text), start + 300)
+            segment = text[start:end]
+        values = [
+            raw.replace("''", "'")
+            for raw in re.findall(r"'((?:''|[^'])*)'", segment)
+        ]
+        if values:
+            resolved.setdefault((table, column), set()).update(
+                re.sub(r"\s+", " ", value).strip().lower()
+                for value in values
+                if str(value).strip()
+            )
+    return resolved
+
+
+def _sql_aliases_for_table(sql: str, table: str) -> set[str]:
+    aliases = {table.lower()}
+    pattern = re.compile(
+        r"\b(?:from|join)\s+\"?"
+        + re.escape(table)
+        + r"\"?(?:\s+(?:as\s+)?\"?([A-Za-z_][A-Za-z0-9_]*)\"?)?",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(sql):
+        alias = (match.group(1) or "").strip().lower()
+        if alias and alias not in _SQL_KEYWORDS:
+            aliases.add(alias)
+    return aliases
+
+
+def _like_pattern_matches(pattern: str, value: str) -> bool:
+    regex = "^" + "".join(
+        ".*" if ch == "%" else "." if ch == "_" else re.escape(ch)
+        for ch in pattern
+    ) + "$"
+    return bool(re.match(regex, value, re.IGNORECASE | re.DOTALL))
+
+
+def _literal_matches_resolved(op: str, literal: str, allowed: set[str]) -> bool:
+    normalized = re.sub(r"\s+", " ", literal).strip().lower()
+    if op == "=":
+        return normalized in allowed
+    if op in {"like", "ilike"}:
+        return any(_like_pattern_matches(normalized, value) for value in allowed)
+    if op in {"in", "not in"}:
+        return normalized in allowed
+    return True
+
+
+def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
+    """Flag SQL filters that contradict stored values resolved in entity hints."""
+    if not sql or not entity_hints:
+        return ""
+    resolved = _resolved_hint_values(entity_hints)
+    if not resolved:
+        return ""
+    referenced = {table.lower() for table in _extract_table_references(sql)}
+    if not referenced:
+        return ""
+    for (table, column), allowed in sorted(resolved.items()):
+        if table not in referenced or not allowed:
+            continue
+        aliases = _sql_aliases_for_table(sql, table)
+        alias_alt = "|".join(
+            re.escape(alias) for alias in sorted(aliases, key=len, reverse=True)
+        )
+        column_pattern = re.compile(
+            r"(?<![\w.])(?:(?:lower|upper)\s*\(\s*)?"
+            r"(?:\"?(?:" + alias_alt + r")\"?\.)?"
+            r"\"?" + re.escape(column) + r"\"?\s*(?:\)\s*)?"
+            r"(?P<op>!=|<>|=|NOT\s+IN\s*\(|IN\s*\(|NOT\s+ILIKE|NOT\s+LIKE|ILIKE|LIKE)\s*",
+            re.IGNORECASE,
+        )
+        for match in column_pattern.finditer(sql):
+            op = re.sub(r"\s+", " ", match.group("op").strip().lower())
+            if op in {"!=", "<>", "not in (", "not ilike", "not like"}:
+                continue
+            tail = sql[match.end():]
+            if op in {"in (", "not in ("}:
+                close = _find_closing_paren(tail, 0)
+                segment = tail[: close if close != -1 else len(tail)]
+                literals = [
+                    raw.replace("''", "'")
+                    for raw in re.findall(r"'((?:''|[^'])*)'", segment)
+                ]
+                if not literals:
+                    continue
+                for literal in literals:
+                    if not _literal_matches_resolved("in", literal, allowed):
+                        return (
+                            f"SQL filters {table}.{column} with {literal!r}, which conflicts "
+                            f"with resolved stored value(s): {', '.join(sorted(allowed)[:5])}"
+                        )
+                continue
+            literal_match = re.match(r"'((?:''|[^'])*)'", tail.lstrip())
+            if not literal_match:
+                continue
+            literal = literal_match.group(1).replace("''", "'")
+            normalized_op = "=" if op == "=" else op
+            if not _literal_matches_resolved(normalized_op, literal, allowed):
+                return (
+                    f"SQL filters {table}.{column} with {literal!r}, which conflicts "
+                    f"with resolved stored value(s): {', '.join(sorted(allowed)[:5])}"
+                )
+    return ""
 
 
 def sql_semantic_issue(sql: str, question: str) -> str:

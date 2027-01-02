@@ -370,7 +370,12 @@ _ctx:
 - **SQuAD eval doc fix** (`data/eval/build_eval_suite.py`, `data/eval/explicit_abstention/test_cases.json`, `data/eval/manifest.json`, `data/eval/README.md`): `build_explicit_abstention` writes one document per unique SQuAD context (shared across cases) instead of one file per row; `explicit_abstention` now has 4 SQuAD docs (13 total) instead of 19 duplicate files (28 total). Regenerated via `build_eval_suite.py explicit_abstention`.
 - **Tests**: `test_answer_policy.py`, `test_grounding.py`, `test_retrieval_reliability.py`, `test_answer_failure.py`; 418 backend tests and `npm run build` pass; no benchmark run.
 
-## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28/29/30/31/32/33)
+## Phase 34 Scope (implemented, entity-hint prioritization and resolved-value SQL guard)
+- **Entity hint prioritization** (`backend/rag/entity_resolver.py`): cards are probed in role-match order so observations/conditions hints are not crowded out by earlier noise tables; fallback mixed-case tokens that are part of longer extracted phrases (`Body`/`Mass` from `body mass index`) are dropped; role-matched hints are not discarded by another table's exact single-token match.
+- **Resolved-value SQL consistency guard** (`backend/rag/sql_tool.py`, `backend/rag/tabular_answerer.py`): `sql_resolved_value_issue()` parses `table.column` resolved values from entity hints and rejects SQL filters on those columns with conflicting literals (including repaired SQL) before execution, allowing compatible case-insensitive/LIKE fragments and unrelated filters. System/repair prompts now forbid substituting another stored value from sample rows for a resolved value.
+- **Tests**: `backend/tests/test_entity_resolver.py` (noisy-table ordering, observations/conditions hints, no `Body`/`Mass` noise) and `backend/tests/test_rag_sql.py` (conflicting/valid description filters and unqualified columns); 421 backend tests pass.
+
+## API Contracts (Phase 1/2/3/4/5/6/7/8/9/10/11/13/15/16/18/19/20/21/22/23/24/25/26/27/28/29/30/31/32/33/34)
 - GET /health -> { "status": "ok" }
 - GET /api/system/config -> effective runtime config resolved from project-root `app_config.json` by profile (`dev`/`build`) and OS (`windows`/`macos`/`linux`), plus env overrides.
 - GET /api/dev/test-cases -> dev-only eval test cases grouped by domain from `data/eval/*/test_cases.json` (404 unless `test_case_selection` is enabled).
