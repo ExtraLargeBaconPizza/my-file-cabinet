@@ -69,10 +69,17 @@ function AppInner() {
     );
   }
 
+  const lastDevAnswer = [...chat.messages].reverse().find((message) => message.role === "assistant" && message.devCaseId);
+  const devCaseResult = lastDevAnswer ? {
+    expectedAnswer: lastDevAnswer.devExpectedAnswer,
+    correct: lastDevAnswer.devGrade?.correct,
+    reason: lastDevAnswer.devGrade?.reason,
+  } : null;
   const testCasePicker = runtimeConfig?.test_case_selection && testCaseDomains.length > 0 ? (
     <TestCasePicker
       domains={testCaseDomains}
       disabled={chat.busy || blockChatForIndexing}
+      result={devCaseResult}
       onSelect={chat.handleTestCaseSelect}
     />
   ) : null;
@@ -148,7 +155,6 @@ function AppInner() {
                     messages={chat.messages}
                     busy={chat.busy}
                     statusLine={chat.statusLine}
-                    devMode={devMode}
                     onOpenCitation={chat.setActiveCitation}
                     onDeeperSearch={chat.onDeeperSearch}
                   />

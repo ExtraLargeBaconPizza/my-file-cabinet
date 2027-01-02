@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
 import type { TestCase, TestCaseDomain } from "../../lib/api";
+import { CheckIcon, XIcon } from "../ui";
+
+export type DevCaseResult = {
+  expectedAnswer?: string | null;
+  correct?: boolean;
+  reason?: string;
+};
 
 type Props = {
   domains: TestCaseDomain[];
   disabled?: boolean;
+  result?: DevCaseResult | null;
   onSelect: (testCase: TestCase) => void;
 };
 
@@ -12,7 +20,7 @@ function truncate(text: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 }
 
-export function TestCasePicker({ domains, disabled = false, onSelect }: Props) {
+export function TestCasePicker({ domains, disabled = false, result, onSelect }: Props) {
   const [domainId, setDomainId] = useState(domains[0]?.id || "");
   const [caseId, setCaseId] = useState("");
 
@@ -26,9 +34,11 @@ export function TestCasePicker({ domains, disabled = false, onSelect }: Props) {
   if (!domains.length) return null;
   const domain = domains.find((item) => item.id === domainId) || domains[0];
   const selectClass = "min-w-0 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink outline-none disabled:cursor-not-allowed";
+  const expectedAnswer = result?.expectedAnswer || "";
+  const gradeTitle = `Expected: ${expectedAnswer}${result?.reason ? `\n${result.reason}` : ""}`;
 
   return (
-    <div className="mb-2 flex flex-col gap-1.5 rounded-2xl border border-line bg-panel px-3 py-2 sm:flex-row sm:items-center">
+    <div className="mb-2 flex flex-col gap-1.5 rounded-2xl border border-line bg-panel px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center">
       <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-muted">Dev · Test case</span>
       <select
         aria-label="Test case domain"
@@ -65,6 +75,21 @@ export function TestCasePicker({ domains, disabled = false, onSelect }: Props) {
           </option>
         ))}
       </select>
+      {expectedAnswer ? (
+        <span
+          className="inline-flex min-w-0 shrink items-center gap-1.5 font-mono text-[10px] leading-none text-muted sm:max-w-[22rem]"
+          title={gradeTitle}
+        >
+          <span className="truncate">Expected: {expectedAnswer}</span>
+          {typeof result?.correct === "boolean" ? (
+            result.correct ? (
+              <CheckIcon className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-label="Answer correct" />
+            ) : (
+              <XIcon className="h-3.5 w-3.5 shrink-0 text-red-500" aria-label="Answer incorrect" />
+            )
+          ) : null}
+        </span>
+      ) : null}
     </div>
   );
 }
