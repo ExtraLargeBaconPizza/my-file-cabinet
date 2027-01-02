@@ -136,3 +136,32 @@ def test_resolve_tabular_selection_auto_picks_ambiguous_datasets(tmp_path: Path)
     assert root is not None
     assert {Path(c["dataset_root"]).name for c in cards} <= {dataset_a.name, dataset_b.name}
     assert len({c["dataset_id"] for c in cards}) == 1
+
+
+def test_trim_card_columns_keeps_core_and_relevant_columns():
+    from backend.rag.tabular_planner import _trim_card_columns
+
+    card = {
+        "table_name": "tbl_1_patients",
+        "column_names": [
+            "id", "first", "last", "city", "state", "birthdate", "deathdate", "gender",
+            "address", "zip", "lat", "lon", "passport", "drivers", "prefix", "suffix", "notes",
+        ],
+        "column_headers": [
+            "ID", "First", "Last", "City", "State", "Birthdate", "Deathdate", "Gender",
+            "Address", "Zip", "Lat", "Lon", "Passport", "Drivers", "Prefix", "Suffix", "Notes",
+        ],
+        "column_types": {name: "VARCHAR" for name in [
+            "id", "first", "last", "city", "state", "birthdate", "deathdate", "gender",
+            "address", "zip", "lat", "lon", "passport", "drivers", "prefix", "suffix", "notes",
+        ]},
+        "profiles": {},
+        "sample_rows": ['{"id": "p1", "city": "Boston", "notes": "noise", "passport": "X"}'],
+    }
+    trimmed = _trim_card_columns("Which city has the most patients?", card, max_columns=12)
+    assert len(trimmed["column_names"]) <= 12
+    assert "id" in trimmed["column_names"]
+    assert "city" in trimmed["column_names"]
+    assert "passport" not in trimmed["column_names"]
+    assert "Noise" not in trimmed["sample_rows"][0]
+    assert "notes" not in trimmed["sample_rows"][0]

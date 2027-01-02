@@ -121,11 +121,18 @@ def _extract_table_references(sql: str) -> set[str]:
         r'\b(?:from|join)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))',
         re.IGNORECASE,
     )
-    ignored = {"select", "values", "lateral", "unnest", "generate_series"}
+    ignored = {
+        "select", "values", "lateral", "unnest", "generate_series", "cast", "extract",
+        "substring", "trim", "coalesce", "nullif", "case", "when", "then", "else", "end",
+    }
     for match in pattern.finditer(sql):
         name = (match.group(1) or match.group(2) or "").strip().lower()
-        if name and name not in ignored:
-            refs.add(name)
+        if not name or name in ignored:
+            continue
+        rest = sql[match.end():].lstrip()
+        if rest.startswith("("):
+            continue
+        refs.add(name)
     return refs
 
 

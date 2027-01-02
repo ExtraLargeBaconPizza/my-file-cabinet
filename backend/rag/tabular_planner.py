@@ -798,6 +798,123 @@ def _order_cards_in_dataset(
     return selected
 
 
+_PRIORITY_COLUMN_NAMES = {
+    "id", "patient", "encounter", "provider", "organization", "organisation", "payer",
+    "code", "description", "reasondescription", "first", "last", "name", "title",
+    "city", "state", "category", "units", "unit", "date", "start", "stop",
+    "birthdate", "deathdate", "gender", "race", "ethnicity", "marital", "address", "zip",
+}
+_ALWAYS_KEEP_COLUMNS = {
+    "id", "patient", "encounter", "provider", "organization", "organisation", "payer",
+    "description", "reasondescription", "first", "last", "name", "title",
+    "city", "state", "date", "start", "stop", "value", "amount", "base_cost",
+    "birthdate", "deathdate", "gender", "race", "ethnicity",
+}
+
+
+def _trim_card_columns(query: str, card: dict[str, Any], *, max_columns: int = 30) -> dict[str, Any]:
+    names = [str(name) for name in (card.get("column_names") or card.get("columns") or []) if str(name).strip()]
+    if len(names) <= max_columns:
+        return card
+    headers = [str(h) for h in (card.get("column_headers") or [])]
+    aligned_headers = len(headers) == len(names)
+    column_types = card.get("column_types") if isinstance(card.get("column_types"), dict) else {}
+    profiles = card.get("profiles") if isinstance(card.get("profiles"), dict) else {}
+    query_text = str(query or "").lower()
+    query_tokens = _query_tokens(query)
+    distinctive = _distinctive_schema_tokens(query)
+    query_numbers = {num for num in re.findall(r"\d+(?:\.\d+)?", query_text)}
+    relationship_columns: set[str] = set()
+    for rel in card.get("relationships") or []:
+        for key in ("from_column", "to_column"):
+            value = str(rel.get(key) or "").strip().lower()
+            if value:
+                relationship_columns.add(value)
+
+    scored: list[tuple[float, int, str]] = []
+    for idx, name in enumerate(names):
+        low = name.lower()
+        header = headers[idx] if aligned_headers else ""
+        label_tokens = _query_tokens(f"{low} {header}")
+        score = 6.0 * len(label_tokens & query_tokens)
+        score += 3.0 * len(label_tokens & distinctive)
+        if low in query_tokens:
+            score += 4.0
+        if low in _PRIORITY_COLUMN_NAMES:
+            score += 2.0
+        if low in relationship_columns:
+            score += 3.0
+        if re.search(r"(?:^|_)(?:id|patient|encounter|provider|organization|payer)(?:_|$)", low):
+            score += 4.0
+        elif re.search(r"id$", low):
+            score += 1.5
+        if header and header.lower() in query_text:
+            score += 4.0
+        profile = profiles.get(name) if isinstance(profiles, dict) else {}
+        sample_values: list[str] = []
+        if isinstance(profile, dict):
+            for item in [*(profile.get("sample_values") or []), *(profile.get("top_values") or [])]:
+                value = item.get("value") if isinstance(item, dict) else item
+                if value is not None:
+                    sample_values.append(str(value).lower())
+        def _value_matches_query(value: str) -> bool:
+            if len(value) >= 3 and re.search(
+                rf"(?<![a-z0-9]){re.escape(value)}(?![a-z0-9])",
+                query_text,
+            ):
+                return True
+            return any(
+                len(number) >= 3
+                and re.search(rf"(?<![a-z0-9]){re.escape(number)}(?![a-z0-9])", value)
+                for number in query_numbers
+            )
+
+        if any(_value_matches_query(value) for value in sample_values[:20]):
+            score += 5.0
+        scored.append((score, idx, name))
+
+    always_indices = [idx for idx, name in enumerate(names) if name.lower() in _ALWAYS_KEEP_COLUMNS]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    keep_indices = list(always_indices[:max_columns])
+    for _score, idx, _name in scored:
+        if idx not in keep_indices:
+            keep_indices.append(idx)
+        if len(keep_indices) >= max_columns:
+            break
+    minimum_columns = min(6, max_columns, len(names))
+    if len(keep_indices) < minimum_columns:
+        for _score, idx, _name in scored:
+            if idx not in keep_indices:
+                keep_indices.append(idx)
+            if len(keep_indices) >= minimum_columns:
+                break
+    keep_indices = sorted(set(keep_indices))
+    keep_names = [names[idx] for idx in keep_indices]
+    keep_set = set(keep_names)
+    out = dict(card)
+    out["column_names"] = keep_names
+    out["column_headers"] = [headers[idx] for idx in keep_indices] if aligned_headers else []
+    out["column_types"] = {
+        str(key): value for key, value in column_types.items() if str(key) in keep_set
+    }
+    out["profiles"] = {
+        str(key): value for key, value in profiles.items() if str(key) in keep_set
+    }
+    trimmed_samples: list[str] = []
+    for sample in card.get("sample_rows") or []:
+        try:
+            parsed = json.loads(str(sample))
+            if isinstance(parsed, dict):
+                filtered = {key: value for key, value in parsed.items() if key in keep_set}
+                trimmed_samples.append(json.dumps(filtered, ensure_ascii=False, default=str)[:500])
+            else:
+                trimmed_samples.append(str(sample)[:500])
+        except Exception:
+            trimmed_samples.append(str(sample)[:500])
+    out["sample_rows"] = trimmed_samples
+    return out
+
+
 def select_tabular_schema_cards(
     query: str,
     *,
@@ -847,4 +964,11 @@ def select_tabular_schema_cards(
         else:
             return []
     dataset_cards = [c for c in cards if str(c.get("dataset_id") or "") == str(dataset_id)]
-    return _order_cards_in_dataset(dataset_cards, scores, query=query, has_cue=has_cue, limit=limit)
+    ordered = _order_cards_in_dataset(
+        dataset_cards,
+        scores,
+        query=query,
+        has_cue=has_cue,
+        limit=limit,
+    )
+    return [_trim_card_columns(query, card) for card in ordered]

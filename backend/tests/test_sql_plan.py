@@ -139,3 +139,17 @@ def test_render_sql_plan_rejects_duplicate_aggregate_expressions():
     sql, error = render_sql_plan(plan, _cards())
     assert sql == ""
     assert "duplicate aggregate" in error
+
+
+def test_render_sql_plan_rejects_duplicate_row_select_columns():
+    plan = {
+        "supported": True,
+        "mode": "rows",
+        "select": [
+            {"table": "tbl_2_obs", "column": "value", "alias": "systolic"},
+            {"table": "tbl_2_obs", "column": "value", "alias": "diastolic"},
+        ],
+    }
+    sql, error = render_sql_plan(plan, _cards())
+    assert sql == ""
+    assert "duplicate select" in error

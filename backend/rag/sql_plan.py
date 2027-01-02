@@ -285,10 +285,14 @@ class _PlanRenderer:
 
         validated_select: list[tuple[str, str, str]] = []
         if mode == "rows":
+            selected_pairs: set[tuple[str, str]] = set()
             for index, entry in enumerate(select, start=1):
                 pair = require_table_column(entry, "table", "column")
                 if not pair:
                     return "", "select references unknown table/column"
+                if pair in selected_pairs:
+                    return "", "duplicate select columns; use distinct columns for each requested value"
+                selected_pairs.add(pair)
                 alias = _safe_alias(entry.get("alias"), pair[1].lower() or f"column_{index}", used_aliases)
                 validated_select.append((pair[0], pair[1], alias))
                 tables_needed.add(pair[0])

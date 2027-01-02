@@ -197,15 +197,21 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
 
         def __init__(self):
             self.calls = 0
+            self.sql_calls = 0
             self.kwargs: list[dict] = []
 
         async def chat_completion(self, messages, **kwargs):
             self.calls += 1
             self.kwargs.append(kwargs)
-            if self.calls == 1:
-                content = "SELECT new_diagnoses_count FROM tbl_1_conditions"
+            prompt = str(messages[-1].get("content") or "")
+            if "JSON query plan" in prompt:
+                content = '{"supported": false}'
             else:
-                content = "There were 5 new diagnoses started in 2020 and 2022 in conditions.csv."
+                self.sql_calls += 1
+                if self.sql_calls == 1:
+                    content = "SELECT new_diagnoses_count FROM tbl_1_conditions"
+                else:
+                    content = "There were 5 new diagnoses started in 2020 and 2022 in conditions.csv."
             return SimpleNamespace(content=content)
 
     class FakeContext:
@@ -237,7 +243,7 @@ def test_tabular_stream_emits_cleaned_answer(tmp_path: Path, monkeypatch):
     token = next(event for event in events if event.name == "token")
     assert token.data["text"] == f"There were 5 new diagnoses started in 2020 and 2022 in conditions.csv. {MARKER}"
     assert "SQL result for" not in token.data["text"]
-    assert llm.calls == 2
-    assert llm.kwargs[1]["max_tokens"] == 128
+    assert llm.calls == 3
+    assert llm.kwargs[2]["max_tokens"] == 128
     done = next(event for event in events if event.name == "done")
     assert isinstance(done.data.get("cleanup_seconds"), float)
