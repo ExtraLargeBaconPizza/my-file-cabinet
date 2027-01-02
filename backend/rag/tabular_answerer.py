@@ -92,6 +92,12 @@ def _has_resolved_entity_hints(entity_hints: str) -> bool:
     return "- Mention " in text and "No stored value or column match" not in text
 
 
+def _resolved_result_problem(problem: str, entity_hints: str) -> str:
+    if problem == "zero_result" and _has_resolved_entity_hints(entity_hints):
+        return "zero_result_with_resolved_matches"
+    return problem
+
+
 def _phrase_present(haystack: str, phrase: str) -> bool:
     needle = str(phrase or "").strip().lower()
     if not needle or not haystack:
@@ -503,7 +509,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     rel_text = relationships_prompt(schema_cards)
     guidance = calculation_guidance(message)
     sys = SQL_SYSTEM_PROMPT
-    sql_max_tokens = 1800 if deep else 1200
+    sql_max_tokens = 2400 if deep else 1800
     n_ctx = svc._n_ctx()
 
     def _sql_user_prompt(extra_tail: str = "") -> str:
@@ -672,6 +678,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
     except Exception as exc:
         exec_error = str(exc)
     problem = "" if result is None else classify_result_problem(result, message)
+    problem = _resolved_result_problem(problem, entity_hints)
     if result is None:
         problem = "execution_error"
     yield RagEvent("sql_attempt", {
@@ -691,7 +698,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             except Exception:
                 retry_result = None
             if retry_result is not None:
-                retry_problem = classify_result_problem(retry_result, message)
+                retry_problem = _resolved_result_problem(classify_result_problem(retry_result, message), entity_hints)
                 yield RagEvent("sql_attempt", {
                     "attempt": 2,
                     "stage": "identifier_only_retry",
@@ -728,6 +735,13 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
             problem_detail = "the query returned rows but every result value was NULL"
         elif problem == "zero_result":
             problem_detail = "every requested aggregate/result value was zero or NULL; check that filters and joins actually matched rows"
+        elif problem == "zero_result_with_resolved_matches":
+            problem_detail = (
+                "the query returned zero or NULL for every requested aggregate, but the resolved entity hints "
+                "above matched stored rows; a filter value conflicts with the stored data or an unrequested "
+                "code/attribute filter excluded the cohort; use the exact resolved value and remove filters "
+                "for attributes the question did not ask for"
+            )
         elif problem == "missing_values":
             problem_detail = "a multi-part question returned NULL for one or more requested values"
         else:
@@ -779,7 +793,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
                 else:
                     try:
                         fixed_result = await asyncio.to_thread(tool.execute_read_only, fixed_validation.normalized_sql, allowed_tables=allowed_tables)
-                        fixed_problem = classify_result_problem(fixed_result, message)
+                        fixed_problem = _resolved_result_problem(classify_result_problem(fixed_result, message), entity_hints)
                         yield RagEvent("sql_attempt", {
                             "attempt": 2,
                             "sql": fixed_validation.normalized_sql,
@@ -809,7 +823,7 @@ async def _stream_tabular(svc, message: str, preset, filters: dict[str, Any], *,
         async for ev in svc._stream_direct_lookup(original_message, preset, fallback_filters, session_id=session_id, cancel_check=cancel_check, thinking_level="off", effort=effort, **fallback_resolved_kwarg):
             yield ev
         return
-    post_problem = classify_result_problem(result, message)
+    post_problem = _resolved_result_problem(classify_result_problem(result, message), entity_hints)
     if post_problem and post_problem != "zero_result" and _is_analytical_question(message):
         reason = "execution_failed" if post_problem == "execution_error" else post_problem
         async for ev in svc._stream_tabular_unavailable(original_message, preset, session_id=session_id, reason=reason):

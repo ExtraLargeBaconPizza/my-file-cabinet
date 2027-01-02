@@ -217,7 +217,7 @@ def _permit_card(tmp_path: Path) -> tuple[Path, list[dict]]:
     return db, [card]
 
 
-def test_entity_hints_ignore_generic_words_and_label_related_fields_as_filters(tmp_path: Path):
+def test_entity_hints_ignore_generic_words_and_label_related_fields_as_context(tmp_path: Path):
     db, cards = _permit_card(tmp_path)
     hints = build_entity_hints(
         duckdb_path=db,
@@ -226,8 +226,21 @@ def test_entity_hints_ignore_generic_words_and_label_related_fields_as_filters(t
         entity_names=["work type", "permit status"],
     )
     assert "MEN AT WORK" not in hints
-    assert "related fields:" not in hints
-    assert "use only to narrow WHERE filters, not as the answer" in hints
+    assert "related stored fields from the matched row" in hints
+    assert "do not add filters for attributes the question did not mention" in hints
+
+
+def test_entity_hints_omit_unrequested_related_code_fields(tmp_path: Path):
+    db, cards = _permit_card(tmp_path)
+    hints = build_entity_hints(
+        duckdb_path=db,
+        schema_cards=cards,
+        query="How many permits are recorded for P1001 at 424 ELLERSLIE?",
+        entity_names=["P1001"],
+    )
+    assert "related stored fields" not in hints
+    assert "permit_status=" not in hints
+    assert "work_type=" not in hints
 
 
 def test_entity_hints_flag_non_unique_identifiers_and_clear_row_ids(tmp_path: Path):

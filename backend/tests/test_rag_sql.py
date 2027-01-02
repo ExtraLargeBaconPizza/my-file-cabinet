@@ -738,6 +738,23 @@ def test_sql_semantic_issues_catch_temporal_aliases_and_identical_comparisons():
     )
     normal = "SELECT COUNT(*) AS n FROM tbl_1_sheet1 WHERE vendor = 'Acme'"
     assert sql_semantic_issue(normal, "How many rows for Acme?") == ""
+    date_and_window = (
+        "WITH earliest AS ("
+        "SELECT patient, MIN(measurement_date) AS first_date FROM tbl_10_observations GROUP BY patient"
+        "), ranked AS ("
+        "SELECT patient, FIRST_VALUE(systolic_value) OVER (PARTITION BY patient ORDER BY measurement_date) AS first_value "
+        "FROM tbl_10_observations"
+        ") SELECT * FROM earliest JOIN ranked USING (patient)"
+    )
+    assert sql_semantic_issue(date_and_window, "What was the earliest recorded systolic reading?") == ""
+    unrequested_code = (
+        "SELECT COUNT(DISTINCT m.patient) FROM tbl_9_medications m "
+        "WHERE m.description = 'lisinopril 10 MG Oral Tablet' AND m.code = 205923"
+    )
+    assert "unrequested" in sql_semantic_issue(
+        unrequested_code,
+        "Among patients prescribed lisinopril 10 MG Oral Tablet, how many distinct patients were prescribed it?",
+    )
 
 
 def test_sql_resolved_value_guard_rejects_conflicting_description_filters():
@@ -745,7 +762,9 @@ def test_sql_resolved_value_guard_rejects_conflicting_description_filters():
 
     hints = (
         "- Mention 'body mass index' in tbl_10_observations: "
-        "tbl_10_observations.description = 'Body mass index (BMI) [Ratio]' -> related filter fields\n"
+        "tbl_10_observations.description = 'Body mass index (BMI) [Ratio]' -> related stored fields from the matched row "
+        "(context only; do not add filters for attributes the question did not mention): "
+        "'Body mass index (BMI) [Ratio]' has code='39156-5', category='laboratory'\n"
         "- Mention 'bmi' in tbl_10_observations: "
         "tbl_10_observations.description matches one of "
         "('Body mass index (BMI) [Ratio]', 'Body mass index (BMI) [Percentile] Per age and sex')\n"
@@ -785,6 +804,50 @@ def test_sql_resolved_value_guard_rejects_conflicting_description_filters():
         "SELECT COUNT(*) FROM tbl_9_conditions WHERE description = 'Body Height'"
     )
     assert "conflicts with resolved stored value" in sql_resolved_value_issue(conditions_bad, hints)
+
+    wrong_code = (
+        "SELECT COUNT(*) FROM tbl_10_observations "
+        "WHERE description = 'Body Mass Index (BMI) [Ratio]' AND code = '99999-9'"
+    )
+    code_issue = sql_resolved_value_issue(wrong_code, hints)
+    assert "code" in code_issue.lower()
+    assert "39156-5" in code_issue.lower()
+    assert sql_resolved_value_issue(
+        "SELECT COUNT(*) FROM tbl_10_observations WHERE description = 'Body Mass Index (BMI) [Ratio]' AND code = '39156-5'",
+        hints,
+    ) == ""
+
+
+def test_diagnostics_identify_zero_match_filters(tmp_path: Path):
+    from backend.rag.sql_tool import DuckDBSQLTool
+
+    db_path = tmp_path / "tabular.duckdb"
+    conn = get_duckdb_connection(db_path)
+    try:
+        conn.execute("CREATE TABLE tbl_1_meds(description VARCHAR, code BIGINT)")
+        conn.execute("INSERT INTO tbl_1_meds VALUES ('lisinopril 10 MG Oral Tablet', 314076)")
+    finally:
+        conn.close()
+    card = {
+        "table_name": "tbl_1_meds",
+        "column_names": ["description", "code"],
+        "column_types": {"description": "VARCHAR", "code": "BIGINT"},
+    }
+    diagnostics = DuckDBSQLTool(db_path).diagnose_result(
+        "SELECT COUNT(*) AS n FROM tbl_1_meds m WHERE m.code = 205923",
+        [card],
+        allowed_tables={"tbl_1_meds"},
+    )
+    assert "Filter tbl_1_meds.code = 205923 matched 0 row(s)" in diagnostics
+
+
+def test_resolved_zero_result_is_treated_as_suspicious():
+    from backend.rag.tabular_answerer import _resolved_result_problem
+
+    hints = "- Mention 'lisinopril 10 MG Oral Tablet' in tbl_1_meds: tbl_1_meds.description = 'lisinopril 10 MG Oral Tablet'"
+    assert _resolved_result_problem("zero_result", hints) == "zero_result_with_resolved_matches"
+    assert _resolved_result_problem("zero_result", "") == "zero_result"
+    assert _resolved_result_problem("empty_result", hints) == "empty_result"
 
 
 def test_sql_result_problem_classification():

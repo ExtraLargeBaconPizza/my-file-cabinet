@@ -593,6 +593,31 @@ def _related_field_values(
     return out
 
 
+_RELATED_FIELD_CUES: list[tuple[re.Pattern[str], set[str]]] = [
+    (re.compile(r"\b(?:codes?|icd(?:-?\d+)?|rxnorm|loinc|snomed|cpt|ndc)\b", re.IGNORECASE), {"code", "reasoncode"}),
+    (re.compile(r"\b(?:categories|category)\b", re.IGNORECASE), {"category"}),
+    (re.compile(r"\b(?:units?|unit)\b", re.IGNORECASE), {"unit", "units"}),
+    (re.compile(r"\b(?:statuses?|status)\b", re.IGNORECASE), {"status"}),
+    (re.compile(r"\b(?:types?|type)\b", re.IGNORECASE), {"type"}),
+    (re.compile(r"\b(?:classes?|class)\b", re.IGNORECASE), {"class"}),
+    (re.compile(r"\b(?:systems?|coding system)\b", re.IGNORECASE), {"system"}),
+]
+
+
+def _requested_related_fields(query: str) -> set[str]:
+    text = str(query or "")
+    requested: set[str] = set()
+    for pattern, names in _RELATED_FIELD_CUES:
+        if pattern.search(text):
+            requested.update(names)
+    return requested
+
+
+def _related_field_matches(field: str, requested: set[str]) -> bool:
+    low = str(field or "").lower()
+    return any(low == name or low.endswith(name) for name in requested)
+
+
 def _duration_measure_hints(query: str, schema_cards: list[dict[str, Any]]) -> list[str]:
     q = str(query or "").lower()
     if not re.search(r"\b(duration|durations|length of stay|elapsed|days between)\b", q):
@@ -890,6 +915,7 @@ def build_entity_hints(
     if not hints:
         return ""
 
+    requested_related = _requested_related_fields(query)
     lines: list[str] = []
     lines.extend(_duration_measure_hints(query, schema_cards))
     for hint in hints:
@@ -915,6 +941,11 @@ def build_entity_hints(
                 for value in values[:2]:
                     fields = related.get(str(value))
                     if fields:
+                        fields = {
+                            k: v for k, v in fields.items()
+                            if requested_related and _related_field_matches(k, requested_related)
+                        }
+                    if fields:
                         rendered_fields = ", ".join(
                             f"{k}={v!r}" for k, v in fields.items()
                         )
@@ -922,7 +953,8 @@ def build_entity_hints(
             line = f"- Mention {mention!r} in {table_name}: " + " AND ".join(rendered)
             if related_parts:
                 line += (
-                    " -> related filter fields (use only to narrow WHERE filters, not as the answer): "
+                    " -> related stored fields from the matched row "
+                    "(context only; do not add filters for attributes the question did not mention): "
                     + "; ".join(dict.fromkeys(related_parts))
                 )
             if hint.get("ambiguous_ids"):

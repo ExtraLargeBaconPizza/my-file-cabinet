@@ -184,17 +184,18 @@ SQL_SYSTEM_PROMPT = (
     "Use the dedicated table for an entity (for example a conditions/diagnosis table for diagnoses or a medications table for prescriptions) instead of denormalized reason/description columns on another table. "
     "When the question asks for an observation/measurement value, use the dedicated observations/measurement table and its value field; do not treat a diagnosis/condition whose description mentions a measurement as the measurement source, and do not include unrelated measurement codes/descriptions such as percentile variants unless requested. "
     "For comparisons against an earliest reading or baseline, partition by entity (for example patient), order by date, and compare later readings against that same entity's earliest reading using CTEs or window functions. "
-    "Use related fields shown with resolved matches (such as code, category, units, or type) as consistent filters when needed. "
+    "For a question that asks for a distinct count in a filtered cohort and then a second count of entities whose later measurement passes a threshold relative to their earliest measurement, build a deduplicated cohort CTE first, compute each entity's earliest measurement with ROW_NUMBER()/QUALIFY or a join-back, compare later rows for that same entity against that earliest value, and return the two independent COUNT(DISTINCT entity) values in one row using separate CTEs or scalar subqueries. Do not join raw one-to-many rows before both counts or let one join multiply or zero out the other count. "
+    "Related stored fields in resolved matches are optional context only: use them to narrow WHERE filters only when the question explicitly mentions that attribute; do not add numeric codes, reason codes, categories, units, or types that the question did not ask for. "
     "If the question asks for an attribute or measurement that is not present in any provided table schema, return exactly NO_MATCH; never derive it by substringing, hashing, or transforming an unrelated column. "
     "If a filter value or category is absent from the data, a count/filter over the existing column may legitimately return 0; do not substitute a similar-looking value or unrelated category to produce non-zero rows. "
     "When a question gives a compound value stored across separate columns, compare each component with its own column. "
-    "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently. "
+    "Prefer the minimal necessary filters: when a unique identifier, code, or number identifies the row, filter by that identifier rather than adding extra descriptive conditions that may be formatted differently; when the question names a description or value but not an identifier, filter by that exact description/value and do not invent or add a numeric code. "
     "Exclude total, subtotal, and grand total rows when summing component line items or computing percentages over components. "
     "When asked for a combined total across multiple periods or line items, sum all requested periods/items into a single result rather than returning separate values. "
     "Never return constant literal values (such as SELECT 'ISSUED' or SELECT 0.0) or cast numeric results to VARCHAR/TEXT; compute results from the table columns and keep them numeric. "
     "Use only the exact DuckDB column identifiers shown, not source-header labels. "
     "If a query combining an identifier with an address or other descriptive filter returns no rows, retry using the identifier filter only. "
-    "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. Never replace a resolved stored value with a different stored value from sample rows to obtain non-zero results; if a resolved filter returns no rows, fix its casing/quoting or use the resolved code/category fields instead. "
+    "When resolved entity matches are provided, treat them as authoritative: use the exact matched table, column, and stored value(s), and when a single matched row id identifies an entity (such as a patient), filter joins through that identifier instead of re-guessing names. Never replace a resolved stored value with a different stored value from sample rows or from memory to obtain non-zero results; if a resolved filter returns no rows, use the exact resolved value(s) and remove any extra code/attribute filters that were not requested. "
     "If multiple entity mentions are alternatives in the question (for example joined by 'or'), combine them with OR; if they are parts of one name or identifier, combine the matched columns with AND. "
     "If none of the provided table schemas can answer the question, return exactly NO_MATCH."
 )
@@ -389,6 +390,13 @@ def calculation_guidance(question: str) -> str:
     q = str(question or "")
     ql = q.lower()
     guidance: list[str] = []
+    if re.search(r"\b(?:how many|count|distinct)\b", ql) and re.search(r"\b(?:earliest|latest|first|baseline)\b", ql) and re.search(r"\b(?:later|subsequent|after|lower|higher)\b", ql):
+        guidance.append(
+            "For cohort counts with an earliest-measurement comparison, build a deduplicated cohort CTE, "
+            "compute each entity's earliest measurement with ROW_NUMBER()/QUALIFY or a join-back, compare "
+            "later measurements for that same entity against the earliest value, and return the two counts "
+            "as independent COUNT(DISTINCT entity) values in one row without multiplying rows through a raw join."
+        )
     if re.search(r"\b(?:percent\w*|percentage|ratio|proportion|fraction)\b", ql):
         guidance.append(
             "For a percentage/ratio, compute an explicit numerator divided by the exact denominator named in the question; multiply by 100 for percent. "
@@ -591,6 +599,44 @@ def _find_closing_paren(text: str, start: int) -> int:
     return -1
 
 
+def _normalize_resolved_value(value: Any) -> str:
+    text = re.sub(r"\s+", " ", str(value)).strip().lower()
+    if re.fullmatch(r"-?\d+\.0+", text):
+        text = text.split(".", 1)[0]
+    return text
+
+
+def _extract_literals(text: str) -> list[str]:
+    values: list[str] = []
+    for match in re.finditer(r"'((?:''|[^'])*)'|(?<![\w.])(-?\d+(?:\.\d+)?)(?![\w.])", text):
+        if match.group(1) is not None:
+            values.append(match.group(1).replace("''", "'"))
+        elif match.group(2) is not None:
+            values.append(match.group(2))
+    return values
+
+
+def _simple_filter_checks(sql: str, table: str, columns: list[str]) -> list[tuple[str, str, str]]:
+    aliases = _sql_aliases_for_table(sql, table)
+    alias_alt = "|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))
+    checks: list[tuple[str, str, str]] = []
+    for col in columns:
+        pattern = re.compile(
+            r"(?<![\w.])(?:(?:\"?(?:" + alias_alt + r")\"?\.))?\"?"
+            + re.escape(col)
+            + r"\"?\s*(?P<op>=|LIKE|ILIKE)\s*(?P<lit>'(?:''|[^'])*'|-?\d+(?:\.\d+)?)",
+            re.IGNORECASE,
+        )
+        for match in pattern.finditer(sql):
+            op = match.group("op").upper()
+            literal = match.group("lit")
+            if (col, op, literal) not in checks:
+                checks.append((col, op, literal))
+        if len(checks) >= 8:
+            break
+    return checks[:8]
+
+
 def _resolved_hint_values(entity_hints: str) -> dict[tuple[str, str], set[str]]:
     text = str(entity_hints or "")
     resolved: dict[tuple[str, str], set[str]] = {}
@@ -620,10 +666,27 @@ def _resolved_hint_values(entity_hints: str) -> dict[tuple[str, str], set[str]]:
         ]
         if values:
             resolved.setdefault((table, column), set()).update(
-                re.sub(r"\s+", " ", value).strip().lower()
+                _normalize_resolved_value(value)
                 for value in values
                 if str(value).strip()
             )
+    for line in text.splitlines():
+        table_match = re.match(r"\s*-\s*Mention\s+.*?\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", line)
+        if not table_match or "related" not in line.lower():
+            continue
+        table = table_match.group(1).lower()
+        for related in re.finditer(r"'((?:''|[^'])*)'\s+has\s+([^;]+)", line, re.IGNORECASE):
+            segment = related.group(2)
+            for field_match in re.finditer(
+                r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*('(?:''|[^'])*'|-?\d+(?:\.\d+)?|[^,\s]+)",
+                segment,
+            ):
+                field = field_match.group(1).lower()
+                raw = field_match.group(2).strip()
+                if raw.startswith("'") and raw.endswith("'"):
+                    raw = raw[1:-1].replace("''", "'")
+                if raw:
+                    resolved.setdefault((table, field), set()).add(_normalize_resolved_value(raw))
     return resolved
 
 
@@ -651,7 +714,7 @@ def _like_pattern_matches(pattern: str, value: str) -> bool:
 
 
 def _literal_matches_resolved(op: str, literal: str, allowed: set[str]) -> bool:
-    normalized = re.sub(r"\s+", " ", literal).strip().lower()
+    normalized = _normalize_resolved_value(literal)
     if op == "=":
         return normalized in allowed
     if op in {"like", "ilike"}:
@@ -693,10 +756,7 @@ def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
             if op in {"in (", "not in ("}:
                 close = _find_closing_paren(tail, 0)
                 segment = tail[: close if close != -1 else len(tail)]
-                literals = [
-                    raw.replace("''", "'")
-                    for raw in re.findall(r"'((?:''|[^'])*)'", segment)
-                ]
+                literals = _extract_literals(segment)
                 if not literals:
                     continue
                 for literal in literals:
@@ -706,10 +766,17 @@ def sql_resolved_value_issue(sql: str, entity_hints: str) -> str:
                             f"with resolved stored value(s): {', '.join(sorted(allowed)[:5])}"
                         )
                 continue
-            literal_match = re.match(r"'((?:''|[^'])*)'", tail.lstrip())
+            literal_match = re.match(
+                r"\s*(?:'((?:''|[^'])*)'|(-?\d+(?:\.\d+)?))",
+                tail,
+            )
             if not literal_match:
                 continue
-            literal = literal_match.group(1).replace("''", "'")
+            literal = (
+                literal_match.group(1).replace("''", "'")
+                if literal_match.group(1) is not None
+                else literal_match.group(2)
+            )
             normalized_op = "=" if op == "=" else op
             if not _literal_matches_resolved(normalized_op, literal, allowed):
                 return (
@@ -762,6 +829,24 @@ def sql_semantic_issue(sql: str, question: str) -> str:
             return (
                 "the compared result columns use identical expressions; compute each "
                 "compared group with its own distinct filter/aggregation"
+            )
+    unrequested_code = re.search(
+        r"(?<![\w.])(?:(?:\"?[A-Za-z_][A-Za-z0-9_]*\"?)\.)?"
+        r"\"?(?P<col>(?:reason)?code)\"?\s*(?:=|IN\s*\(|LIKE|ILIKE)\s*"
+        r"(?P<lit>'(?:''|[^'])*'|-?\d+(?:\.\d+)?)",
+        sql,
+        re.IGNORECASE,
+    )
+    if unrequested_code and not re.search(
+        r"\b(?:codes?|reason\s*codes?|icd(?:-?\d+)?|rxnorm|loinc|snomed|cpt|ndc)\b",
+        q,
+    ):
+        literal = unrequested_code.group("lit").strip("'").replace("''", "'")
+        if literal and not re.search(rf"(?<![\w.]){re.escape(literal.lower())}(?![\w.])", q):
+            return (
+                "SQL filters a code/reasoncode column with an unrequested literal; "
+                "do not add numeric or code filters when the question only names a description/value "
+                "(use the exact resolved description/value and remove extra code filters)"
             )
     if re.search(r"\baverage\b.{0,70}\bper\b", q) and re.search(r"\bavg\s*\(", sql, re.IGNORECASE):
         if "/" not in sql:
@@ -960,6 +1045,23 @@ class DuckDBSQLTool:
                     lines.append(
                         f"Column {table}.{col} non_null={nn}; top_values=[{', '.join(v[:80] for v in vals)}]"
                     )
+                except Exception:
+                    continue
+            for col, op, literal in _simple_filter_checks(sql, table, columns):
+                try:
+                    col_safe = col.replace('"', '""')
+                    count_result = self.execute_read_only(
+                        f'SELECT COUNT(*) AS n FROM "{quoted}" '
+                        f'WHERE "{col_safe}" {op} {literal}',
+                        max_rows=2,
+                        allowed_tables=allowed_tables,
+                        timeout_s=4.0,
+                    )
+                    rows = count_result.get("rows") or []
+                    if rows:
+                        lines.append(
+                            f"Filter {table}.{col} {op} {literal} matched {rows[0].get('n')} row(s)"
+                        )
                 except Exception:
                     continue
         if result is not None:
