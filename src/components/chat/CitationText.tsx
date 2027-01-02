@@ -94,7 +94,7 @@ export function CitationText({ text, citations, question, onOpen }: Props) {
             onClick={() => onOpen(part.citation, { question, answerSentence: sentenceAroundMarker(text, part.value, part.markerIndex) })}
             title={baseName(part.citation.file_path || "") || "Open source"}
             aria-label={`Open source ${part.number}`}
-            className="mx-0.5 inline-flex items-center rounded-md border border-line bg-panel px-1 py-0.5 align-baseline font-mono text-[0.6875rem] leading-none text-muted transition-colors hover:border-subtle hover:bg-hover hover:text-ink"
+            className="mx-0.5 inline-flex items-center rounded px-0.5 align-baseline text-[0.875rem] leading-none text-muted transition-colors hover:bg-hover hover:text-ink"
           >
             [{part.number}]
           </button>
