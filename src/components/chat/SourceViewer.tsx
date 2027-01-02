@@ -1,17 +1,20 @@
-import { useEffect, useState } from "react";
-import { apiBase, previewFile, type Citation } from "../../lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { previewFile } from "../../lib/api";
+import type { ActiveSource } from "../../lib/chat";
 import { baseName } from "../../lib/constants";
+import { buildEvidenceExcerpt } from "../../lib/evidenceHighlight";
 import { openSourceFile } from "../../lib/openSource";
 import { FileTextIcon, IconButton, XIcon } from "../ui";
 
 const EVIDENCE_PREVIEW_CHARS = 280;
 
 type Props = {
-  citation: Citation;
+  source: ActiveSource;
   onClose: () => void;
 };
 
-export function SourceViewer({ citation, onClose }: Props) {
+export function SourceViewer({ source, onClose }: Props) {
+  const { citation, context } = source;
   const [preview, setPreview] = useState<any>(null);
   const [expandedEvidence, setExpandedEvidence] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -20,6 +23,8 @@ export function SourceViewer({ citation, onClose }: Props) {
     let cancelled = false;
     setExpandedEvidence(false);
     setOpenError(null);
+    setPreview(null);
+    if (citation.chunk_text) return () => { cancelled = true; };
     const load = async () => {
       try {
         const next = await previewFile({
@@ -35,15 +40,18 @@ export function SourceViewer({ citation, onClose }: Props) {
     };
     void load();
     return () => { cancelled = true; };
-  }, [citation.file_id, citation.file_path, citation.page_number, citation.chunk_id]);
+  }, [citation.file_id, citation.file_path, citation.page_number, citation.chunk_id, citation.chunk_text]);
 
-  const evidenceText = citation.chunk_text || citation.snippet || preview?.chunk_text || preview?.snippet || "";
-  const compactEvidence = evidenceText.length > EVIDENCE_PREVIEW_CHARS
-    ? `${evidenceText.slice(0, EVIDENCE_PREVIEW_CHARS).trimEnd()}\u2026`
-    : evidenceText;
+  const evidenceText = citation.chunk_text || preview?.chunk_text || citation.snippet || preview?.snippet || "";
+  const excerpt = useMemo(() => buildEvidenceExcerpt(evidenceText, {
+    question: context?.question,
+    answerSentence: context?.answerSentence,
+    maxChars: EVIDENCE_PREVIEW_CHARS,
+    expanded: expandedEvidence,
+  }), [evidenceText, context?.question, context?.answerSentence, expandedEvidence]);
   const sourcePath = citation.file_path || preview?.file_path || "";
   const page = citation.page_number && citation.page_number > 0 ? citation.page_number : (preview?.page && preview.page > 0 ? preview.page : 0);
-  const encodedPath = encodeURIComponent(sourcePath);
+  const canExpand = evidenceText.length > EVIDENCE_PREVIEW_CHARS || excerpt.truncated;
   const handleOpenSource = async () => {
     if (!sourcePath) return;
     try {
@@ -90,9 +98,26 @@ export function SourceViewer({ citation, onClose }: Props) {
         </div>
         {evidenceText ? (
           <div className="mb-4 rounded-xl border border-line bg-panel p-3">
-            <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-            <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{expandedEvidence ? evidenceText : compactEvidence}</div>
-            {evidenceText.length > EVIDENCE_PREVIEW_CHARS ? (
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
+              {excerpt.matched ? <div className="text-[10px] text-muted">Highlighted where this answer was sourced</div> : null}
+            </div>
+            <div className="whitespace-pre-wrap text-sm leading-6 text-ink">
+              {excerpt.segments.map((segment, index) => {
+                if (!segment.sentence && !segment.term) return <span key={index}>{segment.text}</span>;
+                return (
+                  <mark
+                    key={index}
+                    className={segment.term
+                      ? "rounded-sm bg-brand/20 px-0.5 font-medium text-ink"
+                      : "rounded-sm bg-brand/10 px-0.5 text-ink"}
+                  >
+                    {segment.text}
+                  </mark>
+                );
+              })}
+            </div>
+            {canExpand ? (
               <button
                 type="button"
                 onClick={() => setExpandedEvidence((value) => !value)}
@@ -102,39 +127,13 @@ export function SourceViewer({ citation, onClose }: Props) {
               </button>
             ) : null}
           </div>
-        ) : null}
-        {!preview ? <div className="text-xs text-muted">Opening preview...</div> : null}
-        {preview?.kind === "pdf" ? (
-          <div className="space-y-3">
-            <iframe title="PDF preview" src={`${apiBase()}/api/files/content?path=${encodedPath}${page > 0 ? `#page=${page}&view=FitH` : ""}`} className="h-[65vh] w-full rounded-xl border border-line bg-panel" />
-            {preview.text ? <div className="rounded-xl border border-line bg-panel p-3"><div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Page text preview{preview.page ? ` (page ${preview.page})` : ""}</div><div className="whitespace-pre-wrap text-sm leading-6 text-ink">{preview.text}</div></div> : null}
-            {!preview.text ? <div className="text-xs text-muted">{preview.note || "No extracted text preview for this page. Use the PDF view above."}</div> : null}
+        ) : !preview ? (
+          <div className="text-xs text-muted">Loading matched evidence...</div>
+        ) : (
+          <div className="rounded-xl border border-line bg-panel p-3 text-xs leading-5 text-muted">
+            {preview.kind === "error" ? preview.note : "No matched evidence is stored for this source. Open the file above to view it."}
           </div>
-        ) : null}
-        {preview?.kind === "image" ? <img src={`${apiBase()}/api/files/content?path=${encodedPath}`} alt="Source" className="max-w-full rounded-xl border border-line" /> : null}
-        {preview?.kind === "text" ? <pre className="scrollbar-thin whitespace-pre-wrap rounded-xl border border-line bg-panel p-3 font-mono text-[11px] leading-5 text-ink">{(preview.lines || []).join("\n") || "(No extracted text preview available.)"}</pre> : null}
-        {preview?.kind === "table" ? (
-          <div className="scrollbar-thin overflow-auto rounded-xl border border-line bg-panel">
-            <table className="min-w-full text-xs">
-              <thead>
-                <tr>
-                  {(preview.columns || []).map((column: any, index: number) => <th key={index} className="whitespace-nowrap border-b border-line px-2 py-2 text-left text-xs font-medium text-muted">{String(column)}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {(preview.rows || []).map((row: any, index: number) => (
-                  <tr key={index} className="odd:bg-panel even:bg-surface">
-                    {(Array.isArray(row) ? row : Object.values(row)).map((value: any, colIndex: number) => <td key={colIndex} className="border-b border-line px-2 py-1.5 text-ink">{String(value ?? "")}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-        {preview?.kind === "json" ? <pre className="scrollbar-thin whitespace-pre-wrap rounded-xl border border-line bg-panel p-3 font-mono text-[11px] leading-5 text-ink">{JSON.stringify(preview.json, null, 2)}</pre> : null}
-        {preview?.kind === "binary" ? <a className="text-xs text-ink underline underline-offset-4" href={`${apiBase()}/api/files/content?path=${encodedPath}`} target="_blank" rel="noreferrer">Open source file</a> : null}
-        {preview?.kind === "error" ? <div className="text-sm text-ink">{preview.note}</div> : null}
-        {preview?.note && preview?.kind !== "error" ? <div className="mt-3 text-xs text-muted">{preview.note}</div> : null}
+        )}
       </div>
     </aside>
   );

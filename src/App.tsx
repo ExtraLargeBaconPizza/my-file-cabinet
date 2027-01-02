@@ -155,7 +155,7 @@ function AppInner() {
                     messages={chat.messages}
                     busy={chat.busy}
                     statusLine={chat.statusLine}
-                    onOpenCitation={chat.setActiveCitation}
+                    onOpenCitation={chat.openCitation}
                     onDeeperSearch={chat.onDeeperSearch}
                   />
 
@@ -172,7 +172,7 @@ function AppInner() {
             </section>
 
             {chat.activeCitation ? (
-              <SourceViewer citation={chat.activeCitation} onClose={() => chat.setActiveCitation(null)} />
+              <SourceViewer source={chat.activeCitation} onClose={chat.closeCitation} />
             ) : null}
           </div>
         </main>
@@ -183,7 +183,7 @@ function AppInner() {
         onClose={() => setFoldersOpen(false)}
         onChanged={refreshAll}
         onOpenFile={(citation) => {
-          chat.setActiveCitation(citation);
+          chat.openCitation(citation);
           setFoldersOpen(false);
         }}
         indexingProgress={indexingProgress}

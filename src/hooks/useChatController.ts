@@ -13,7 +13,9 @@ import {
 import {
   friendlyStatus,
   thoughtLine,
+  type ActiveSource,
   type ChatMessage,
+  type CitationContext,
   type ConfidenceInfo,
   type DevGrade,
   type RouteMeta,
@@ -24,7 +26,7 @@ export function useChatController(backendOk: boolean) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [statusLine, setStatusLine] = useState("");
-  const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
+  const [activeCitation, setActiveCitation] = useState<ActiveSource | null>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [chatTitle, setChatTitle] = useState("");
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -275,6 +277,12 @@ export function useChatController(backendOk: boolean) {
     void refreshSessions();
   };
 
+  const openCitation = (citation: Citation, context?: CitationContext) => {
+    setActiveCitation({ citation, context });
+  };
+
+  const closeCitation = () => setActiveCitation(null);
+
   return {
     messages,
     input,
@@ -282,7 +290,8 @@ export function useChatController(backendOk: boolean) {
     busy,
     statusLine,
     activeCitation,
-    setActiveCitation,
+    openCitation,
+    closeCitation,
     sessionId,
     chatTitle,
     sessions,

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Citation } from "../../lib/api";
-import { confidenceDotClass, confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage } from "../../lib/chat";
+import { confidenceDotClass, confidenceLabel, formatDuration, needsDeeperSearch, type ChatMessage, type CitationContext } from "../../lib/chat";
 import { CitationText } from "./CitationText";
 import { LoaderIcon, MyFileCabiNetMark, RefreshIcon, cx } from "../ui";
 
@@ -8,7 +8,7 @@ type Props = {
   messages: ChatMessage[];
   busy: boolean;
   statusLine: string;
-  onOpenCitation: (citation: Citation) => void;
+  onOpenCitation: (citation: Citation, context?: CitationContext) => void;
   onDeeperSearch: (assistantMessageId: string) => void;
 };
 
@@ -44,7 +44,7 @@ export function ChatMessageList({ messages, busy, statusLine, onOpenCitation, on
                         <span className="min-w-0 truncate">{message.id === lastMessageId && statusLine ? statusLine : "Thinking..."}</span>
                       </div>
                     ) : (
-                      <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} onOpen={onOpenCitation} />
+                      <CitationText text={message.text || (message.streaming ? "..." : "")} citations={message.citations || []} question={message.question} onOpen={onOpenCitation} />
                     )}
                     {!message.failed && (message.confidence || typeof message.durationSeconds === "number") ? (
                       <div className="mt-2 flex w-full flex-nowrap items-center gap-2 overflow-x-auto">

@@ -33,6 +33,16 @@ export type DevGrade = {
   reason?: string;
 };
 
+export type CitationContext = {
+  question?: string;
+  answerSentence?: string;
+};
+
+export type ActiveSource = {
+  citation: Citation;
+  context?: CitationContext;
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
