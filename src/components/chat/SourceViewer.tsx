@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { previewFile } from "../../lib/api";
 import type { ActiveSource } from "../../lib/chat";
 import { baseName } from "../../lib/constants";
 import { buildEvidenceExcerpt, type EvidenceSegment } from "../../lib/evidenceHighlight";
 import { openSourceFile } from "../../lib/openSource";
-import { FileTextIcon, IconButton, XIcon } from "../ui";
+import { FileTextIcon, IconButton, XIcon, cx } from "../ui";
 
 const EVIDENCE_PREVIEW_CHARS = 280;
-const PANEL_EXIT_MS = 200;
+const PANEL_TRANSITION_MS = 200;
 
 type Props = {
   source: ActiveSource | null;
@@ -33,33 +33,57 @@ function renderSegments(segments: EvidenceSegment[]) {
 }
 
 export function SourceViewer({ source, onClose }: Props) {
+  const shellRef = useRef<HTMLDivElement>(null);
   const [renderedSource, setRenderedSource] = useState<ActiveSource | null>(source);
-  const [closing, setClosing] = useState(false);
+  const [open, setOpen] = useState(Boolean(source));
+  const [panelWidth, setPanelWidth] = useState<number | null>(null);
 
   useEffect(() => {
     if (source) {
       setRenderedSource(source);
-      setClosing(false);
+      setOpen(true);
       return;
     }
     if (!renderedSource) return;
-    setClosing(true);
+    setOpen(false);
     const timer = window.setTimeout(() => {
       setRenderedSource(null);
-      setClosing(false);
-    }, prefersReducedMotion() ? 0 : PANEL_EXIT_MS);
+    }, prefersReducedMotion() ? 0 : PANEL_TRANSITION_MS);
     return () => window.clearTimeout(timer);
   }, [source, renderedSource]);
 
-  if (!renderedSource) return null;
+  useLayoutEffect(() => {
+    const parent = shellRef.current?.parentElement;
+    if (!parent) return;
+    const update = () => {
+      setPanelWidth(Math.max(360, Math.min(720, Math.round(parent.clientWidth * 0.42))));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, []);
+
+  const visible = Boolean(renderedSource && open);
+  const shellWidth: number | string = visible ? (panelWidth ?? "clamp(360px, 42%, 720px)") : 0;
+
   return (
-    <div className={closing ? "source-panel-shell source-panel-exit" : "source-panel-shell source-panel-enter"}>
-      <SourceViewerContent source={renderedSource} onClose={onClose} />
+    <div
+      ref={shellRef}
+      className={cx(
+        "source-panel-shell shrink-0 overflow-hidden transition-[width] duration-200 ease-out",
+        !visible && "pointer-events-none",
+      )}
+      style={{ width: shellWidth }}
+      aria-hidden={!visible}
+    >
+      {renderedSource ? <SourceViewerContent source={renderedSource} width={panelWidth} onClose={onClose} /> : null}
     </div>
   );
 }
 
-function SourceViewerContent({ source, onClose }: { source: ActiveSource; onClose: () => void }) {
+function SourceViewerContent({ source, width, onClose }: { source: ActiveSource; width: number | null; onClose: () => void }) {
   const { citation, context } = source;
   const [preview, setPreview] = useState<any>(null);
   const [expandedEvidence, setExpandedEvidence] = useState(false);
@@ -115,7 +139,10 @@ function SourceViewerContent({ source, onClose }: { source: ActiveSource; onClos
   };
 
   return (
-    <aside className="flex h-full w-full min-w-[360px] max-w-[720px] flex-col border-l border-line bg-surface">
+    <aside
+      className="flex h-full shrink-0 flex-col border-l border-line bg-surface"
+      style={{ width: width != null ? `${width}px` : "100%" }}
+    >
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
         <div className="flex min-w-0 items-center gap-2">
           <FileTextIcon className="h-4 w-4 shrink-0 text-muted" />
