@@ -55,6 +55,24 @@ button:disabled, input:disabled, select:disabled { opacity: 0.5; }
   to { opacity: 1; transform: translateY(0); }
 }
 .fade-in { animation: fadeIn 240ms ease-out both; }
+@keyframes sourcePanelIn {
+  from { width: 0; min-width: 0; opacity: 0; }
+  to { width: 42%; min-width: 360px; opacity: 1; }
+}
+@keyframes sourcePanelOut {
+  from { width: 42%; min-width: 360px; opacity: 1; }
+  to { width: 0; min-width: 0; opacity: 0; }
+}
+.source-panel-shell {
+  flex-shrink: 0;
+  width: 42%;
+  min-width: 360px;
+  max-width: 720px;
+  overflow: hidden;
+  background: rgb(var(--c-surface));
+}
+.source-panel-enter { animation: sourcePanelIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.source-panel-exit { animation: sourcePanelOut 200ms ease-in both; }
 @keyframes progressIndeterminate {
   0% { transform: translateX(-120%); }
   100% { transform: translateX(320%); }
@@ -62,6 +80,8 @@ button:disabled, input:disabled, select:disabled { opacity: 0.5; }
 .progress-indeterminate { animation: progressIndeterminate 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .fade-in { animation: none; }
+  .source-panel-enter,
+  .source-panel-exit { animation: none; }
   .progress-indeterminate { animation: none; width: 100%; opacity: 0.45; }
   * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }

@@ -134,7 +134,7 @@ function AppInner() {
           />
 
           <div className="flex min-h-0 flex-1">
-            <section className={chat.activeCitation ? "flex min-w-0 flex-1 flex-col border-r border-line" : "flex min-w-0 flex-1 flex-col"}>
+            <section className="flex min-w-0 flex-1 flex-col">
               {chat.messages.length === 0 ? (
                 <div className="fade-in flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-24 pt-6">
                   <div className="w-full max-w-2xl">
@@ -171,9 +171,7 @@ function AppInner() {
               )}
             </section>
 
-            {chat.activeCitation ? (
-              <SourceViewer source={chat.activeCitation} onClose={chat.closeCitation} />
-            ) : null}
+            <SourceViewer source={chat.activeCitation} onClose={chat.closeCitation} />
           </div>
         </main>
       </div>

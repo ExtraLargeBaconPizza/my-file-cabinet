@@ -2,18 +2,64 @@ import { useEffect, useMemo, useState } from "react";
 import { previewFile } from "../../lib/api";
 import type { ActiveSource } from "../../lib/chat";
 import { baseName } from "../../lib/constants";
-import { buildEvidenceExcerpt } from "../../lib/evidenceHighlight";
+import { buildEvidenceExcerpt, type EvidenceSegment } from "../../lib/evidenceHighlight";
 import { openSourceFile } from "../../lib/openSource";
 import { FileTextIcon, IconButton, XIcon } from "../ui";
 
 const EVIDENCE_PREVIEW_CHARS = 280;
+const PANEL_EXIT_MS = 200;
 
 type Props = {
-  source: ActiveSource;
+  source: ActiveSource | null;
   onClose: () => void;
 };
 
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+function renderSegments(segments: EvidenceSegment[]) {
+  return segments.map((segment, index) => {
+    if (!segment.sentence) return <span key={index}>{segment.text}</span>;
+    return (
+      <mark
+        key={index}
+        className={segment.term ? "bg-brand font-semibold text-onbrand box-decoration-clone" : "bg-brand text-onbrand box-decoration-clone"}
+      >
+        {segment.text}
+      </mark>
+    );
+  });
+}
+
 export function SourceViewer({ source, onClose }: Props) {
+  const [renderedSource, setRenderedSource] = useState<ActiveSource | null>(source);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (source) {
+      setRenderedSource(source);
+      setClosing(false);
+      return;
+    }
+    if (!renderedSource) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRenderedSource(null);
+      setClosing(false);
+    }, prefersReducedMotion() ? 0 : PANEL_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [source, renderedSource]);
+
+  if (!renderedSource) return null;
+  return (
+    <div className={closing ? "source-panel-shell source-panel-exit" : "source-panel-shell source-panel-enter"}>
+      <SourceViewerContent source={renderedSource} onClose={onClose} />
+    </div>
+  );
+}
+
+function SourceViewerContent({ source, onClose }: { source: ActiveSource; onClose: () => void }) {
   const { citation, context } = source;
   const [preview, setPreview] = useState<any>(null);
   const [expandedEvidence, setExpandedEvidence] = useState(false);
@@ -43,15 +89,21 @@ export function SourceViewer({ source, onClose }: Props) {
   }, [citation.file_id, citation.file_path, citation.page_number, citation.chunk_id, citation.chunk_text]);
 
   const evidenceText = citation.chunk_text || preview?.chunk_text || citation.snippet || preview?.snippet || "";
-  const excerpt = useMemo(() => buildEvidenceExcerpt(evidenceText, {
+  const collapsedExcerpt = useMemo(() => buildEvidenceExcerpt(evidenceText, {
     question: context?.question,
     answerSentence: context?.answerSentence,
     maxChars: EVIDENCE_PREVIEW_CHARS,
-    expanded: expandedEvidence,
-  }), [evidenceText, context?.question, context?.answerSentence, expandedEvidence]);
+    expanded: false,
+  }), [evidenceText, context?.question, context?.answerSentence]);
+  const expandedExcerpt = useMemo(() => buildEvidenceExcerpt(evidenceText, {
+    question: context?.question,
+    answerSentence: context?.answerSentence,
+    maxChars: EVIDENCE_PREVIEW_CHARS,
+    expanded: true,
+  }), [evidenceText, context?.question, context?.answerSentence]);
   const sourcePath = citation.file_path || preview?.file_path || "";
   const page = citation.page_number && citation.page_number > 0 ? citation.page_number : (preview?.page && preview.page > 0 ? preview.page : 0);
-  const canExpand = evidenceText.length > EVIDENCE_PREVIEW_CHARS || excerpt.truncated;
+  const canExpand = evidenceText.length > EVIDENCE_PREVIEW_CHARS || collapsedExcerpt.truncated;
   const handleOpenSource = async () => {
     if (!sourcePath) return;
     try {
@@ -63,7 +115,7 @@ export function SourceViewer({ source, onClose }: Props) {
   };
 
   return (
-    <aside className="flex w-[42%] min-w-[360px] max-w-[720px] flex-col border-line bg-surface">
+    <aside className="flex h-full w-full min-w-[360px] max-w-[720px] flex-col border-l border-line bg-surface">
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
         <div className="flex min-w-0 items-center gap-2">
           <FileTextIcon className="h-4 w-4 shrink-0 text-muted" />
@@ -99,18 +151,16 @@ export function SourceViewer({ source, onClose }: Props) {
         {evidenceText ? (
           <div className="mb-4 rounded-xl border border-line bg-panel p-3">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-            <div className="whitespace-pre-wrap text-sm leading-6 text-ink">
-              {excerpt.segments.map((segment, index) => {
-                if (!segment.sentence) return <span key={index}>{segment.text}</span>;
-                return (
-                  <mark
-                    key={index}
-                    className={segment.term ? "bg-brand font-semibold text-onbrand box-decoration-clone" : "bg-brand text-onbrand box-decoration-clone"}
-                  >
-                    {segment.text}
-                  </mark>
-                );
-              })}
+            <div
+              className="grid transition-[grid-template-rows] duration-300 ease-out"
+              style={{ gridTemplateRows: expandedEvidence ? "0fr 1fr" : "1fr 0fr" }}
+            >
+              <div className={expandedEvidence ? "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200" : "min-h-0 overflow-hidden opacity-100 transition-opacity duration-200"} aria-hidden={expandedEvidence}>
+                <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(collapsedExcerpt.segments)}</div>
+              </div>
+              <div className={expandedEvidence ? "min-h-0 overflow-hidden opacity-100 transition-opacity duration-200" : "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200"} aria-hidden={!expandedEvidence}>
+                <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{renderSegments(expandedExcerpt.segments)}</div>
+              </div>
             </div>
             {canExpand ? (
               <button
