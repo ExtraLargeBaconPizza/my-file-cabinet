@@ -2001,7 +2001,7 @@ def build_clinic_info() -> None:
     )
     add_case(
         cases, domain, "Synthea Clinic Records",
-        "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Amoxicillin 250 MG / Clavulanate 125 MG Oral Tablet.",
+        "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Clavulanate 125 MG Oral Tablet.",
         f"{acet_avg}; {amox_avg}",
         answerable=True, scoring="contains",
         source_docs=src("patients.csv", "conditions.csv", "medications.csv"),

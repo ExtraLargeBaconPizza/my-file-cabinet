@@ -397,7 +397,7 @@
     "id": "clinic_info-020",
     "domain": "clinic_info",
     "source_dataset": "Synthea Clinic Records",
-    "question": "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Amoxicillin 250 MG / Clavulanate 125 MG Oral Tablet.",
+    "question": "For acute infection encounters (Acute bronchitis, Viral sinusitis, or Acute viral pharyngitis), compare the average condition duration in days for encounters where Acetaminophen 325 MG Oral Tablet was prescribed versus Clavulanate 125 MG Oral Tablet.",
     "expected_answer": "13.54; 16.65",
     "answerable": true,
     "scoring": "contains",
