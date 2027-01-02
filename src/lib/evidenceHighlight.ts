@@ -178,9 +178,9 @@ export function buildEvidenceExcerpt(
       };
     }
     const parts = selected.map((span) => text.slice(span.start, span.end).trim()).filter(Boolean);
-    let preview = parts.join(" \u2026 ");
-    if (selected[0].start > 0) preview = `\u2026 ${preview}`;
-    if (selected[selected.length - 1].end < text.length) preview = `${preview} \u2026`;
+    let preview = parts.join("\n\n");
+    if (selected[0].start > 0) preview = `... ${preview}`;
+    if (selected[selected.length - 1].end < text.length) preview = `${preview} ...`;
     return {
       segments: [{ text: preview, sentence: false, term: false }],
       truncated: preview !== text,
