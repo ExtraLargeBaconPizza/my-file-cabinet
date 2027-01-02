@@ -73,7 +73,7 @@ export function needsDeeperSearch(confidence?: ConfidenceInfo): boolean {
 export function confidenceLabel(confidence: ConfidenceInfo): string {
   if (confidence.abstained) return "Insufficient Evidence";
   const level = String(confidence.level || "low").toLowerCase();
-  return `${level.charAt(0).toUpperCase()}${level.slice(1)} confidence`;
+  return `${level.charAt(0).toUpperCase()}${level.slice(1)} Confidence`;
 }
 
 export function confidenceDotClass(confidence: ConfidenceInfo): string {
