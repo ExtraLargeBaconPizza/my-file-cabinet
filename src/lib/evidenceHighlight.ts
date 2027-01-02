@@ -177,14 +177,9 @@ export function buildEvidenceExcerpt(
         matched: false,
       };
     }
-    const hasOmitted = (from: number, to: number) => to > from && /\S/.test(text.slice(from, to));
-    const parts = selected.map((span, index) => {
-      const previousEnd = index === 0 ? 0 : selected[index - 1].end;
-      const nextStart = index === selected.length - 1 ? text.length : selected[index + 1].start;
-      const prefix = hasOmitted(previousEnd, span.start) ? "... " : "";
-      const suffix = hasOmitted(span.end, nextStart) ? " ..." : "";
-      return `${prefix}${text.slice(span.start, span.end).trim()}${suffix}`;
-    }).filter(Boolean);
+    const parts = selected
+      .map((span) => `"${text.slice(span.start, span.end).trim()}"`)
+      .filter(Boolean);
     const preview = parts.join("\n\n");
     return {
       segments: [{ text: preview, sentence: false, term: false }],
