@@ -38,6 +38,12 @@ function wordRegex(): RegExp {
 function normalizeToken(token: string): string {
   let value = token.toLowerCase();
   if (value.endsWith("'s") || value.endsWith("’s")) value = value.slice(0, -2);
+  if (value.length > 4 && value.endsWith("ies")) value = `${value.slice(0, -3)}y`;
+  else if (value.length > 5 && value.endsWith("ing")) value = value.slice(0, -3);
+  else if (value.length > 4 && value.endsWith("ed")) value = value.slice(0, -2);
+  else if (value.length > 4 && value.endsWith("es")) value = value.slice(0, -2);
+  else if (value.length > 3 && value.endsWith("s")) value = value.slice(0, -1);
+  if (value.length > 4 && value.endsWith("e")) value = value.slice(0, -1);
   return value;
 }
 
@@ -66,8 +72,11 @@ function sentenceSpans(text: string): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
   let start = 0;
   const push = (end: number) => {
-    const value = text.slice(start, end);
-    if (value.trim()) spans.push({ start, end, text: value });
+    let spanStart = start;
+    let spanEnd = end;
+    while (spanStart < spanEnd && /\s/.test(text[spanStart])) spanStart += 1;
+    while (spanEnd > spanStart && /\s/.test(text[spanEnd - 1])) spanEnd -= 1;
+    if (spanEnd > spanStart) spans.push({ start: spanStart, end: spanEnd, text: text.slice(spanStart, spanEnd) });
     start = end;
   };
   for (let index = 0; index < text.length; index++) {
@@ -83,6 +92,13 @@ function sentenceSpans(text: string): SentenceSpan[] {
   }
   if (start < text.length) push(text.length);
   return spans;
+}
+
+function isHeadingSpan(span: SentenceSpan): boolean {
+  const value = span.text.trim();
+  if (/^(?:title|subject|from|to|cc|bcc|date|author|source|document|file)\s*:/i.test(value)) return true;
+  if (/^#{1,6}\s/.test(value)) return true;
+  return !/[.!?]/.test(value) && value.split(/\s+/).length <= 6;
 }
 
 function scoreSentence(text: string, terms: Map<string, number>): number {
@@ -142,6 +158,7 @@ export function buildEvidenceExcerpt(
 
   const selected = terms.size
     ? sentenceSpans(text)
+        .filter((span) => !isHeadingSpan(span))
         .map((span) => ({ span, score: scoreSentence(span.text, terms) }))
         .filter((item) => item.score > 0)
         .sort((a, b) => b.score - a.score || a.span.start - b.span.start)
