@@ -168,6 +168,26 @@ export function buildEvidenceExcerpt(
         .sort((a, b) => a.start - b.start)
     : [];
 
+  if (!expanded) {
+    if (!selected.length) {
+      const end = Math.min(text.length, maxChars);
+      return {
+        segments: [{ text: text.slice(0, end), sentence: false, term: false }],
+        truncated: end < text.length,
+        matched: false,
+      };
+    }
+    const parts = selected.map((span) => text.slice(span.start, span.end).trim()).filter(Boolean);
+    let preview = parts.join(" \u2026 ");
+    if (selected[0].start > 0) preview = `\u2026 ${preview}`;
+    if (selected[selected.length - 1].end < text.length) preview = `${preview} \u2026`;
+    return {
+      segments: [{ text: preview, sentence: false, term: false }],
+      truncated: preview !== text,
+      matched: true,
+    };
+  }
+
   const { start, end } = chooseWindow(text, selected, maxChars, expanded);
   const sentenceRanges: Range[] = [];
   const termRanges: Range[] = [];
