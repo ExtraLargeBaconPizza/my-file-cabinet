@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { apiBase, previewFile, type Citation } from "../../lib/api";
 import { baseName } from "../../lib/constants";
+import { openSourceFile } from "../../lib/openSource";
 import { FileTextIcon, IconButton, XIcon } from "../ui";
+
+const EVIDENCE_PREVIEW_CHARS = 280;
 
 type Props = {
   citation: Citation;
@@ -10,9 +13,13 @@ type Props = {
 
 export function SourceViewer({ citation, onClose }: Props) {
   const [preview, setPreview] = useState<any>(null);
+  const [expandedEvidence, setExpandedEvidence] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setExpandedEvidence(false);
+    setOpenError(null);
     const load = async () => {
       try {
         const next = await previewFile({
@@ -31,9 +38,21 @@ export function SourceViewer({ citation, onClose }: Props) {
   }, [citation.file_id, citation.file_path, citation.page_number, citation.chunk_id]);
 
   const evidenceText = citation.chunk_text || citation.snippet || preview?.chunk_text || preview?.snippet || "";
+  const compactEvidence = evidenceText.length > EVIDENCE_PREVIEW_CHARS
+    ? `${evidenceText.slice(0, EVIDENCE_PREVIEW_CHARS).trimEnd()}\u2026`
+    : evidenceText;
   const sourcePath = citation.file_path || preview?.file_path || "";
   const page = citation.page_number && citation.page_number > 0 ? citation.page_number : (preview?.page && preview.page > 0 ? preview.page : 0);
   const encodedPath = encodeURIComponent(sourcePath);
+  const handleOpenSource = async () => {
+    if (!sourcePath) return;
+    try {
+      setOpenError(null);
+      await openSourceFile(sourcePath);
+    } catch (e: any) {
+      setOpenError(String(e?.message || e));
+    }
+  };
 
   return (
     <aside className="flex w-[42%] min-w-[360px] max-w-[720px] flex-col border-line bg-surface">
@@ -55,12 +74,33 @@ export function SourceViewer({ citation, onClose }: Props) {
       <div className="scrollbar-thin flex-1 overflow-auto p-4">
         <div className="mb-4 rounded-xl border border-line bg-panel p-3">
           <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Source</div>
-          <div className="break-all font-mono text-[11px] leading-5 text-muted">{sourcePath || "Unknown file"}</div>
+          {sourcePath ? (
+            <button
+              type="button"
+              onClick={handleOpenSource}
+              title="Open source file"
+              className="block w-full break-all rounded text-left font-mono text-[11px] leading-5 text-muted underline decoration-line underline-offset-4 transition-colors hover:text-ink hover:decoration-current focus:outline-none focus-visible:ring-1 focus-visible:ring-line"
+            >
+              {sourcePath}
+            </button>
+          ) : (
+            <div className="break-all font-mono text-[11px] leading-5 text-muted">Unknown file</div>
+          )}
+          {openError ? <div className="mt-2 text-[11px] text-muted">{openError}</div> : null}
         </div>
         {evidenceText ? (
           <div className="mb-4 rounded-xl border border-line bg-panel p-3">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Matched evidence</div>
-            <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{evidenceText}</div>
+            <div className="whitespace-pre-wrap text-sm leading-6 text-ink">{expandedEvidence ? evidenceText : compactEvidence}</div>
+            {evidenceText.length > EVIDENCE_PREVIEW_CHARS ? (
+              <button
+                type="button"
+                onClick={() => setExpandedEvidence((value) => !value)}
+                className="mt-2 rounded text-[11px] font-medium text-muted underline underline-offset-4 transition-colors hover:text-ink focus:outline-none focus-visible:ring-1 focus-visible:ring-line"
+              >
+                {expandedEvidence ? "Show less" : "Show more"}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {!preview ? <div className="text-xs text-muted">Opening preview...</div> : null}
